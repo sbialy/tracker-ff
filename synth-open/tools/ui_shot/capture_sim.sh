@@ -42,37 +42,44 @@ expect() { checks=$((checks+1)); if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$
 # 16 patterns, spillundo: no Undo after the spill, spillorder: pattern 2 is in the song already, spillparts: the pattern plays instead of the Part,
 # spillelse: the second press stays in pattern 1, spillsame: the second press is in another pattern, spillgrow: no further note before the second press,
 # spilloff: 62 is released at step 35, in its own pattern, spillend: the held note is released early, nopace: the spill's file writes are not
-# paced, repundo: the second Undo of a same-pattern re-press is not pressed
+# paced, repundo: the second Undo of a same-pattern re-press is not pressed, landexact: the note is played at the first step (not pos 37), landsong: the
+# song is not played from the Song screen (the pattern loops), nogrow: the pattern holds a note on another track (never grows), nocopytrk: no note on track 3 to
+# copy, noblk: the spill rows lose the note on another track (their pattern grows instead of spilling)
 mutate() {
     case "${CAP_MUTANT:-}" in
         off) sed 's/capture 1/capture 0/g' ;;
         nopress) sed 's/tap F4/wait 1/g' ;;
         noundo) sed 's/tap F6/wait 1/g' ;;
         nopat) sed 's/hold F1; enc 1; unhold F1/wait 1/g' ;;
-        twice) sed 's/tap F4/tap F4; wait 100; midion 66 100 100; midioff 66 0 100; tap F4/g' ;;
+        twice) sed 's/tap F4/tap F4; wait 100; tap Rec; wait 200; midion 66 100 100; midioff 66 0 100; tap F4/g' ;;
         emptynote) sed 's/wait 300; tap F4; wait 100; capind;/wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; capind;/' ;;
         nocopy) sed 's/tap Copy/wait 1/g' ;;
         nohint) sed 's/midich 5 60 100; midichoff 5 60/midion 60 100 100; midioff 60 0 100/' ;;
         pastend) sed 's/midioff 60 0 4300/midioff 60 0 300/; s/midioff 60 0 2800/midioff 60 0 4300/' ;;
-        nocollide) sed 's/setstep 0 0 50 5 4 24 0 0;//' ;;
+        nocollide) sed 's/setstep 0 3 50 5 4 24 0 0;//' ;;
         spillcap) sed 's/midioff 62 0 5000/midioff 62 0 100/' ;;
         spillundo) sed 's/tap F6; wait 600; songlist/wait 1; songlist/' ;;
         spillorder) sed 's/playlist 1 7 3;/playlist 1 2 7 3;/' ;;
         spillparts) sed 's/tap Up 3; audio 1; tap F2; wait 300; tap Pattern; wait 300;/tap Pattern; wait 300; audio 1; tap Play; wait 300;/' ;;
         spillelse) sed 's/tap F4; wait 100; pattern 9; wait 300;/tap F4; wait 100; wait 300;/' ;;
-        spillsame) sed 's/tap F4; wait 100; tap F4; wait 100; fx34popup/tap F4; wait 100; pattern 2; wait 300; tap F4; wait 100; fx34popup/' ;;
-        spillgrow) sed 's/wait 6000; midion 64 100 100;/wait 600; midion 64 100 100;/' ;;
+        spillsame) sed 's/tap F4; wait 100; tap Rec; tap F4; wait 100; fx34popup/tap F4; wait 100; pattern 2; wait 300; tap Rec; tap F4; wait 100; fx34popup/' ;;
+        spillgrow) sed 's/wait 5650; midion 64 100 100;/wait 600; midion 64 100 100;/' ;;
         spilloff) sed 's/midion 64 100 100; midioff 64 0 4000;/midioff 62 0 100; midion 64 100 100; midioff 64 0 3900;/' ;;
         spillend) sed 's/midion 62 100 1300; midioff 62 0 100; tap F4/midion 62 100 100; midioff 62 0 100; tap F4/' ;;
         nopace) sed 's/spillpace 1;/spillpace 0;/' ;;
         repundo) sed 's/tap F6; wait 601/wait 1; wait 601/' ;;
+        landexact) sed 's/plen 64; tap Play; wait 4300;/plen 64; tap Play; wait 300;/' ;;
+        landsong) sed 's/tap Song; wait 300; tap Play; wait 300; midion 60 100 100; midioff 60 0 3700/tap Play; wait 300; midion 60 100 100; midioff 60 0 3700/' ;;
+        nogrow) sed 's/instr 64; wait 2;/instr 64; setstep 1 0 50 5 0 0 0 0;/' ;;
+        nocopytrk) sed 's/setstep 2 5 60 3 0 0 0 0;/wait 1;/' ;;
+        noblk) sed 's/setstep 1 0 50 5 0 0 0 0;/wait 1;/g' ;;
         *) cat ;;
     esac
 }
 run() {   # run NAME "script": the script's read-back lines, one per line
     local sd="$WORK/$1" sc
     sc=$(printf '%s' "$2" | mutate)
-    ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; $sc" 2>"$WORK/$1.err" | grep -E '^(step|stepv|cursor|title|capring|cap|armed|status|capbuf|capsel|capind|capfile|capread|capev|ftmode|capflush|fspool|fx34popup|songlist|patfile|parts|spillpace) '
+    ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; $sc" 2>"$WORK/$1.err" | grep -E '^(step|stepv|cursor|title|capring|cap|armed|status|capbuf|capsel|capind|capfile|capread|capev|ftmode|capflush|fspool|fx34popup|songlist|patfile|parts|spillpace|lens) '
 }
 shot() { [ -n "$PNG_DIR" ] && echo "shot $PNG_DIR/$1.png" || echo "wait 1"; }
 # a golden screen: the script line that writes it (gshot) and the byte-equal check against goldens/capture/ (golden), UPDATE_GOLDENS=1 writes them
@@ -94,6 +101,10 @@ notes() { grep -E '^(step|capbuf) ' | grep -v 'note -1 instr 0 fx0 0:0 fx1 0:0' 
 bvol() { sed -E 's/^capbuf ([0-9]+) ([0-9]+) .* (vol .*)$/stepv \1 \2 \3/'; }
 # stop, red mode (edit), the cursor to step 0 of the track the cursor is on, the stock Paste (Shift + Copy)
 EDIT="tap Play; wait 300; tap Rec; wait 200"
+# 2.0.0 beta 3: a press that wrote notes leaves the editor in the write mode (Rec on), where button 6 is Undo: UNDOW stops and presses nothing else, GRN is
+# Rec off, back in the green mode, which the next press needs (in the write mode button 3 is the Fill)
+UNDOW="tap Play; wait 300"
+GRN="tap Rec"
 HOME="hold Shift; tap Insert; unhold Shift; wait 100"
 PASTE="hold Shift; tap Copy; unhold Shift; wait 300"
 # the stock step of an event of the ring: the step it was played in, the next one in the second half of the step (uStep over 24)
@@ -106,38 +117,47 @@ expect "off: nothing is kept" "capring count 0" "$(grep '^capring' <<<"$out")"
 expect "off: button 3 writes nothing in the pattern, puts nothing in the copy buffer and sets no selection" "capsel 0 0 0 0|||" "$(grep '^capsel' <<<"$out")|$(grep '^capbuf' <<<"$out" | notes)|$(grep '^step ' <<<"$out" | notes)|"
 
 # 2. one MIDI note and one pad note, quantised (Only notes, the default), written straight into the pattern (the destination track, here the cursor
-#    track 0). The first note on is step 0 (a take starts on step 1), the others by the time since it at the tempo now, on the step grid the first
-#    note was played on: the MIDI note on at ustep 13 of step 3 (t 377 ms) is step 0, its off 101 ms later 1, the pad note 302 ms later 3 (2.87 steps
-#    plus the 0.25 of the first note's ustep, nearest step), its off 400 ms after the first 4
+#    track 0). The first note on lands on the step the playhead was on (2.0.0 beta 3), the others by the time since it at the tempo now, on the step grid
+#    the first note was played on: the MIDI note on at ustep 13 of step 3 (t 377 ms) is step 3, its off 101 ms later 4, the pad note 302 ms later 6 (2.87 steps
+#    plus the 0.25 of the first note's ustep, nearest step), its off 400 ms after the first 7
 out=$(run basic "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; padon 0 100; padoff 0 100; capring; $(shot capture-before); tap F4; wait 100; $(shot capture-after); capsel; capind; $(bsteps 0); $(psteps 0)")
 expect "ring: the four events, flags 1 (running), MIDI with its own velocity and source 2 (USB), the pad with 127 and source 0, no destination hint (15)" "4" "$(grep -c '^cap ' <<<"$out")"
 c=$(grep '^cap ' <<<"$out")
 m_on=$(sed -n 1p <<<"$c"); p_on=$(sed -n 3p <<<"$c")
 expect "ring: MIDI note on" "cap 36 on v100 pos 3 ustep 13 instr 64 pat 1 flags 1 src 2 dest 15" "$(sed -E 's/ t [0-9]+$//' <<<"$m_on")"
 expect "ring: pad note on, from the pads" "cap 72 on v127 pos 5 ustep 43 instr 64 pat 1 flags 1 src 0 dest 15" "$(sed -E 's/ t [0-9]+$//' <<<"$p_on")"
-expect "capture: the notes are in the pattern, the first on step 0, the OFFs on the release steps" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0 3:72:64:0:0:0:0 4:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
+expect "capture: the notes land where they were played: the first on step 3 (the playhead, the sim starts the take there), the OFFs on the release steps" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0 6:72:64:0:0:0:0 7:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
 expect "capture: the copy buffer and its selection are untouched by the press" "capsel 0 0 0 0||" "$(grep '^capsel' <<<"$out")|$(grep '^capbuf' <<<"$out" | notes)|"
 expect "capture: the take is not used up by the press, the indicator is still ready (state 3) and the 4 events are still there" "capind state 3 draws 2 take 1 ring 4 seq 4" "$(grep '^capind' <<<"$out")"
 
 # 2b. a second press in the same pattern writes the same notes on the same steps (no doubling, no second set of OFFs), also after another note was
 #     played in between (the take grew: the first notes stay where they were, the new one is added)
-out=$(run repress "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; padon 0 100; padoff 0 100; tap F4; wait 100; $(psteps 0); tap F4; wait 100; $(psteps 0); midion 62 100 100; midioff 62 0 100; tap F4; wait 100; $(psteps 0)")
+out=$(run repress "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; padon 0 100; padoff 0 100; tap F4; wait 100; $(psteps 0); $GRN; tap F4; wait 100; $(psteps 0); $GRN; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; $(psteps 0)")
 st=$(grep '^step ' <<<"$out")
-expect "re-press: the first press wrote 4 steps" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0 3:72:64:0:0:0:0 4:-4:0:0:0:0:0" "$(sed -n 1,32p <<<"$st" | notes)"
+expect "re-press: the first press wrote 4 steps" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0 6:72:64:0:0:0:0 7:-4:0:0:0:0:0" "$(sed -n 1,32p <<<"$st" | notes)"
 expect "re-press: the second press in the same pattern leaves exactly the same steps (nothing doubled)" "$(sed -n 1,32p <<<"$st" | notes)" "$(sed -n 33,64p <<<"$st" | notes)"
-expect "re-press: a note played in between is added by the third press, the others did not move" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0 3:72:64:0:0:0:0 4:-4:0:0:0:0:0 8:38:64:0:0:0:0 9:-4:0:0:0:0:0" "$(sed -n 65,96p <<<"$st" | notes)"
+expect "re-press: a note played in between is added by the third press, the others did not move" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0 6:72:64:0:0:0:0 7:-4:0:0:0:0:0 12:38:64:0:0:0:0 13:-4:0:0:0:0:0" "$(sed -n 65,96p <<<"$st" | notes)"
 
 # 2c. the same take pressed in another pattern lands there too (a press does not use the take up), the first pattern keeps its own
-out=$(run otherpat "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; hold F1; enc 1; unhold F1; wait 500; $(psteps 0); tap F4; wait 100; $(psteps 0); hold F1; enc -1; unhold F1; wait 500; $(psteps 0)")
+out=$(run otherpat "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; hold F1; enc 1; unhold F1; wait 500; $(psteps 0); $GRN; tap F4; wait 100; $(psteps 0); hold F1; enc -1; unhold F1; wait 500; $(psteps 0)")
 st=$(grep '^step ' <<<"$out")
 expect "another pattern: pattern 2 is empty before the press" "" "$(sed -n 1,32p <<<"$st" | notes)"
-expect "another pattern: the press there lands the same take (the note on step 0, its OFF on step 1), the first pattern is still as the first press left it" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0|0:36:64:0:0:0:0 1:-4:0:0:0:0:0" "$(sed -n 33,64p <<<"$st" | notes)|$(sed -n 65,96p <<<"$st" | notes)"
+expect "another pattern: a take played in pattern 1 and pressed in pattern 2 (no note was played over it) lands there on the same step numbers (the note on step 3, its OFF on step 4), the first pattern is still as the first press left it" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0|3:36:64:0:0:0:0 4:-4:0:0:0:0:0" "$(sed -n 33,64p <<<"$st" | notes)|$(sed -n 65,96p <<<"$st" | notes)"
 
 # 2d. one Undo (red mode, button 6) takes one press back, nothing else: two presses are two Undo revisions
-out=$(run undo "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; $EDIT; $(psteps 0); tap F6; wait 600; $(psteps 0); tap F6; wait 600; $(psteps 0)")
+out=$(run undo "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; $GRN; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; $UNDOW; $(psteps 0); tap F6; wait 600; $(psteps 0); tap F6; wait 600; $(psteps 0)")
 st=$(grep '^step ' <<<"$out")
-expect "undo: after two presses the pattern holds both notes" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0 4:40:64:0:0:0:0 5:-4:0:0:0:0:0" "$(sed -n 1,32p <<<"$st" | notes)"
-expect "undo: one Undo takes the second press back (the first one stays), the next takes the first press back" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0|" "$(sed -n 33,64p <<<"$st" | notes)|$(sed -n 65,96p <<<"$st" | notes)"
+expect "undo: after two presses the pattern holds both notes" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0 8:40:64:0:0:0:0 9:-4:0:0:0:0:0" "$(sed -n 1,32p <<<"$st" | notes)"
+expect "undo: one Undo takes the second press back (the first one stays), the next takes the first press back" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0|" "$(sed -n 33,64p <<<"$st" | notes)|$(sed -n 65,96p <<<"$st" | notes)"
+
+# 2d2. Capture is a green mode action: a press that wrote notes leaves the editor in the write mode, where button 6 is the Undo (no Rec first) and button 3
+# is the Fill again, so a second button 3 press there captures nothing: the step the test emptied after the press stays empty (the Fill popup opens)
+out=$(run writemode "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; $UNDOW; $(psteps 0); tap F6; wait 600; $(psteps 0)")
+st=$(grep '^step ' <<<"$out")
+expect "write mode: the press wrote the note and its OFF" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0" "$(sed -n 1,32p <<<"$st" | notes)"
+expect "write mode: one Undo right after the press, no Rec pressed, takes the press back" "" "$(sed -n 33,64p <<<"$st" | notes)"
+out=$(run writemode2 "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; setstep 0 0 -1 0 0 0 0 0; tap F4; wait 300; step 0 0")
+expect "write mode: button 3 is the Fill there, a second press captures nothing (the emptied step stays empty)" "step 0 0 note -1 instr 0 fx0 0:0 fx1 0:0" "$(grep '^step ' <<<"$out" | tail -1)"
 
 # 2e. a press with no take writes nothing, makes no Undo revision (the Undo after it has nothing of the capture to take back) and is told
 out=$(run emptypress "capture 1; instr 64; setstep 0 3 50 5 0 0 0 0; audio 1; tap Play; wait 300; tap F4; wait 100; capind; $EDIT; $(psteps 0); tap F6; wait 600; $(psteps 0)")
@@ -152,12 +172,12 @@ expect "copy buffer: and it holds the user's note (60), not a captured one" "1" 
 
 # 3. the record options, the same as the stock live record writes: velocity (Velocity), micro move (Micro timing), both
 for ro in 0 1 2 3; do
-  out=$(run "ropt$ro" "recopt $ro; capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 80 100; midioff 60 0 200; tap F4; wait 100; stepv 0 0; stepv 0 1")
+  out=$(run "ropt$ro" "recopt $ro; capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 80 100; midioff 60 0 200; tap F4; wait 100; stepv 0 3; stepv 0 4")
   case $ro in
-    0) want="stepv 0 0 vol -1 micro -1|stepv 0 1 vol -1 micro -1" ;;
-    1) want="stepv 0 0 vol -1 micro 25|stepv 0 1 vol -1 micro 12" ;;
-    2) want="stepv 0 0 vol 49 micro -1|stepv 0 1 vol -1 micro -1" ;;
-    3) want="stepv 0 0 vol 49 micro 25|stepv 0 1 vol -1 micro 12" ;;
+    0) want="stepv 0 3 vol -1 micro -1|stepv 0 4 vol -1 micro -1" ;;
+    1) want="stepv 0 3 vol -1 micro 25|stepv 0 4 vol -1 micro 12" ;;
+    2) want="stepv 0 3 vol 49 micro -1|stepv 0 4 vol -1 micro -1" ;;
+    3) want="stepv 0 3 vol 49 micro 25|stepv 0 4 vol -1 micro 12" ;;
   esac
   expect "record option $ro: volume and micro move of the note and of its OFF" "$want" "$(grep '^stepv' <<<"$out" | sed -E 's/ move / micro /' | paste -sd'|' -)"
 done
@@ -168,52 +188,55 @@ expect "velocity: the capture writes the volume of the stock record" "vol 49 mov
 
 # 4. a chord on a synth instrument: C E G is maj (the bass is the step note, the chord goes into FX 1), the OFF after the last release
 out=$(run chord "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 10; midion 64 100 10; midion 67 100 100; midioff 60 0 20; midioff 64 0 20; midioff 67 0 200; capring; tap F4; wait 100; $(shot capture-chord); $(psteps 0)")
-expect "chord: C E G is one step with maj in FX 1, the OFF at the last release (160 ms after the first note: step 2)" "0:36:64:14:5:0:0 2:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
+expect "chord: C E G is one step with maj in FX 1, the OFF at the last release (160 ms after the first note: 2 steps on)" "3:36:64:14:5:0:0 5:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
 # the first note is released before the next one starts: no join (the stock record needs the first still held), two notes
 out=$(run legato "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 10; midioff 60 0 300; midion 64 100 10; midioff 64 0 200; capring; tap F4; wait 100; $(psteps 0)")
-expect "chord: a released first note does not join, two single notes with their OFFs (an OFF in the step of its onset goes one step on)" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0 3:40:64:0:0:0:0 4:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
+expect "chord: a released first note does not join, two single notes with their OFFs (an OFF in the step of its onset goes one step on)" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0 6:40:64:0:0:0:0 7:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
 # notes 120 ms apart are past the join window of 100 ms, even with the first still held
 out=$(run late "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 120; midion 64 100 300; midioff 60 0 20; midioff 64 0 200; tap F4; wait 100; $(psteps 0)")
 expect "chord: 120 ms apart is two notes, no chord FX" "0" "$(grep -c 'fx0 14:' <<<"$out")"
 # the pattern step holds a chord and another effect from before: the captured note wins its step (its own chord and strum go), the other effect stays
-out=$(run busy "capture 1; instr 64; setstep 0 0 -1 0 4 50 3 2; audio 1; tap Play; wait 300; midion 60 100 10; midion 64 100 10; midion 67 100 100; midioff 60 0 20; midioff 64 0 20; midioff 67 0 200; tap F4; wait 100; $(shot capture-busy); step 0 0")
-expect "chord: the step held two other effects (slot 0 and 1): the matcher needs a free slot, none: the first note alone, the effects stay" "step 0 0 note 36 instr 64 fx0 4:50 fx1 3:2" "$out"
+out=$(run busy "capture 1; instr 64; setstep 0 3 -1 0 4 50 3 2; audio 1; tap Play; wait 300; midion 60 100 10; midion 64 100 10; midion 67 100 100; midioff 60 0 20; midioff 64 0 20; midioff 67 0 200; tap F4; wait 100; $(shot capture-busy); step 0 3")
+expect "chord: the step held two other effects (slot 0 and 1): the matcher needs a free slot, none: the first note alone, the effects stay" "step 0 3 note 36 instr 64 fx0 4:50 fx1 3:2" "$out"
 # no chord in the table (C C# D): the first note alone
-out=$(run nochord "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 10; midion 61 100 10; midion 62 100 100; midioff 60 0 20; midioff 61 0 20; midioff 62 0 200; tap F4; wait 100; step 0 0")
-expect "chord: no match, the first note alone" "step 0 0 note 36 instr 64 fx0 0:0 fx1 0:0" "$out"
+out=$(run nochord "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 10; midion 61 100 10; midion 62 100 100; midioff 60 0 20; midioff 61 0 20; midioff 62 0 200; tap F4; wait 100; step 0 3")
+expect "chord: no match, the first note alone" "step 0 3 note 36 instr 64 fx0 0:0 fx1 0:0" "$out"
 
 # 5. a chord on sample instruments: one note per track, the following sample tracks (a track that holds a note of its own at the step is skipped),
 #    the surplus is dropped. A second press writes the same tracks again (the note it finds there is its own)
-out=$(run sample "capture 1; instr 0; setstep 1 0 50 0 0 0 0 0; audio 1; tap Play; wait 300; midion 60 100 10; midion 64 100 10; midion 67 100 100; midioff 60 0 20; midioff 64 0 20; midioff 67 0 200; tap F4; wait 100; $(shot capture-sample); step 0 0; step 1 0; step 2 0; step 3 0; step 4 0; tap F4; wait 100; step 0 0; step 1 0; step 2 0; step 3 0; step 4 0")
+out=$(run sample "capture 1; instr 0; setstep 1 3 50 0 0 0 0 0; audio 1; tap Play; wait 300; midion 60 100 10; midion 64 100 10; midion 67 100 100; midioff 60 0 20; midioff 64 0 20; midioff 67 0 200; tap F4; wait 100; $(shot capture-sample); step 0 3; step 1 3; step 2 3; step 3 3; step 4 3; tap F4; wait 100; step 0 3; step 1 3; step 2 3; step 3 3; step 4 3")
 expect "sample chord: track 0 the first note, the note of the pattern on track 1 is skipped and stays, tracks 2 and 3 the other two, nothing on track 4, a second press changes nothing" \
-  "step 0 0 note 36 instr 0 fx0 0:0 fx1 0:0|step 1 0 note 50 instr 0 fx0 0:0 fx1 0:0|step 2 0 note 40 instr 0 fx0 0:0 fx1 0:0|step 3 0 note 43 instr 0 fx0 0:0 fx1 0:0|step 4 0 note -1 instr 0 fx0 0:0 fx1 0:0" \
+  "step 0 3 note 36 instr 0 fx0 0:0 fx1 0:0|step 1 3 note 50 instr 0 fx0 0:0 fx1 0:0|step 2 3 note 40 instr 0 fx0 0:0 fx1 0:0|step 3 3 note 43 instr 0 fx0 0:0 fx1 0:0|step 4 3 note -1 instr 0 fx0 0:0 fx1 0:0" \
   "$(grep '^step ' <<<"$out" | sed -n 1,5p | paste -sd'|' -)"
 expect "sample chord: the second press (the second 5 lines) is the same" "$(grep '^step ' <<<"$out" | sed -n 1,5p | paste -sd'|' -)" "$(grep '^step ' <<<"$out" | sed -n 6,10p | paste -sd'|' -)"
-out=$(run surplus "capture 1; instr 0; arm 6; audio 1; tap Play; wait 300; midion 60 100 10; midion 62 100 10; midion 64 100 10; midion 65 100 100; midioff 60 0 20; midioff 62 0 20; midioff 64 0 20; midioff 65 0 200; tap F4; wait 100; $(shot capture-surplus); step 5 0; step 6 0; step 7 0; step 8 0")
-expect "sample chord: armed track 6 takes two notes, the other two are dropped (no wrap to the MIDI tracks)" "step 5 0 note -1 instr 0 fx0 0:0 fx1 0:0|step 6 0 note 36 instr 0 fx0 0:0 fx1 0:0|step 7 0 note 38 instr 0 fx0 0:0 fx1 0:0|step 8 0 note -1 instr 0 fx0 0:0 fx1 0:0" "$(grep '^step ' <<<"$out" | paste -sd'|' -)"
+out=$(run surplus "capture 1; instr 0; arm 6; audio 1; tap Play; wait 300; midion 60 100 10; midion 62 100 10; midion 64 100 10; midion 65 100 100; midioff 60 0 20; midioff 62 0 20; midioff 64 0 20; midioff 65 0 200; tap F4; wait 100; $(shot capture-surplus); step 5 3; step 6 3; step 7 3; step 8 3")
+expect "sample chord: armed track 6 takes two notes, the other two are dropped (no wrap to the MIDI tracks)" "step 5 3 note -1 instr 0 fx0 0:0 fx1 0:0|step 6 3 note 36 instr 0 fx0 0:0 fx1 0:0|step 7 3 note 38 instr 0 fx0 0:0 fx1 0:0|step 8 3 note -1 instr 0 fx0 0:0 fx1 0:0" "$(grep '^step ' <<<"$out" | paste -sd'|' -)"
 
 # 6. the captured note wins its step on the destination track, nothing else of the pattern changes: other tracks, other steps and the effects of the
 #    steps keep what they had. The OFF only goes to an empty step
-out=$(run collide "capture 1; instr 64; setstep 0 0 50 5 4 24 0 0; setstep 1 0 52 6 0 0 0 0; setstep 0 9 55 7 0 0 0 0; setstep 0 1 57 8 0 0 0 0; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; step 0 0; step 1 0; step 0 9; step 0 1")
-expect "collision: the captured note wins step 0 of track 0 (its instrument) and the effect of the step stays, track 1, the other steps and the note under the OFF (step 1) are untouched, no OFF there" \
-  "step 0 0 note 36 instr 64 fx0 4:24 fx1 0:0|step 1 0 note 52 instr 6 fx0 0:0 fx1 0:0|step 0 9 note 55 instr 7 fx0 0:0 fx1 0:0|step 0 1 note 57 instr 8 fx0 0:0 fx1 0:0" "$(paste -sd'|' - <<<"$out")"
+out=$(run collide "capture 1; instr 64; setstep 0 3 50 5 4 24 0 0; setstep 1 3 52 6 0 0 0 0; setstep 0 9 55 7 0 0 0 0; setstep 0 4 57 8 0 0 0 0; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; step 0 3; step 1 3; step 0 9; step 0 4")
+expect "collision: the captured note wins step 3 of track 0 (its instrument) and the effect of the step stays, track 1, the other steps and the note under the OFF (step 4) are untouched, no OFF there" \
+  "step 0 3 note 36 instr 64 fx0 4:24 fx1 0:0|step 1 3 note 52 instr 6 fx0 0:0 fx1 0:0|step 0 9 note 55 instr 7 fx0 0:0 fx1 0:0|step 0 4 note 57 instr 8 fx0 0:0 fx1 0:0" "$(paste -sd'|' - <<<"$out")"
 # the armed track is the destination when exactly one is armed
-out=$(run armed "capture 1; instr 64; arm 5; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; step 0 0; step 5 0")
-expect "destination: the only armed track" "step 0 0 note -1 instr 0 fx0 0:0 fx1 0:0|step 5 0 note 36 instr 64 fx0 0:0 fx1 0:0" "$(paste -sd'|' - <<<"$out")"
+out=$(run armed "capture 1; instr 64; arm 5; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; step 0 3; step 5 3")
+expect "destination: the only armed track" "step 0 3 note -1 instr 0 fx0 0:0 fx1 0:0|step 5 3 note 36 instr 64 fx0 0:0 fx1 0:0" "$(paste -sd'|' - <<<"$out")"
 # the cursor track when nothing is armed
-out=$(run cursortrack "capture 1; instr 64; tap Right 3; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; step 0 0; step 3 0")
-expect "destination: no armed track, the cursor track" "step 0 0 note -1 instr 0 fx0 0:0 fx1 0:0|step 3 0 note 36 instr 64 fx0 0:0 fx1 0:0" "$(paste -sd'|' - <<<"$out")"
+out=$(run cursortrack "capture 1; instr 64; tap Right 3; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap F4; wait 100; step 0 3; step 3 3")
+expect "destination: no armed track, the cursor track" "step 0 3 note -1 instr 0 fx0 0:0 fx1 0:0|step 3 3 note 36 instr 64 fx0 0:0 fx1 0:0" "$(paste -sd'|' - <<<"$out")"
 # the track the first note came in on (track channel MIDI, decision D7) when nothing is armed
-out=$(run hinttrack "capture 1; instr 0; trackch 3 5; audio 1; tap Play; wait 300; midich 5 60 100; midichoff 5 60; tap F4; wait 100; step 0 0; step 3 0")
-expect "destination: no armed track, the notes came in on the listening channel of track 4: they land on track 4, not on the cursor track" "step 0 0 note -1 instr 0 fx0 0:0 fx1 0:0|step 3 0 note 36 instr 0 fx0 0:0 fx1 0:0" "$(paste -sd'|' - <<<"$out")"
+out=$(run hinttrack "capture 1; instr 0; trackch 3 5; audio 1; tap Play; wait 300; midich 5 60 100; midichoff 5 60; tap F4; wait 100; step 0 3; step 3 3")
+expect "destination: no armed track, the notes came in on the listening channel of track 4: they land on track 4, not on the cursor track" "step 0 3 note -1 instr 0 fx0 0:0 fx1 0:0|step 3 3 note 36 instr 0 fx0 0:0 fx1 0:0" "$(paste -sd'|' - <<<"$out")"
 
+# BLK: a note on another track (track 1, step 0): a pattern with notes on a track other than the destination never grows (2.0.0 beta 3), so the take
+# that runs past its end spills as before. Rows without it are the growth rows (section 7c)
+BLK="setstep 1 0 50 5 0 0 0 0"
 # 7. the whole take is written, not only the last pass: two notes 2.9 s apart (step 25) are both in a pattern of 32 steps. A note past the end of the
 #    pattern spills (section 7b): a note 4.4 s after the first one is step 38, step 6 of a new pattern put into the song after this one
 out=$(run longtake "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 2800; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; $(psteps 0)")
-expect "take longer than a pass: the old note is not dropped (the window is the take), both are written, the second on step 25" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0 25:38:64:0:0:0:0 26:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
-out=$(run pastend "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; fx34popup; songlist; patfile 2 0; $(psteps 0)")
-expect "take past the end of the pattern: the pattern on screen holds only the notes up to step 31" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
-expect "spill: the note past step 31 (and its OFF) is in pattern 2, put into the song right after pattern 1, the popup counts the patterns" "songlist pos 0 1 2|patfile 2 0 bits 1:0 len 32 6:38 7:-4|fx34popup 'Captured 2 notes' '2 patterns'" "$(grep -E '^(songlist|patfile|fx34popup)' <<<"$out" | sort -r | paste -sd'|' -)"
+expect "take longer than a pass: the old note is not dropped (the window is the take), both are written, the second on step 28" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0 28:38:64:0:0:0:0 29:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
+out=$(run pastend "capture 1; instr 64; $BLK; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; fx34popup; songlist; patfile 2 0; $(psteps 0)")
+expect "take past the end of the pattern: the pattern on screen holds only the notes up to step 31" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0" "$(grep '^step ' <<<"$out" | notes)"
+expect "spill: the note past step 31 (and its OFF) is in pattern 2, put into the song right after pattern 1, the popup counts the patterns" "songlist pos 0 1 2|patfile 2 0 bits 3:0 len 32 9:38 10:-4|fx34popup 'Captured 2 notes' '2 patterns'" "$(grep -E '^(songlist|patfile|fx34popup)' <<<"$out" | sort -r | paste -sd'|' -)"
 # the length of a pass is the length the track plays (Sequencer::getTrackLastStep, polymeter), not the raw stored byte: an unmarked pattern from an old
 # file can hold a stale length in a track other than 1 (rawlen seeds 3 into track 3), which the player ignores. A note 1 s after the first one is step 9
 # and must be written, with the raw byte the track would be 4 steps long
@@ -223,61 +246,90 @@ expect "stale stored track length: the length is the track's played length: the 
 # 7b. the spill (mtCapture.h capspill): a take longer than the pattern fills it from step 1, the rest goes into new empty patterns put into the song
 #     right after the slot of the pattern, 16 patterns at most (the rest left out and counted), one Undo takes the notes, the new patterns and their
 #     song slots back, and there is no Redo of it. Pattern numbers come from the first ones nobody uses (no notes, not on screen, not in the song).
-# 16 patterns of 4 steps (7.4 s): the second note (3.1 s after the first, step 27) lands in the 7th pattern, the third (8.2 s, step 71) is left out
-out=$(run spillcap "capture 1; instr 64; audio 1; plen 4; tap Play; wait 300; midion 60 100 100; midioff 60 0 3000; midion 62 100 100; midioff 62 0 5000; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; fx34popup; songlist; patfile 7 0; patfile 17 0")
-expect "spill cap: 16 patterns (1 and 15 new ones in song order), the note past the 16th is left out and counted, no 17th pattern" "fx34popup 'Captured 2 notes' '16 patterns, 1 left out'|songlist pos 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16|patfile 7 0 bits 1:0 len 4 3:38|patfile 17 0 bits 0:0 none" "$(grep -E '^(songlist|patfile|fx34popup)' <<<"$out" | paste -sd'|' -)"
+# 16 patterns of 4 steps (7.4 s): the second note (3.1 s after the first, step 30) lands in the 8th pattern, the third (8.2 s, step 74) is left out
+out=$(run spillcap "capture 1; instr 64; $BLK; audio 1; plen 4; tap Play; wait 300; midion 60 100 100; midioff 60 0 3000; midion 62 100 100; midioff 62 0 5000; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; fx34popup; songlist; patfile 8 0; patfile 17 0")
+expect "spill cap: 16 patterns (1 and 15 new ones in song order), the note past the 16th is left out and counted, no 17th pattern" "fx34popup 'Captured 2 notes' '16 patterns, 1 left out'|songlist pos 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16|patfile 8 0 bits 3:0 len 4 2:38 3:-4|patfile 17 0 bits 0:0 none" "$(grep -E '^(songlist|patfile|fx34popup)' <<<"$out" | paste -sd'|' -)"
 # song order: the song is 1 7 3, so the free pattern numbers are 2 and 4 (3 and 7 are in the song) and the new ones go between 1 and 7. Undo (red
 # mode, button 6) puts the song back to 1 7 3, removes the files of 2 and 4 and empties pattern 1. Redo (button 7) then brings nothing back
 SPILL="midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 6000; midion 64 100 100; midioff 64 0 100; tap F4; wait 100"
-out=$(run spillundo "capture 1; instr 64; playlist 1 7 3; audio 1; tap Play; wait 300; $SPILL; songlist; patfile 2 0; patfile 4 0; $EDIT; tap F6; wait 600; songlist; patfile 2 0; patfile 4 0; $(psteps 0); tap F7; wait 600; songlist; patfile 2 0; $(psteps 0)")
+out=$(run spillundo "capture 1; instr 64; $BLK; playlist 1 7 3; audio 1; tap Play; wait 300; $SPILL; songlist; patfile 2 0; patfile 4 0; $UNDOW; tap F6; wait 600; songlist; patfile 2 0; patfile 4 0; $(psteps 0); tap F7; wait 600; songlist; patfile 2 0; $(psteps 0)")
 sl=$(grep -E '^(songlist|patfile)' <<<"$out" | paste -sd'|' -)
 st=$(grep '^step ' <<<"$out")
-expect "spill order: the new patterns 2 and 4 sit between 1 and 7, in time order" "songlist pos 0 1 2 4 7 3|patfile 2 0 bits 1:0 len 32 6:38 7:-4|patfile 4 0 bits 1:0 len 32 27:40 28:-4" "$(cut -d'|' -f1-3 <<<"$sl")"
+expect "spill order: the new patterns 2 and 4 sit between 1 and 7, in time order" "songlist pos 0 1 2 4 7 3|patfile 2 0 bits 3:0 len 32 9:38 10:-4|patfile 4 0 bits 3:0 len 32 30:40 31:-4" "$(cut -d'|' -f1-3 <<<"$sl")"
 expect "spill undo: one Undo gives the song its order back (1 7 3), the new pattern files are gone and their pattern bits clear, pattern 1 is empty again" "songlist pos 0 1 7 3|patfile 2 0 bits 0:0 none|patfile 4 0 bits 0:0 none|" "$(cut -d'|' -f4-6 <<<"$sl")|$(sed -n 1,32p <<<"$st" | notes)"
 expect "spill redo: Redo after the spill's Undo brings neither the notes nor the patterns back" "songlist pos 0 1 7 3|patfile 2 0 bits 0:0 none|" "$(cut -d'|' -f7-8 <<<"$sl")|$(sed -n 33,64p <<<"$st" | notes)"
 # not in the song: the pattern on screen (4) has no slot in the song (1), so there is no place for new patterns: the rest is left out as before
-out=$(run spillnosong "capture 1; instr 64; pattern 4; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; fx34popup; songlist")
+out=$(run spillnosong "capture 1; instr 64; pattern 4; $BLK; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; fx34popup; songlist")
 expect "spill: a pattern with no slot in the song does not spill, the note past it is left out and counted" "fx34popup 'Captured 1 note' '1 left out'|songlist pos 0 1" "$(grep -E '^(songlist|fx34popup)' <<<"$out" | paste -sd'|' -)"
 # a Part plays (the stock "no undo while a Part plays" case: no Undo snapshot, so no spill either): the press writes what fits, the rest is left out
 out=$(run spillparts "capture 1; instr 64; pattern 1; plen 4; setstep 1 0 60 5 0 0 0 0; dirty; wait 300; tap Song; wait 300; hold Shift; tap F8; unhold Shift; wait 200; tap Rec; wait 100; tap Insert; wait 100; tap Rec; wait 200; partset 0 rep 30; tap Up 3; audio 1; tap F2; wait 300; tap Pattern; wait 300; midion 60 100 100; midioff 60 0 1000; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; fx34popup; songlist; patfile 2 0; parts")
 expect "spill while a Part plays: no new pattern, the song unchanged, the note past the pattern left out" "fx34popup 'Captured 1 note' '1 left out'|songlist pos 0 1|patfile 2 0 bits 0:0 none|1" "$(grep -E '^(songlist|patfile|fx34popup)' <<<"$out" | paste -sd'|' -)|$(grep -c '^parts count .* playing 1 ' <<<"$out")"
 # a press in another pattern writes the whole take again from there: the song 1 9, a press in 1 puts 2 after it, a press in 9 puts 3 after 9
-out=$(run spillelse "capture 1; instr 64; playlist 1 9; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; pattern 9; wait 300; tap F4; wait 100; songlist; patfile 1 0; patfile 2 0; patfile 3 0; $(psteps 0)")
-expect "spill re-press: the press in pattern 9 lands the take from its step 1 and spills into a new pattern 3 after 9, the first press's patterns stay" "songlist pos 2 1 2 9 3|patfile 1 0 bits 1:0 len 32 0:36 1:-4|patfile 2 0 bits 1:0 len 32 6:38 7:-4|patfile 3 0 bits 1:0 len 32 6:38 7:-4|0:36:64:0:0:0:0 1:-4:0:0:0:0:0" "$(grep -E '^(songlist|patfile)' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
+out=$(run spillelse "capture 1; instr 64; $BLK; playlist 1 9; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; pattern 9; wait 300; $BLK; $GRN; tap F4; wait 100; songlist; patfile 1 0; patfile 2 0; patfile 3 0; $(psteps 0)")
+expect "spill re-press: the press in pattern 9 lands the take on the same step numbers and spills into a new pattern 3 after 9, the first press's patterns stay" "songlist pos 2 1 2 9 3|patfile 1 0 bits 3:0 len 32 3:36 4:-4|patfile 2 0 bits 3:0 len 32 9:38 10:-4|patfile 3 0 bits 3:0 len 32 9:38 10:-4|3:36:64:0:0:0:0 4:-4:0:0:0:0:0" "$(grep -E '^(songlist|patfile)' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
 
 # the same pattern again: a second press reuses the first block (pattern numbers and song slots stay), it never inserts a second one. A press with
 # more notes (a further note 6 s later, step 91, in a third pattern) grows the block by the one pattern it needs. One Undo takes the press back
 RP1="midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100"
-out=$(run spillsame "capture 1; instr 64; audio 1; tap Play; wait 300; $RP1; tap F4; wait 100; fx34popup; songlist; patfile 2 0; patfile 3 0; $(psteps 0)")
-expect "spill same pattern: the second press on pattern 1 rewrites pattern 1 and the first block, no second block (song 1 2, no pattern 3)" "songlist pos 0 1 2|patfile 2 0 bits 1:0 len 32 6:38 7:-4|patfile 3 0 bits 0:0 none|0:36:64:0:0:0:0 1:-4:0:0:0:0:0" "$(grep -E '^(songlist|patfile)' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
+out=$(run spillsame "capture 1; instr 64; $BLK; audio 1; tap Play; wait 300; $RP1; $GRN; tap F4; wait 100; fx34popup; songlist; patfile 2 0; patfile 3 0; $(psteps 0)")
+expect "spill same pattern: the second press on pattern 1 rewrites pattern 1 and the first block, no second block (song 1 2, no pattern 3)" "songlist pos 0 1 2|patfile 2 0 bits 3:0 len 32 9:38 10:-4|patfile 3 0 bits 0:0 none|3:36:64:0:0:0:0 4:-4:0:0:0:0:0" "$(grep -E '^(songlist|patfile)' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
 expect "spill same pattern: the popup of the second press still counts the 2 patterns" "fx34popup 'Captured 2 notes' '2 patterns'" "$(grep '^fx34popup' <<<"$out")"
-out=$(run spillgrow "capture 1; instr 64; audio 1; tap Play; wait 300; $RP1; wait 6000; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; songlist; patfile 2 0; patfile 3 0; $EDIT; tap F6; wait 600; songlist; patfile 2 0; patfile 3 0")
-expect "spill same pattern, longer take: the block grows by the pattern it needs (song 1 2 3), pattern 2 keeps its notes, Undo takes the whole press back (song 1, both files gone)" "songlist pos 0 1 2 3|patfile 2 0 bits 1:0 len 32 6:38 7:-4|patfile 3 0 bits 1:0 len 32 30:40 31:-4|songlist pos 0 1|patfile 2 0 bits 0:0 none|patfile 3 0 bits 0:0 none" "$(grep -E '^(songlist|patfile)' <<<"$out" | paste -sd'|' -)"
+out=$(run spillgrow "capture 1; instr 64; $BLK; audio 1; tap Play; wait 300; $RP1; $GRN; wait 5650; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; songlist; patfile 2 0; patfile 3 0; $UNDOW; tap F6; wait 600; songlist; patfile 2 0; patfile 3 0")
+expect "spill same pattern, longer take: the block grows by the pattern it needs (song 1 2 3), pattern 2 keeps its notes, Undo takes the whole press back (song 1, both files gone)" "songlist pos 0 1 2 3|patfile 2 0 bits 3:0 len 32 9:38 10:-4|patfile 3 0 bits 3:0 len 32 30:40 31:-4|songlist pos 0 1|patfile 2 0 bits 0:0 none|patfile 3 0 bits 0:0 none" "$(grep -E '^(songlist|patfile)' <<<"$out" | paste -sd'|' -)"
 
 # the spill's file writes are paced (capspill::save serves the sample streams after a slow pass, mtSequencer_capture.cpp): the host counts every write
 # as a slow one with "spillpace 1" (the 2 new patterns of this take), the files must all be there, the song in order
-out=$(run spillpace "capture 1; instr 64; playlist 1 7 3; spillpace 1; audio 1; tap Play; wait 300; $SPILL; spillpace; songlist; patfile 2 0; patfile 4 0")
-expect "spill pace: a pass that took long serves the streams before the next file (2 new files, 2 paced passes), every file and the song are complete" "spillpace 2|songlist pos 0 1 2 4 7 3|patfile 2 0 bits 1:0 len 32 6:38 7:-4|patfile 4 0 bits 1:0 len 32 27:40 28:-4" "$(grep -E '^(spillpace|songlist|patfile)' <<<"$out" | paste -sd'|' -)"
+out=$(run spillpace "capture 1; instr 64; $BLK; playlist 1 7 3; spillpace 1; audio 1; tap Play; wait 300; $SPILL; spillpace; songlist; patfile 2 0; patfile 4 0")
+expect "spill pace: a pass that took long serves the streams before the next file (2 new files, 2 paced passes), every file and the song are complete" "spillpace 2|songlist pos 0 1 2 4 7 3|patfile 2 0 bits 3:0 len 32 9:38 10:-4|patfile 4 0 bits 3:0 len 32 30:40 31:-4" "$(grep -E '^(spillpace|songlist|patfile)' <<<"$out" | paste -sd'|' -)"
 # D9: a same-pattern re-press needs two Undos, not three: the first takes the press (and the block) back, pattern 1 keeps the first press's notes
 # (the block is the one thing Undo restores of a re-press), the second takes the first press back. Read from the pattern in RAM (the file follows
 # with the autosave, up to 10 s later)
-out=$(run spillrepundo "capture 1; instr 64; audio 1; tap Play; wait 300; $RP1; tap F4; wait 100; songlist; $EDIT; tap F6; wait 600; songlist; $(psteps 0); tap F6; wait 601; songlist; $(psteps 0)")
+out=$(run spillrepundo "capture 1; instr 64; $BLK; audio 1; tap Play; wait 300; $RP1; $GRN; tap F4; wait 100; songlist; $UNDOW; tap F6; wait 600; songlist; $(psteps 0); tap F6; wait 601; songlist; $(psteps 0)")
 sl=$(grep -E '^songlist' <<<"$out" | paste -sd'|' -)
 st=$(grep '^step ' <<<"$out")
 expect "re-press undo: press and re-press make song 1 2, the first Undo takes the block back (song 1)" "songlist pos 0 1 2|songlist pos 0 1|songlist pos 0 1" "$sl"
-expect "re-press undo: the first Undo leaves pattern 1 with the notes of press 1, the second Undo empties it (two Undos, no dead step)" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0|" "$(sed -n 1,32p <<<"$st" | notes)|$(sed -n 33,64p <<<"$st" | notes)"
+expect "re-press undo: the first Undo leaves pattern 1 with the notes of press 1, the second Undo empties it (two Undos, no dead step)" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0|" "$(sed -n 1,32p <<<"$st" | notes)|$(sed -n 33,64p <<<"$st" | notes)"
 
 # a note off across a pattern boundary (7c): 62 starts at step 27 in pattern 1, 64 at step 36 in pattern 2, 66 at step 71 in pattern 3. 62 is released at
 # step 72 (two patterns on), 64 at step 37, 66 at step 73: each OFF is written in the pattern it falls in
-out=$(run spilloff "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 3000; midion 62 100 1000; midion 64 100 100; midioff 64 0 4000; midion 66 100 100; midioff 62 0 100; midioff 66 0 100; tap F4; wait 100; songlist; patfile 2 0; patfile 3 0; $(psteps 0)")
-expect "spill note off across: the OFFs of the notes of patterns 1 and 2 that fall in a later pattern are written there (pattern 3 gets the OFF of 62 two patterns on), no note rings on" "songlist pos 0 1 2 3|patfile 2 0 bits 1:0 len 32 4:40 5:-4|patfile 3 0 bits 1:0 len 32 7:42 8:-4 9:-4|0:36:64:0:0:0:0 1:-4:0:0:0:0:0 27:38:64:0:0:0:0" "$(grep -E '^(songlist|patfile)' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
-# a note still sounding past the last pattern of the press ends at the end of that pattern: 62 at step 27, released at step 38 of a take with no pattern 2
-out=$(run spillend "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 3000; midion 62 100 1300; midioff 62 0 100; tap F4; wait 100; songlist; $(psteps 0)")
-expect "note off past the last pattern: the OFF lands on the last step of the last pattern" "songlist pos 0 1|0:36:64:0:0:0:0 1:-4:0:0:0:0:0 27:38:64:0:0:0:0 31:-4:0:0:0:0:0" "$(grep -E '^songlist' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
+out=$(run spilloff "capture 1; instr 64; $BLK; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 3000; midion 62 100 1000; midion 64 100 100; midioff 64 0 4000; midion 66 100 100; midioff 62 0 100; midioff 66 0 100; tap F4; wait 100; songlist; patfile 2 0; patfile 3 0; $(psteps 0)")
+expect "spill note off across: the OFFs of the notes of patterns 1 and 2 that fall in a later pattern are written there (pattern 3 gets the OFF of 62 two patterns on), no note rings on" "songlist pos 0 1 2 3|patfile 2 0 bits 3:0 len 32 7:40 8:-4|patfile 3 0 bits 3:0 len 32 10:42 11:-4 12:-4|3:36:64:0:0:0:0 4:-4:0:0:0:0:0 30:38:64:0:0:0:0" "$(grep -E '^(songlist|patfile)' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
+# a note still sounding past the last pattern of the press ends at the end of that pattern: 62 at step 26, released at step 38 of a take with no pattern 2
+out=$(run spillend "capture 1; instr 64; $BLK; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 2500; midion 62 100 1300; midioff 62 0 100; tap F4; wait 100; songlist; $(psteps 0)")
+expect "note off past the last pattern: the OFF lands on the last step of the last pattern" "songlist pos 0 1|3:36:64:0:0:0:0 4:-4:0:0:0:0:0 26:38:64:0:0:0:0 31:-4:0:0:0:0:0" "$(grep -E '^songlist' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
+
+# 7c. where the notes land and the growth of an empty pattern (2.0.0 beta 3). A note lands on the pattern step the playhead was on when it was played
+#     (pos and ustep of its event, the stock quantise: the second half of a step is the next step), not on step 1 + the time since the first note.
+#     A pattern that holds nothing but the destination track grows (up to 128 steps, all tracks that follow its length) before the take spills,
+#     a pattern with notes on another track never does. Each spill pattern is a copy of the pattern with only the destination track replaced.
+#     Song: the song 1 2 3 played from the Song screen, the first note over pattern 1, the second over pattern 2 (the pattern on screen at the press)
+PS64() { local t=$1 s; for s in $(seq 0 63); do printf 'step %d %d; ' "$t" "$s"; done; }
+out=$(run landexact "capture 1; instr 64; audio 1; plen 64; tap Play; wait 4300; midion 60 100 100; midioff 60 0 200; capring; tap F4; wait 100; $(PS64 0)")
+expect "landing: a note played at pos 37 (ustep 47, the next step) lands on step 38, its OFF on 39 (a pattern of 64 steps, no step counted from the first note)" "cap 36 on v100 pos 37 ustep 47 instr 64 pat 1 flags 1 src 2 dest 15|38:36:64:0:0:0:0 39:-4:0:0:0:0:0" "$(grep '^cap ' <<<"$out" | sed -n 1p | sed -E 's/ t [0-9]+$//')|$(grep '^step ' <<<"$out" | notes)"
+out=$(run landsong "capture 1; instr 64; playlist 1 2 3; audio 1; tap Song; wait 300; tap Play; wait 300; midion 60 100 100; midioff 60 0 3700; midion 62 100 100; midioff 62 0 100; capring; tap Pattern; wait 300; tap F4; wait 100; fx34popup; patfile 1 0; patfile 2 0; $(psteps 0); $UNDOW; tap F6; wait 700; patfile 1 0; patfile 2 0; $(psteps 0)")
+expect "landing in a song: the ring has the first note over pattern 1 and the second over pattern 2" "pat 1|pat 2" "$(grep '^cap ' <<<"$out" | grep -E ' on ' | grep -oE 'pat [0-9]+' | paste -sd'|' -)"
+expect "landing in a song: the first note is in pattern 1 (step 3), the second in the pattern on screen, pattern 2 (step 4), the popup is the usual one" "fx34popup 'Captured 2 notes' 'Undo to revert'|patfile 1 0 bits 1:0 len 32 3:36 4:-4|patfile 2 0 bits 1:0 len 32 4:38 5:-4|4:38:64:0:0:0:0 5:-4:0:0:0:0:0" "$(grep -E '^(fx34popup|patfile)' <<<"$out" | sed -n 1,3p | paste -sd'|' -)|$(grep '^step ' <<<"$out" | sed -n 1,32p | notes)"
+expect "landing in a song: one Undo takes both patterns back (the file of pattern 1 and the pattern on screen)" "patfile 1 0 bits 0:0 len 32|patfile 2 0 bits 0:0 len 32|" "$(grep -E '^patfile' <<<"$out" | sed -n 3,4p | paste -sd'|' -)|$(grep '^step ' <<<"$out" | sed -n 33,64p | notes)"
+LENS48="lens mark 0 pattern 48 tracks 48 48 48 48 48 48 48 48 48 48 48 48 48 48 48 48 label 48"
+LENS32="lens mark 0 pattern 32 tracks 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 label 32"
+out=$(run growfit "capture 1; instr 64; wait 2; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; fx34popup; songlist; $(PS64 0); $UNDOW; tap F6; wait 600; lens; songlist; $(PS64 0)")
+expect "growth: an empty pattern lengthens to the next stock length that holds the take (step 42 needs 48), all tracks follow, no spill" "$LENS48|fx34popup 'Captured 2 notes' 'Undo to revert'|songlist pos 0 1|3:36:64:0:0:0:0 4:-4:0:0:0:0:0 41:38:64:0:0:0:0 42:-4:0:0:0:0:0" "$(grep -E '^(lens|fx34popup|songlist)' <<<"$out" | sed -n 1,3p | paste -sd'|' -)|$(grep '^step ' <<<"$out" | sed -n 1,64p | notes)"
+expect "growth: one Undo takes the notes and the length back (32 steps, nothing on the steps, the song as before)" "$LENS32|songlist pos 0 1|" "$(grep -E '^(lens|songlist)' <<<"$out" | sed -n 3,4p | paste -sd'|' -)|$(grep '^step ' <<<"$out" | sed -n 65,128p | notes)"
+out=$(run growmax "capture 1; instr 64; wait 2; setstep 0 20 55 7 0 0 0 0; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 14800; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; fx34popup; songlist; patfile 1 0; patfile 2 0; $UNDOW; tap F6; wait 600; lens; songlist; patfile 2 0; step 0 20")
+expect "growth to 128, then the spill: step 133 does not fit, the pattern is 128 steps, pattern 2 (128 steps too) holds the rest, the old note of the destination track stays in pattern 1 only" \
+  "lens mark 0 pattern 128 tracks 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 label 128|fx34popup 'Captured 2 notes' '2 patterns'|songlist pos 0 1 2|patfile 1 0 bits 1:0 len 128 3:36 4:-4 20:55|patfile 2 0 bits 1:0 len 128 4:38 5:-4" "$(grep -E '^(lens|fx34popup|songlist|patfile)' <<<"$out" | sed -n 1,5p | paste -sd'|' -)"
+expect "growth to 128: one Undo takes the length, the spill pattern and its song slot back, the old note stays" "$LENS32|songlist pos 0 1|patfile 2 0 bits 0:0 none|step 0 20 note 55 instr 7 fx0 0:0 fx1 0:0" "$(grep -E '^(lens|songlist|patfile|step)' <<<"$out" | sed -n 5,8p | paste -sd'|' -)"
+out=$(run growpoly "capture 1; instr 64; wait 2; tracklen 5 16; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; $UNDOW; tap F6; wait 600; lens")
+expect "growth, polymeter: a track that was shorter than the pattern keeps its length (16), the pattern mark stays, the rest follows to 48, one Undo gives the 32 back" "lens mark 1 pattern 48 tracks 48 48 48 48 48 16 48 48 48 48 48 48 48 48 48 48 label 48|lens mark 1 pattern 32 tracks 32 32 32 32 32 16 32 32 32 32 32 32 32 32 32 32 label 32" "$(grep '^lens' <<<"$out" | paste -sd'|' -)"
+out=$(run growstop "capture 1; instr 64; wait 2; audio 1; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 6000; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; lens; fx34popup; songlist; $(PS64 0)")
+expect "growth, transport stopped: the take of step 91 (first note on step 1) grows the pattern to 96 steps, no spill" "lens mark 0 pattern 96 tracks 96 96 96 96 96 96 96 96 96 96 96 96 96 96 96 96 label 96|fx34popup 'Captured 3 notes' 'Undo to revert'|songlist pos 0 1" "$(grep -E '^(lens|fx34popup|songlist)' <<<"$out" | paste -sd'|' -)"
+out=$(run spillcopy "capture 1; instr 64; $BLK; setstep 0 20 55 7 0 0 0 0; setstep 2 5 60 3 0 0 0 0; audio 1; tap Play; wait 300; $RP1; lens; songlist; patfile 1 0; patfile 2 0; patfile 2 1; patfile 2 2; $UNDOW; tap F6; wait 600; songlist; patfile 2 0; patfile 2 1; lens")
+expect "spill copy: a pattern with notes on other tracks does not grow (32 steps), pattern 2 is a copy of it: the other tracks as they were, the destination track only the take (no old note of step 20)" "$LENS32|songlist pos 0 1 2|patfile 1 0 bits 7:0 len 32 3:36 4:-4 20:55|patfile 2 0 bits 7:0 len 32 9:38 10:-4|patfile 2 1 bits 7:0 len 32 0:50|patfile 2 2 bits 7:0 len 32 5:60" "$(grep -E '^(lens|songlist|patfile)' <<<"$out" | sed -n 1,6p | paste -sd'|' -)"
+expect "spill copy: one Undo takes the spill pattern and its slot back, the length is as it was" "songlist pos 0 1|patfile 2 0 bits 0:0 none|patfile 2 1 bits 0:0 none|$LENS32" "$(grep -E '^(lens|songlist|patfile)' <<<"$out" | sed -n 7,10p | paste -sd'|' -)"
 
 # 8. where the ring is fed and where the button works: stopped, Rec, red mode, another screen
 out=$(run stopped "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap Play; wait 300; tap F4; wait 100; $(psteps 0); capring")
-expect "stopped after a run: the press writes the take (a stopped transport is no reason to refuse), the events stay" "0:36:64:0:0:0:0 1:-4:0:0:0:0:0|capring count 2" "$(grep '^step ' <<<"$out" | notes)|$(grep '^capring' <<<"$out")"
+expect "stopped after a run: the press writes the take (a stopped transport is no reason to refuse, the take keeps where it was played), the events stay" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0|capring count 2" "$(grep '^step ' <<<"$out" | notes)|$(grep '^capring' <<<"$out")"
 out=$(run notplayed "capture 1; instr 64; audio 1; midion 60 100 100; midioff 60 0 200; capring")
 expect "stopped: notes played while the transport is stopped are kept, flagged" "capring count 2" "$(grep '^capring' <<<"$out")"
 out=$(run notplayed2 "capture 1; instr 64; audio 1; midion 60 100 100; midioff 60 0 200; tap Play; wait 300; tap F4; wait 100; $(psteps 0)")
@@ -299,9 +351,9 @@ for ro in 1 3; do
   expect "stopped press, record option $ro: the first note has micro move 0 (the note itself is the grid), the others the micro move of the time since it" "$want" "$(grep '^stepv' <<<"$out" | sed -E 's/ move / micro /' | paste -sd'|' -)"
 done
 # the whole take stopped, never run: no Play at all, a chord (two notes at once) and a note on the next pattern (a take longer than the pattern spills)
-out=$(run stopspill "capture 1; instr 64; audio 1; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 6000; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; fx34popup; songlist; patfile 2 0; patfile 3 0; $(psteps 0)")
-expect "stopped spill: a take of 3 notes over 10.5 s (step 91) with the transport never started fills the pattern and 2 new patterns put into the song after it" "fx34popup 'Captured 3 notes' '3 patterns'|songlist pos 0 1 2 3|patfile 2 0 bits 1:0 len 32 6:38 7:-4|patfile 3 0 bits 1:0 len 32 27:40 28:-4|0:36:64:0:0:0:0 1:-4:0:0:0:0:0" "$(grep -E '^(songlist|patfile|fx34popup)' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
-out=$(run stopnosong "capture 1; instr 64; pattern 4; audio 1; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; fx34popup; songlist")
+out=$(run stopspill "capture 1; instr 64; $BLK; audio 1; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 6000; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; fx34popup; songlist; patfile 2 0; patfile 3 0; $(psteps 0)")
+expect "stopped spill: a take of 3 notes over 10.5 s (step 91) with the transport never started fills the pattern and 2 new patterns put into the song after it" "fx34popup 'Captured 3 notes' '3 patterns'|songlist pos 0 1 2 3|patfile 2 0 bits 3:0 len 32 6:38 7:-4|patfile 3 0 bits 3:0 len 32 27:40 28:-4|0:36:64:0:0:0:0 1:-4:0:0:0:0:0" "$(grep -E '^(songlist|patfile|fx34popup)' <<<"$out" | paste -sd'|' -)|$(grep '^step ' <<<"$out" | notes)"
+out=$(run stopnosong "capture 1; instr 64; pattern 4; $BLK; audio 1; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; fx34popup; songlist")
 expect "stopped spill: a pattern with no slot in the song gets no spill (the note past it is left out and counted), as when running" "fx34popup 'Captured 1 note' '1 left out'|songlist pos 0 1" "$(grep -E '^(songlist|fx34popup)' <<<"$out" | paste -sd'|' -)"
 # the square: empty (no take) is state 1, ready (3) as soon as a note was played with the transport stopped, gap (4) after 31 s, the press still
 # writes from the gap state (the take stays), Rec refuses
@@ -387,7 +439,7 @@ out=$(run gaplost "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 1
 expect "gap: a held note (lost note off) keeps the take at 100 s, a note 121 s after the last event starts take 2 (the 120 s rule)" \
   "capind state 3 take 1 ring 3 seq 3|capind state 3 take 2 ring 1 seq 4" "$(grep '^capind' <<<"$out" | sed -E 's/ draws [0-9]+//' | paste -sd'|' -)"
 out=$(run gapcap "capture 1; instr 64; audio 1; tap Play; wait 300; $G1; wait 30900; midion 62 100 100; midioff 62 0 200; tap F4; wait 100; $(psteps 0)")
-expect "gap: a press after the gap writes only the new take (its first note on step 0)" "1:0:0:38" "$(grep '^step ' <<<"$out" | notes | tr ' ' '\n' | grep -c ':38:64:'):$(grep '^step ' <<<"$out" | notes | tr ' ' '\n' | grep -c ':36:64:'):$(grep '^step 0 0 ' <<<"$out" | notes | cut -d: -f1):$(grep '^step 0 0 ' <<<"$out" | notes | cut -d: -f2)"
+expect "gap: a press after the gap writes only the new take (its first note on its own playhead step, 17: 31.4 s on)" "1:0:17:38" "$(grep '^step ' <<<"$out" | notes | tr ' ' '\n' | grep -c ':38:64:'):$(grep '^step ' <<<"$out" | notes | tr ' ' '\n' | grep -c ':36:64:'):$(grep '^step ' <<<"$out" | notes | tr ' ' '\n' | grep ':38:64:' | cut -d: -f1):$(grep '^step ' <<<"$out" | notes | tr ' ' '\n' | grep ':38:64:' | cut -d: -f2)"
 
 for g in ind-off ind-empty ind-ready ind-stale ind-cleared ind-after-clear ind-master ind-gap ind-ready-stopped; do golden "$g"; done
 fi

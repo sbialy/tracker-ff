@@ -160,6 +160,7 @@ class cSongEditor : public ModuleBase
     void partsUpdate();              // the playing Part on the table (every 100 ms)
     void partsBind();                // the keys of the Parts view (setDefaultScreenFunct)
     void partsModeChanged();         // Rec toggled
+    void partsStop();                // the page is left (the Mini note keyboard of Build closes)
     void partsRefresh();             // redraw the table, the labels and the pad lights
     int16_t lastPartPos = -2;
     uint8_t lastPartsLabels = 0xFF;

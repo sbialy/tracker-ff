@@ -13,6 +13,7 @@
 // logged ones, the first block against a fresh init patch of the part's type).
 #include <unicorn/unicorn.h>
 #include "../../../core/source/mtTuning.h"
+#include "plug_files_imx.h"
 
 #include "PolySynth/Synth.h"
 #include "PolySynth/Instrument.h"
@@ -28,6 +29,7 @@
 #include "PolySynth/SampleStore.h"
 #include "PolySynth/config.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -181,6 +183,53 @@ void fsHook(uc_engine*, uint64_t, uint32_t, void* user)
     uc_mem_write(g.uc, g.at("h2_fs"), &q, sizeof q);
 }
 
+// Guest heap probe (sim only): the in-use bytes of the guest's newlib-nano heap (break minus the free list), sampled at every _malloc_r
+// entry for a peak. The guest heap is where the stock synth stack allocates on the unit (closed lib, Chiptune voices, patches), from the
+// same newlib-nano malloc over the 138,752 B DTCM heap of the Tracker+ and Mini linker script.
+struct GuestHeap { uint32_t start = 0, brkSym = 0, freeSym = 0, peak = 0, last = 0, mallocs = 0; };
+GuestHeap g_heap;
+uint32_t guestHeapInUse(uc_engine* uc)
+{
+    uint32_t brk = 0, c = 0;
+    uc_mem_read(uc, g_heap.brkSym, &brk, 4);
+    if (!brk || !g_heap.start) return 0;
+    uc_mem_read(uc, g_heap.freeSym, &c, 4);
+    uint32_t freeBytes = 0;
+    for (int i = 0; c && i < 100000; i++)
+    {
+        uint32_t ch[2];
+        uc_mem_read(uc, c, ch, 8);
+        freeBytes += ch[0];
+        c = ch[1];
+    }
+    return brk - g_heap.start - freeBytes;
+}
+void heapHook(uc_engine* uc, uint64_t, uint32_t, void*)
+{
+    const uint32_t u = guestHeapInUse(uc);
+    g_heap.mallocs++;
+    if (u > g_heap.peak) g_heap.peak = u;
+}
+
+// h2_files_trap: one PLUG_EXT_FILES request of an engine's service (harness.cpp plug::imxFiles), served by the unit's own plug::imxFiles over the sim card
+struct FilesReq { uint32_t op, a, b, n; int32_t ret; };
+void filesHook(uc_engine*, uint64_t, uint32_t, void* user)
+{
+    Guest& g = *static_cast<Guest*>(user);
+    FilesReq q;
+    g.read("h2_files", &q, sizeof q);
+    char path[64] = { 0 };
+    g.read("h2_files_path", path, sizeof path - 1);
+    static int16_t wav[4096];
+    char name[64] = { 0 };
+    const bool wave = q.op == plug::kFilesRead || q.op == plug::kFilesReadPath;
+    void* buf = wave ? static_cast<void*>(wav) : static_cast<void*>(name);
+    q.ret = plug::imxFiles(q.op, q.a, q.b, buf, wave ? std::min<uint32_t>(q.n, 4096) : std::min<uint32_t>(q.n, sizeof name), path);
+    if (wave && q.ret > 0) uc_mem_write(g.uc, g.at("h2_files_buf"), wav, sizeof wav);
+    if (!wave && q.ret >= 0) uc_mem_write(g.uc, g.at("h2_files_name"), name, sizeof name);
+    uc_mem_write(g.uc, g.at("h2_files"), &q, sizeof q);
+}
+
 Guest* guest()
 {
     if (g_guest) return g_guest;
@@ -232,6 +281,21 @@ Guest* guest()
     const uint64_t trap = g->at("h2_fs_trap") & ~1u;
     uc_hook hh;
     uc_hook_add(g->uc, &hh, UC_HOOK_CODE, reinterpret_cast<void*>(fsHook), g, trap, trap);
+    {
+        auto e = g->sym.find("end"), b = g->sym.find("heap_end.0"), fl = g->sym.find("__malloc_free_list"), m = g->sym.find("_malloc_r");
+        if (e != g->sym.end() && b != g->sym.end() && fl != g->sym.end() && m != g->sym.end())
+        {
+            g_heap.start = (e->second + 7) & ~7u;
+            g_heap.brkSym = b->second;
+            g_heap.freeSym = fl->second;
+            uc_hook mh;
+            const uint64_t ma = m->second & ~1u;
+            uc_hook_add(g->uc, &mh, UC_HOOK_CODE, reinterpret_cast<void*>(heapHook), nullptr, ma, ma);
+        }
+    }
+    const uint64_t ftrap = g->at("h2_files_trap") & ~1u;
+    uc_hook fh;
+    uc_hook_add(g->uc, &fh, UC_HOOK_CODE, reinterpret_cast<void*>(filesHook), g, ftrap, ftrap);
     g->call("h_boot");
     if (g->call("h2_init") != 0) { fprintf(stderr, "plusproxy: h2_init failed\n"); abort(); }
     fprintf(stderr, "plusproxy: closed libPolySynth guest %s (%zu symbols), stock polysynth:: API proxied\n", elf, g->sym.size());
@@ -778,7 +842,48 @@ void polysynth::plugimx::partMpe(int part, float memberRange, float pressAmount)
 }
 void polysynth::plugimx::partNoteBend(int part, uint8_t chan, int raw) { guest()->call("h2_note_bend", part, chan, raw); }
 void polysynth::plugimx::partNotePress(int part, uint8_t chan, uint8_t press) { guest()->call("h2_note_press", part, chan, press); }
+// Part controls of the plugin engines (Synth::plugTable, plugTape, the Synth play page's Bend row, tableVoiceSilent): the state lives in the guest
+void polysynth::plugimx::partBendRange(int part, float semitones) { guest()->call("h2_part_bend_range", part, int(lroundf(semitones * 100.0f))); }
+void polysynth::plugimx::partTable(int part, float semis, float gain)
+{
+    guest()->call("h2_part_table", part, int(lroundf(semis * 100.0f)), int(lroundf(gain * 100.0f)));
+}
+void polysynth::plugimx::partTape(int part, bool start, uint32_t frames) { guest()->call("h2_part_tape", part, start ? 1 : 0, int(frames)); }
+bool polysynth::plugimx::partActive(int part) { return guest()->call("h2_part_active", part) != 0; }
+bool polysynth::plugimx::view(int typeId, const float* values, uint32_t count, int8_t* out, uint32_t n)
+{
+    Guest& g = *guest();
+    if (!values || !out || n == 0 || n > 256 || count > 84) return false;
+    g.write("h2_view_in", values, size_t(count) * sizeof(float));
+    if (g.call("h2_view", typeId, int(count), int(n)) == 0) return false;
+    g.read("h2_view_out", out, n);
+    return true;
+}
+uint32_t polysynth::plugimx::service(int typeId, uint32_t part, const float* values, uint32_t count)
+{
+    Guest& g = *guest();
+    if (!values || count > 84) return 0;
+    g.write("h2_view_in", values, size_t(count) * sizeof(float));
+    return uint32_t(g.call("h2_service", typeId, int(part), int(count)));
+}
+// the "plugpart" poke (host_poke.cpp): field f of the guest's part controls (PlugSynthVoice.cpp partProbe)
+int uishotPlugPart(int part, int f) { return guest()->call("h2_part_probe", part, f); }
 void polysynth::plugimx::noteChord(int part, uint8_t note, uint8_t chord, int8_t strum)
 {
     guest()->call("h2_note_chord", part, note, int(chord) | int(uint8_t(strum)) << 8);
+}
+
+// guestheap: the guest heap now, its peak since the last reset, the break (sim only)
+void uishotGuestHeap(uint32_t* inUse, uint32_t* peak, uint32_t* brk, uint32_t* mallocs, bool reset)
+{
+    Guest* g = guest();
+    uint32_t b = 0;
+    if (g_heap.brkSym) uc_mem_read(g->uc, g_heap.brkSym, &b, 4);
+    const uint32_t u = guestHeapInUse(g->uc);
+    if (u > g_heap.peak) g_heap.peak = u;
+    *inUse = u;
+    *peak = g_heap.peak;
+    *brk = b ? b - g_heap.start : 0;
+    *mallocs = g_heap.mallocs;
+    if (reset) g_heap.peak = u, g_heap.mallocs = 0;
 }

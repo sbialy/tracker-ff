@@ -81,6 +81,7 @@ struct CaptureScratch
 {
     uint16_t off[kCaptureRing];
     uint16_t open[128];
+    uint16_t ref[kCaptureRing]; // for every note on the first note on of its run (the playhead it lands from), 0xFFFF: not written (an extra pattern)
 };
 extern CaptureScratch captureScratch;
 
@@ -166,13 +167,32 @@ uint8_t crc8(const void* data, uint32_t n);          // CRC-8 (poly 0x07, init 0
 namespace capspill
 {
 constexpr uint8_t kMaxPatterns = 16;                 // the pattern on screen and up to 15 new ones
+constexpr uint8_t kMaxOthers = 3;                    // other patterns of the song a take can land in besides the one on screen
 // up to `want` pattern numbers nobody uses (no notes, not on screen, not in the song, not a Part's source), and only when the pattern on
 // screen has a slot in the song and the song has room. 0 while a Part plays or Performance mixes tracks
 uint8_t freePatterns(uint8_t want, uint8_t* number);
-Sequencer::strPattern* scratch(const Sequencer::strPattern* like); // an empty pattern with the lengths of `like` (the Song screen's scratch)
+// The take's notes for a press: for every note on of the take (the ring events from `first`, `count` of them) the index of the note off that
+// ends it in captureScratch.off (0xFFFF: still held) and the first note on of its run in captureScratch.ref (0xFFFF: not written). A run is the
+// notes over the same pattern: the pattern of the event while the transport ran, `cur` for a note played stopped (and for every note when none
+// was played over `cur`: playedHere false, one run). other: the up to kMaxOthers patterns besides `cur` the notes were played over, left: the
+// notes over more than that. Returns the number of notes on
+uint16_t scan(uint32_t first, uint16_t count, uint8_t cur, uint8_t* other, uint8_t* nOther, bool* playedHere, uint16_t* left);
+// the notes of the take over pattern `number` that were to be written (what a press that cannot open that pattern leaves out)
+uint16_t onsetsOver(uint32_t first, uint16_t count, uint8_t cur, uint8_t number);
+// the popup of a press: "Captured N notes", the second line "Undo to revert", or the patterns made and the notes left out
+void announce(uint16_t placed, uint8_t extra, uint16_t left);
+// a copy of `like` (every track, its effects and lengths) with the destination track cleared (the Song screen's scratch): a spill pattern
+Sequencer::strPattern* copyOf(const Sequencer::strPattern* like, int track);
+// the pattern on screen runs past its end: when no other track holds a note it is lengthened (every track that plays its whole length follows,
+// the polymeter marks stay in order) to the next stock length that fits `need` steps, 128 at most. Returns the length the destination track plays now
+int grow(int track, int need);
+// the pattern a take landed in besides the one on screen: it is read from the Workspace (nullptr: the press may not touch it), backed up for the one
+// Undo of the press, and written back by otherSave. The same scratch as copyOf: use one at a time
+Sequencer::strPattern* otherOpen(uint8_t number);
+void otherSave(uint8_t number, Sequencer::strPattern* p);
 void save(uint8_t number, Sequencer::strPattern* p);                // to the Workspace, the pattern bits of the song follow
 // after the press's Undo snapshot and the saves: the new patterns into the song after the slot of the pattern on screen, and the group record
-void land(uint8_t n, const uint8_t* number);
+void land(uint8_t n, const uint8_t* number);        // also records the other patterns written by otherSave
 void undoStored(uint8_t slot);                       // fileManagerUndo.cpp: a pattern Undo snapshot went into this slot
 bool undone(uint8_t slot);                           // fileManagerUndo.cpp: Undo restored this slot. True: it was a spill, it is gone, no redo
 void forget();                                       // a project closes

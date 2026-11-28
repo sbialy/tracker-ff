@@ -14,6 +14,7 @@
 #include "fileManager.h"
 #include "mtAudioEngine.h"
 #include "mtPadBoard.h"
+#include "mtTuning.h"
 #include "mtPatternGen.h"
 #include "mtPadsBacklight.h"
 #include "mtSequencer.h"
@@ -2165,7 +2166,12 @@ void functEncoder(int16_t value)
 
             if (PTE->editParam == PTE->EditNote)
             {
+#ifdef TRACKER_MINI
+                // ++ and -- step one octave: one period of the project tuning
+                value = value == 10 ? tuning::octaveKeys() : (value == -10 ? -tuning::octaveKeys() : value);
+#else
                 value = value == 10 ? 12 : (value == -10 ? -12 : value);
+#endif
             }
         }
 
@@ -2999,7 +3005,11 @@ static void functFx1(uint8_t state)
         PTE->showActualParamOnBar();
         PTE->cancelPopups();
 
-        if (mtPopups.isNoteKeyboardPopupActive())
+        if (mtPopups.isNoteKeyboardPopupActive()
+#ifdef TRACKER_MINI
+            && !sequencer.chordCaptureCell(1)   // a MIDI Chord cell: the keyboard stays, its keys are the pads of the chord capture
+#endif
+        )
         {
             if (!mtPopups.toggleNoteKeyboardPopup())
             {
@@ -3058,7 +3068,11 @@ static void functFx2(uint8_t state)
         PTE->showActualParamOnBar();
         PTE->cancelPopups();
 
-        if (mtPopups.isNoteKeyboardPopupActive())
+        if (mtPopups.isNoteKeyboardPopupActive()
+#ifdef TRACKER_MINI
+            && !sequencer.chordCaptureCell(0)   // a MIDI Chord cell: the keyboard stays, its keys are the pads of the chord capture
+#endif
+        )
         {
             if (!mtPopups.toggleNoteKeyboardPopup())
             {
@@ -3460,10 +3474,21 @@ void changeSelectedStepValue(int16_t value)
     switch (PTE->editParam)
     {
         case cPatternEditor::EditNote:
+        {
+            bool octaveShift = PTE->buttons->isButtonPressed(interfaceButtonShift);
+#ifdef TRACKER_MINI
+            // Plus10 / Minus10 (++ and --) step one octave: one period of the project tuning
+            if (value == 10 || value == -10)
+            {
+                value = value / 10;
+                octaveShift = true;
+            }
+#else
             value = value == 10 ? 12 : (value == -10 ? -12 : value);
-            sequencer.changeSelectionNote(value,
-                                          PTE->buttons->isButtonPressed(interfaceButtonShift));
+#endif
+            sequencer.changeSelectionNote(value, octaveShift);
             break;
+        }
 
         case cPatternEditor::EditInstr: sequencer.changeSelectionInstrument(value); break;
 
@@ -3674,7 +3699,8 @@ static void functPreview()
 }
 
 // Capture (Config > Features, green mode, button 3): a short press, taken on the release, writes the take (the notes played since the last gap) into
-// the destination track of the playing pattern, one Undo. A long press (the first hold event of the button, 333 ms) forgets the played notes instead and its
+// the destination track of the playing pattern, one Undo, and leaves the editor in the edit mode (Rec on) so that Undo (button 6) is bound at once. In the edit mode
+// button 3 is the Fill again, Capture is a green mode action only. A long press (the first hold event of the button, 333 ms) forgets the played notes instead and its
 // release captures nothing. Shift + button 3 is the track mute, which takes the button over while Shift is down.
 static void functCapture(uint8_t state)
 {
@@ -3697,8 +3723,21 @@ static void functCapture(uint8_t state)
     {
         if (pressed && !cleared)
         {
-            sequencer.captureCommit();
+            const bool written = sequencer.captureCommit();
             PTE->refreshPattern();
+            if (written && !sequencer.isRec() && !sequencer.isPerformanceImageMixed())
+            {
+                // the take is in the pattern: the editor goes to the edit mode (as the Rec key does), where Undo (button 6) is bound and takes it back.
+                // Not with Performance tracks switched (the Rec key refuses there too: an edit would land in the mixed tracks)
+                if (sequencer.isPlay() && !sequencer.isPlayingSelection())
+                {
+                    PTE->trackerPattern.selectState = 1;
+                    PTE->trackerPattern.selectColumn = 0;
+                    PTE->isSelectingNow = 0;
+                }
+                PTE->editMode = 1;
+                PTE->refreshEditState();
+            }
         }
         pressed = false;
     }

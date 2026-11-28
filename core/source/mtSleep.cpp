@@ -153,6 +153,7 @@ void mtSleep::updateRestartMode(bool recordHeld)
         return;
     }
 
+#if !defined(PLATFORM_IMX) || defined(FEATURE_EXT_HOOKS)   // Tracker+ and the Mini have no restart path: nothing would read /.autorestart back (parity round 1, row 22)
     if (shutdownState == shutdownStateNone && restartRecordKey &&
         restart_mode::shouldEnter(restartActive, restartWindowOpen, recordHeld))
     {
@@ -170,6 +171,7 @@ void mtSleep::updateRestartMode(bool recordHeld)
         restartWindowOpen = false;
         setRestartActive(fs->exists(restart_mode::kFilePath)); // no card or a write error: the mode stays off
     }
+#endif
 }
 
 void mtSleep::resetMCU()

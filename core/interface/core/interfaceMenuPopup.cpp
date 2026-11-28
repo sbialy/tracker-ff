@@ -30,8 +30,11 @@ const char* const kModuleNamesList[kMenuModulesCount] = { "Pattern",
 
 #ifdef TRACKER_MINI
 
-uint32_t instrumentParamOptions[2] = { 1, 2 };
-InterfaceMenuPopup::ModuleModes instrumentParamModes = { 2, instrumentParamOptions, { 2, 0 } };
+// Every page the Params key reaches (cInstrumentEditor::start: 5 is the third page, 6 the fourth). A synth part has Synth, Macros,
+// Automation and Table, a sample part Parameters, Envelopes and Table: miniInstrumentPageCount() sets the count when the Menu opens
+uint32_t instrumentParamOptions[4] = { 1, 2, 5, 6 };
+InterfaceMenuPopup::ModuleModes instrumentParamModes = { 4, instrumentParamOptions, { 4, 0 } };
+uint8_t miniInstrumentPageCount(); // fIinstrEdit.cpp
 #ifdef FEATURE_PLUG_HOST
 // mode 4: the Master Inserts page (plug_ui.cpp), the Mini has no Shift + Saturation route on the stock panel layout of the popup
 uint32_t masterOptions[4] = { (1 << 8), (2 << 8), (3 << 8), (4 << 8) };
@@ -157,6 +160,12 @@ void InterfaceMenuPopup::showModulePopup(ModuleBase* sourceModule,
         modulesMenuTexts[box] = kModuleNamesList[menuFunctions[box]];
         if (modules[menuFunctions[box]].modes != nullptr)
         {
+#ifdef TRACKER_MINI
+            if (modules[menuFunctions[box]].modes == &instrumentParamModes)
+            {
+                instrumentParamModes.count = instrumentParamModes.modes.count = miniInstrumentPageCount();
+            }
+#endif
             modules[menuFunctions[box]].modes->modes.current =
               modules[menuFunctions[box]].module->getCurrentModeIdx();
             modulesMenuModes[box] = &modules[menuFunctions[box]].modes->modes;

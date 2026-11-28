@@ -196,27 +196,27 @@ verdict chordnm $r "Chord names: on by default (^7), Off through the page (digit
 # tools/modit/make_host_module.py. Without the file the square stays hidden and button 3 shows the extras.plg popup, the ring still fills
 # None of these cards carries /.develop.
 MH="$G/../../../modit/make_host_module.py"
-CAPRUN="features;tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;tap F4;wait 100;step 0 0;wait 1500;capind"
+CAPRUN="features;tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;tap F4;wait 100;step 0 3;wait 1500;capind"
 fresh capture; mkdir -p "$O/capture/sd/Plugins/Ext"; python3 -I "$MH" "$O/capture/sd/Plugins/Ext/extras.plg" >/dev/null
 run capture "" "$CAPRUN"
 r=0; end capture || r=1
 [ ! -e "$O/capture/sd/.develop" ] || { echo "    the card has /.develop"; r=1; }
 has capture "feature capture on 1 listed 1 value On" || { echo "    not on by default without /.develop"; r=1; }
-has capture "step 0 0 note 36 instr 64" || { echo "    button 3 did not capture: $(grep -E '^step ' "$O/capture/log.txt" | tail -1)"; r=1; }
+has capture "step 0 3 note 36 instr 64" || { echo "    button 3 did not capture: $(grep -E '^step ' "$O/capture/log.txt" | tail -1)"; r=1; }
 [ -e "$O/capture/sd/Features/capture.cfg" ] && { echo "    capture.cfg written by a start that changed nothing"; r=1; }
 # the current version with on 0 is the kill switch and stays off
 fresh captureoff; mkdir -p "$O/captureoff/sd/Features" "$O/captureoff/sd/Plugins/Ext"; python3 -I "$MH" "$O/captureoff/sd/Plugins/Ext/extras.plg" >/dev/null
 printf 'feature 1\nid capture\nversion 3\non 0\n' > "$O/captureoff/sd/Features/capture.cfg"
-run captureoff "" "features;tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;tap F4;wait 100;step 0 0;capind"
+run captureoff "" "features;tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;tap F4;wait 100;step 0 3;capind"
 end captureoff || r=1
-has captureoff "feature capture on 0 listed 1 value Off" && has captureoff "step 0 0 note -1 " && has captureoff "capind state 0 " || { echo "    the kill switch did not turn it off: $(grep -E '^step |^capind|capture' "$O/captureoff/log.txt" | tail -3 | tr '\n' ' ')"; r=1; }
+has captureoff "feature capture on 0 listed 1 value Off" && has captureoff "step 0 3 note -1 " && has captureoff "capind state 0 " || { echo "    the kill switch did not turn it off: $(grep -E '^step |^capind|capture' "$O/captureoff/log.txt" | tail -3 | tr '\n' ' ')"; r=1; }
 # a file of an older version (1: the old opt-in, 2: the build that was listed with /.develop only) loses its on line: Capture is on
 for v in 1 2; do
   fresh capturev$v; mkdir -p "$O/capturev$v/sd/Features" "$O/capturev$v/sd/Plugins/Ext"; python3 -I "$MH" "$O/capturev$v/sd/Plugins/Ext/extras.plg" >/dev/null
   printf 'feature 1\nid capture\nversion %s\non 0\nidle 20\n' "$v" > "$O/capturev$v/sd/Features/capture.cfg"
-  run capturev$v "" "features;tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;tap F4;wait 100;step 0 0"
+  run capturev$v "" "features;tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;tap F4;wait 100;step 0 3"
   end capturev$v || r=1
-  has capturev$v "feature capture on 1 listed 1 value On" && has capturev$v "step 0 0 note 36 instr 64" || { echo "    version $v capture.cfg with on 0 kept Capture off: $(grep -E '^step |feature capture' "$O/capturev$v/log.txt" | tr '\n' ' ')"; r=1; }
+  has capturev$v "feature capture on 1 listed 1 value On" && has capturev$v "step 0 3 note 36 instr 64" || { echo "    version $v capture.cfg with on 0 kept Capture off: $(grep -E '^step |feature capture' "$O/capturev$v/log.txt" | tr '\n' ' ')"; r=1; }
 done
 # off through the page writes version 3 on 0 and the next start keeps it off (a user who turns it off stays off)
 fresh capturetog; mkdir -p "$O/capturetog/sd/Features"; printf 'feature 1\nid capture\nversion 2\non 0\n' > "$O/capturetog/sd/Features/capture.cfg"
@@ -224,14 +224,14 @@ run capturetog "" "features;$NAV;tap Down 5;wait 300;tap F8;wait 500;tap F8;wait
 end capturetog || r=1
 has capturetog "feature capture on 0 listed 1 value Off" || { echo "    the page did not switch Capture off: $(grep -E 'feature ' "$O/capturetog/log.txt" | tail -3 | tr '\n' ' ')"; r=1; }
 [ "$(cfg capturetog capture)" = "feature 1 id capture version 3 on 0 " ] || { echo "    capture.cfg: $(cfg capturetog capture)"; r=1; }
-run capturetog "" "features;tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;tap F4;wait 100;step 0 0;capind"
-has capturetog "feature capture on 0 listed 1 value Off" && has capturetog "step 0 0 note -1 " || { echo "    off not kept across a start: $(grep -E '^step |feature capture' "$O/capturetog/log.txt" | tr '\n' ' ')"; r=1; }
+run capturetog "" "features;tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;tap F4;wait 100;step 0 3;capind"
+has capturetog "feature capture on 0 listed 1 value Off" && has capturetog "step 0 3 note -1 " || { echo "    off not kept across a start: $(grep -E '^step |feature capture' "$O/capturetog/log.txt" | tr '\n' ' ')"; r=1; }
 # no extras.plg: the square stays hidden, nothing is captured, the press names Capture and extras.plg (the take logic is the module)
 fresh capturenomod
-run capturenomod "" "tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;wait 6000;capind;tap F4;wait 100;shot S/cap-nomod-press.png;step 0 0;capind"
+run capturenomod "" "tap Pattern;wait 300;instr 64;audio 1;tap Play;wait 300;midion 60 100 100;midioff 60 0 200;wait 6000;capind;tap F4;wait 100;shot S/cap-nomod-press.png;step 0 3;capind"
 end capturenomod || r=1
 golden capturenomod cap-nomod-press || r=1
-[ "$(grep -cE '^capind state 0 draws 0 take [0-9] ring [0-9]+ seq 2' "$O/capturenomod/log.txt")" = 2 ] && has capturenomod "step 0 0 note -1 " || { echo "    no extras.plg: $(grep -E '^step |^capind' "$O/capturenomod/log.txt" | tr '\n' ' ')"; r=1; }
+[ "$(grep -cE '^capind state 0 draws 0 take [0-9] ring [0-9]+ seq 2' "$O/capturenomod/log.txt")" = 2 ] && has capturenomod "step 0 3 note -1 " || { echo "    no extras.plg: $(grep -E '^step |^capind' "$O/capturenomod/log.txt" | tr '\n' ' ')"; r=1; }
 verdict capture $r "Capture without /.develop: on by default and captures (extras.plg), version 3 on 0 stays off (also after a toggle through the page and a start), version 1 and 2 files with on 0 are on, no extras.plg: hidden, nothing captured, the press names Capture and extras.plg"
 
 echo "RESULT: $([ $rc = 0 ] && echo GREEN || echo RED)$([ "$UPD" = --update ] && echo ' (goldens written)')"

@@ -54,6 +54,9 @@
 //   playing                              "playing 0|1": sequencer.isPlay() (ui_niceties_sim.sh)
 //   table N TIC LOOP LEN / table row N R NOTE VOL FXTYPE FXVAL / table bind INSTR N   (FEATURE_TABLES) the table setup of a flow (plus_flows.sh)
 //   partauto P [N X|N off]               (Tracker+ / Mini) part destination N of synth part P (core/AudioEngine/partAuto.h), prints the partauto line
+//   trackmidi on TRACK NOTE | off TRACK    a live note on a track as a MIDI keyboard on its listening channel plays it: Sequencer::handleTrackMidiNoteOn / Off,
+//                                        the note goes to the instrument the track played last (a flow plays its step once first), "trackmidi on|off T=<ms>"
+//   plugpart P                           (the plus sim with a plugin engine) the part controls of PlugSynthVoice: "plugpart P act A bend B tsemi S tgain G tmode M tpos N treq R"
 //   at MS LINE                           LINE runs once the virtual clock reaches MS ms
 //   stepnote TRACK STEP NOTE INSTR       a note on a step of the playing pattern (a Mini flow's setup)
 //   pat MS LINE                          LINE runs MS ms after the pattern screen first showed (a flow's setup after the boot project load)
@@ -61,7 +64,7 @@
 // UISHOT_TRACE_PLAY=1 writes "playing 0|1 T=<ms>" at every change of sequencer.isPlay(), UISHOT_TRACE_SYNTHVAL=1 the synthval line at every
 // change while the synth patch editor is open on a synth part (plus_flows.sh: the poke read that ends *_playlock.flow and *_patch.flow)
 // UISHOT_TRACE_FOLLOW=1 writes "follow track N mode M src S T=<ms>" at every change of a track's Follow chord setting (followchord::setting),
-// UISHOT_TRACE_PARTS=1 "parts count N sel S view V build B mode M play P T=<ms>" at every change of the Parts list or the Parts view (the list
+// UISHOT_TRACE_PARTS=1 "parts count N sel S view V build B mode M play P st A,B,C,D pt A,B,C,D len N T=<ms>" at every change of the Parts list or the Parts view (the list
 // size, the selected Part, the view on, Build, the list's Parts mode, the Part that plays or -1), UISHOT_TRACE_FEATURES=1 "playstoplock 0|1 T=<ms>"
 // at every change of Config > Features > Play stop lock (plus_flows.sh: the poke read that ends *_follow.flow, *_parts.flow and *_features.flow)
 //   projload                             ffHookProjectLoaded(Workspace): what the end of a project load does to the inserts (insert_defer_sim.sh)
@@ -144,6 +147,13 @@ extern int16_t* externalRamEffectsBuff;   // core/source/Tracker.cpp
 #include "displayControls.h"
 #include "synth_order.h"
 #include "plug_host.h"
+#include "feature_flags.h"
+#ifdef FEATURE_FEATURES
+#include "features.h"
+#endif
+#if defined(PLATFORM_IMX)
+#include "plug_imx.h"
+#endif
 #include "ff_hooks.h"
 #include "stereoPairs.h"
 #include "fx34.h"
@@ -167,6 +177,7 @@ extern cMasterParams masterParams;
 #include "open_load.h"
 #include "mtSequencer.h"
 #include "synthPlay/synthPlay.h"
+#include "programIn.h"
 #include "synthPlayRouter.h"
 #include "MidiAdapter.h"
 #include "PolySynth/MidiSource.h"
@@ -184,8 +195,12 @@ extern cMasterParams masterParams;
 #include "core/interface.h"
 #include "performanceMode/performanceMode.h"
 
+#if defined(UISHOT_PLUS_SYNTH_DEFAULT) && defined(FEATURE_PLUG_HOST)
+int uishotSynthView(int f);   // SynthPatchEditor_view_imx.inc, the cycle view of the patch editor
+#endif
 #ifdef UISHOT_PLUS_SYNTH_DEFAULT
 int uishotPlugMpeVoice(int i, int f);   // host_plusproxy.cpp, the plugmpe poke
+int uishotPlugPart(int part, int f);    // host_plusproxy.cpp, the plugpart poke and trace (PlugSynthVoice.cpp partProbe)
 #endif
 // The plus pin (PLATFORM=IMX BRIDGE=1, the plus sim on the stock synth stack, no FEATURE_SYNTH_OPEN): the FF only Synth members, the Synth Play page and the
 // open patch bank do not exist there. Their commands print "n/a", the shared ones use these stand-ins
@@ -484,6 +499,73 @@ static std::string partautoLine(int p)
         const partauto::Slot& r = partauto::slot(p, k);
         snprintf(l + strlen(l), sizeof l - strlen(l), "%s%d:%d:%d:%d:%d:%d:%d:%d:%d", k ? "," : " ", int(r.type), int(r.dest), int(r.shape), int(r.speed),
                  int(r.amount), int(r.sustain), int(r.attack), int(r.decay), int(r.release));
+    }
+    return l;
+}
+
+// "synthauto part P slots T:K:I:D:N:NAME,... vals D=V,... macros M=V/F,...": the identity of the part's four slots (partauto::full: type, kind
+// 0 param 1 macro 2 part, stored index, resolved dest, nth, name) and what the stock patch has now: each driven param's value
+// (Patch::getParamValue, what the voices get) and each driven macro's knob value with the final value of its first target (getParamFinalValue)
+int g_autoWatch = -1, g_autoWatchMacro = -1;   // "synthauto P watch ID [MACRO]"
+static std::string synthautoLine(int p)
+{
+    if (p < 0 || p >= partauto::kStoreParts)
+        return "synthauto bad part";
+    std::string l = "synthauto part " + std::to_string(p) + " slots";
+    char b[96];
+    for (int k = 0; k < partauto::kSlots; k++)
+    {
+        const auto& f = partauto::full(p, k);
+        snprintf(b, sizeof b, "%s%d:%d:%d:%d:%d:%s", k ? "," : " ", int(f.type), int(f.kind), int(f.index), int(f.dest), int(f.nth), f.name[0] ? f.name : "-");
+        for (char* c = b; *c; ++c) *c = *c == ' ' ? '_' : *c;
+        l += b;
+    }
+    auto& patch = instrumentEditor.getSynth()->getPatch(p);
+    const auto& md = patch.getMetadata();
+    l += " vals";
+    bool any = false;
+    for (int k = 0; k < partauto::kSlots; k++)
+    {
+        const auto& f = partauto::full(p, k);
+        if (f.kind == polysynth::open::ModKind::kParam && f.dest >= 0 && size_t(f.dest) < md.params.size())
+        {
+            const auto v = patch.getParamValue(f.dest);
+            snprintf(b, sizeof b, "%s%d=%.4f", any ? "," : " ", int(f.dest), v ? double(*v) : -9999.0);
+            l += b;
+            any = true;
+        }
+    }
+    if (!any) l += " -";
+    l += " macros";
+    any = false;
+    for (int k = 0; k < partauto::kSlots; k++)
+    {
+        const auto& f = partauto::full(p, k);
+        if (f.kind == polysynth::open::ModKind::kMacro && f.dest >= 0 && f.dest < 6)
+        {
+            const auto v = patch.getMacroValue(f.dest);
+            const auto& mods = md.macros[size_t(f.dest)].modifiers;
+            const int t = mods.empty() || !mods[0].paramId ? -1 : *mods[0].paramId;
+            const auto fin = t >= 0 ? patch.getParamFinalValue(t) : polysynth::Patch::optional_paramvalue_t{};
+            snprintf(b, sizeof b, "%s%d=%.3f/%d:%.4f", any ? "," : " ", int(f.dest), v ? double(*v) : -9999.0, t, fin ? double(*fin) : -9999.0);
+            l += b;
+            any = true;
+        }
+    }
+    if (!any) l += " -";
+    // watch ID=V/F: param ID of the patch as set and its final value (the base check after a slot let go), M=V: the knob of macro M
+    if (g_autoWatch >= 0 && size_t(g_autoWatch) < md.params.size())
+    {
+        const auto v = patch.getParamValue(g_autoWatch);
+        const auto fin = patch.getParamFinalValue(g_autoWatch);
+        snprintf(b, sizeof b, " watch %d=%.4f/%.4f", g_autoWatch, v ? double(*v) : -9999.0, fin ? double(*fin) : -9999.0);
+        l += b;
+    }
+    if (g_autoWatchMacro >= 0 && g_autoWatchMacro < 6)
+    {
+        const auto v = patch.getMacroValue(g_autoWatchMacro);
+        snprintf(b, sizeof b, " wmacro %d=%.3f", g_autoWatchMacro, v ? double(*v) : -9999.0);
+        l += b;
     }
     return l;
 }
@@ -822,6 +904,24 @@ void run(const char* line)
         out("%s", synthgridLine().c_str());
     else if (!strcmp(cmd, "playing"))
         out("playing %d", int(sequencer.isPlay()));
+    else if (!strcmp(cmd, "trackmidi"))
+    {   // "trackmidi on TRACK NOTE" / "trackmidi off TRACK": a live note of a MIDI keyboard on the track's listening channel (Sequencer::handleTrackMidiNote*)
+        int v[2] = {0, 48};
+        sscanf(line, "%*s %*s %d %d", &v[0], &v[1]);
+        if (!strcmp(a, "on") && v[0] >= 0 && v[0] < 8)
+            sequencer.handleTrackMidiNoteOn(uint8_t(v[0]), uint8_t(v[1]), 100);
+        else if (!strcmp(a, "off") && v[0] >= 0 && v[0] < 8)
+            sequencer.handleTrackMidiNoteOff(uint8_t(v[0]));
+        out("trackmidi %s T=%lu", a, (unsigned long)hostp::g_nowMs);
+    }
+#ifdef UISHOT_PLUS_SYNTH_DEFAULT
+    else if (!strcmp(cmd, "plugpart"))
+    {
+        const int p = atoi(a);
+        out("plugpart %d act %d bend %d tsemi %d tgain %d tmode %d tpos %d treq %d", p, uishotPlugPart(p, 0), uishotPlugPart(p, 1), uishotPlugPart(p, 2),
+            uishotPlugPart(p, 3), uishotPlugPart(p, 4), uishotPlugPart(p, 5), uishotPlugPart(p, 6));
+    }
+#endif
     else if (!strcmp(cmd, "stepnote"))
     {   // "stepnote TRACK STEP NOTE INSTR": a note on a step of the pattern that plays (a flow's setup on the Mini, which has no pads)
         int v[4] = {0, 0, 0, 0};
@@ -958,6 +1058,103 @@ void run(const char* line)
                 partauto::set(p, nn, x);
         }
         out("%s", partautoLine(p).c_str());
+    }
+    else if (!strcmp(cmd, "synthauto"))
+    {   // "synthauto P" prints synthautoLine. "synthauto P set K TYPE KIND INDEX NAME SHAPE SPEED AMOUNT [SUSTAIN ATTACK DECAY RELEASE]" sets
+        // slot K as the page does (kind 0 param: INDEX is the lib param id and NAME its display name with _ for spaces, '-' takes the name of
+        // INDEX; 1 macro, 2 part), resolved against the part's engine (Synth::autoResolve). "synthauto P off K" takes slot K Off
+        int p = atoi(a), k = -1, ty = 0, ki = 0, ix = 0, sh = 2, sp = 6, am = 50, su = 50, at = 10, dc = 500, re = 500;
+        char word[8] = {}, nm[40] = {};
+        Synth* sy = instrumentEditor.getSynth();
+        if (sscanf(line, "%*s %*s %7s %d", word, &k) == 2 && !strcmp(word, "off"))
+        {
+            partauto::setFull(p, k, polysynth::open::ModSlot{});
+        }
+        else if (sscanf(line, "%*s %*s %7s", word) == 1 && !strcmp(word, "watch"))
+        {
+            g_autoWatch = g_autoWatchMacro = -1;
+            sscanf(line, "%*s %*s %*s %d %d", &g_autoWatch, &g_autoWatchMacro);
+        }
+        else if (sscanf(line, "%*s %*s %7s", word) == 1 && !strcmp(word, "sweep"))
+        {   // "synthauto P sweep": every engine param destination of the part's picker through the run path itself (Synth::autoDrive, as
+            // partauto::tick hands it a block): +0.5 and -0.5 of the range, the lib's final value (what the voices get) must move, then an
+            // empty Drive and the value is back. "synthsweep part P n N moved M held H back B" (held: the param value moved, the final value did not, a macro modifier holds it at
+            // rest, as M7 Velocity does to Volume on a fresh patch) plus "stuck ID:NAME=BASE/UP/DOWN/END[MIN..MAX]" or "noback ..." per miss. Main
+            // thread, so only in a run without --wav (no audio callback runs there)
+            int16_t codes[256];
+            const int nc = sy->autoDestinations(p, codes, 256);
+            auto& patch = sy->getPatch(p);
+            const auto& md = patch.getMetadata();
+            int n = 0, moved = 0, back = 0, held = 0;
+            std::string miss;
+            for (int c = 0; c < nc; c++)
+            {
+                const int id = codes[c];
+                if (id < 0 || size_t(id) >= md.params.size())
+                    continue; // M1-M6 and the part destinations
+                n++;
+                const auto b0 = patch.getParamFinalValue(id);
+                const float base = b0 ? *b0 : -9999.0f;
+                const auto b1 = patch.getParamValue(id);
+                bool mv = false, vmv = false;
+                float seen[2] = {};
+                int si = 0;
+                for (float add : { 0.5f, -0.5f })
+                {
+                    partauto::Drive d{};
+                    d.nParam = 1;
+                    d.param[0] = int16_t(id);
+                    d.add[0] = add;
+                    Synth::autoDrive(p, d);
+                    const auto v = patch.getParamFinalValue(id);
+                    const auto pv = patch.getParamValue(id);
+                    mv = mv || (v && *v != base);
+                    vmv = vmv || (pv && b1 && *pv != *b1) || (pv && !b1);
+                    seen[si++] = v ? *v : -9999.0f;
+                }
+                Synth::autoDrive(p, partauto::Drive{});
+                const auto e = patch.getParamFinalValue(id);
+                const bool bk = (e ? *e : -9999.0f) == base;
+                moved += mv;
+                back += bk;
+                held += !mv && vmv;
+                if (!mv || !bk)
+                {
+                    std::string nm = md.params[size_t(id)].displayName;
+                    for (char& ch : nm)
+                        ch = ch == ' ' ? '_' : ch;
+                    char vb[64];
+                    snprintf(vb, sizeof vb, "=%g/%g/%g/%g[%g..%g]", double(base), double(seen[0]), double(seen[1]), double(e ? *e : -9999.0f),
+                             double(md.params[size_t(id)].minValue), double(md.params[size_t(id)].maxValue));
+                    miss += (!mv ? (vmv ? " held " : " stuck ") : " noback ") + std::to_string(id) + ":" + nm + vb;
+                }
+            }
+            out("synthsweep part %d n %d moved %d held %d back %d%s", p, n, moved, held, back, miss.c_str());
+        }
+        else if (sscanf(line, "%*s %*s %7s %d %d %d %d %39s %d %d %d %d %d %d %d", word, &k, &ty, &ki, &ix, nm, &sh, &sp, &am, &su, &at, &dc, &re) >= 9
+                 && !strcmp(word, "set"))
+        {
+            polysynth::open::ModSlot m;
+            m.type = polysynth::open::ModType(ty);
+            m.shape = uint8_t(sh);
+            m.speed = uint8_t(sp);
+            m.amount = int8_t(am);
+            m.sustain = uint8_t(su);
+            m.attack = uint16_t(at);
+            m.decay = uint16_t(dc);
+            m.release = uint16_t(re);
+            const int code = ki == 1 ? polysynth::open::kModPickMacro + ix : (ki == 2 ? polysynth::open::kModPickPart + ix : ix);
+            sy->autoSetDest(p, m, code);
+            if (ki == 0 && strcmp(nm, "-"))
+            {
+                for (char* c = nm; *c; ++c) *c = *c == '_' ? ' ' : *c;
+                memset(m.name, 0, sizeof m.name);
+                strncpy(m.name, nm, polysynth::open::kModNameMax);
+            }
+            sy->autoResolve(p, m);
+            partauto::setFull(p, k, m);
+        }
+        out("%s", synthautoLine(p).c_str());
     }
 #endif
 #if defined(UISHOT_EXT_IMX)
@@ -1150,6 +1347,60 @@ void run(const char* line)
         }
         out("rawvals part %d slot %d applied %d filled %x target %d n %d %s", part, s->getPatchSlot(part), s->patchBankApplied(part),
             unsigned(s->patchBankFilled(part)), s->getMorphTarget(part), cnt, l.c_str());
+    }
+    else if (!strcmp(cmd, "slotcfg"))
+    {   // Tracker+ / Mini (parity R3 row 3): "slotcfg P SLOT PARAM AMT DEST": open slot SLOT of synth part P, M1 gets the one target PARAM at
+        // AMT %, bipolar on odd slots, automation slot 1 an LFO on the picker entry DEST (-1: Off), save the slot, open slot 0 again
+        Synth* s = instrumentEditor.getSynth();
+        int v[5] = { 0, 0, 0, 0, -1 };
+        sscanf(line, "%*s %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4]);
+        const int part = v[0];
+        const auto r1 = s->selectPatchSlot(part, v[1]);
+        polysynth::Patch& p = s->getPatch(part);
+        for (int i = int(p.getMetadata().macros[0].modifiers.size()) - 1; i >= 0; i--)
+            p.setMacroModifier(0, i, std::nullopt);
+        p.setMacroModifier(0, 0, v[2]);
+        p.setMacroModifierAmount(0, 0, float(v[3]) / 100.0f);
+        p.setMacroBipolar(0, (v[1] & 1) != 0);
+#if defined(FEATURE_PART_AUTO)
+        polysynth::open::ModSlot m;
+        if (v[4] >= 0)
+        {
+            int16_t codes[polysynth::open::kModPickMax];
+            const int n = s->autoDestinations(part, codes, polysynth::open::kModPickMax);
+            m.type = polysynth::open::ModType::kLfo;
+            s->autoSetDest(part, m, codes[v[4] < n ? v[4] : 0]);
+        }
+        partauto::setFull(part, 0, m);
+#endif
+        s->setPatchDirty(part);
+        const bool saved = s->savePatchToWorkspace(part);
+        const auto r2 = s->selectPatchSlot(part, 0);
+        out("slotcfg part %d slot %d select %d saved %d back %d", part, v[1], int(r1), int(saved), int(r2));
+    }
+    else if (!strcmp(cmd, "ptcfg"))
+    {   // Tracker+ / Mini (parity R3 row 3): "ptcfg part P slot S applied A m1 BIP:COUNT:PARAM:AMT auto1 TYPE:DEST": the M1 table and automation
+        // slot 1 synth part P has now (what the Patch FX, Program in or the open slot gave it)
+        Synth* s = instrumentEditor.getSynth();
+        const int part = atoi(a);
+        const auto& mac = s->getPatch(part).getMetadata().macros[0];
+        const int pid = mac.modifiers.empty() || !mac.modifiers[0].paramId ? -1 : int(*mac.modifiers[0].paramId);
+        const double amt = mac.modifiers.empty() ? 0.0 : double(mac.modifiers[0].amount);
+        int at = 0, ad = -1;
+#if defined(FEATURE_PART_AUTO)
+        at = int(partauto::full(part, 0).type);
+        ad = partauto::full(part, 0).dest;
+#endif
+        out("ptcfg part %d slot %d applied %d m1 %d:%d:%d:%.3g auto1 %d:%d", part, s->getPatchSlot(part), s->patchBankApplied(part), mac.bipolar ? 1 : 0,
+            int(mac.modifiers.size()), pid, amt, at, ad);
+    }
+    else if (!strcmp(cmd, "progin"))
+    {   // Tracker+ / Mini (parity R3 row 3): "progin CH PROG": a MIDI program change on channel CH with Config > MIDI > Program in on
+        mtConfig.midi.programIn = 1;
+        int ch = 1, pr = 0;
+        sscanf(line, "%*s %d %d", &ch, &pr);
+        programin::received(true, uint8_t(ch), uint8_t(pr));
+        out("progin %d %d", ch, pr);
     }
     else if (!strcmp(cmd, "slotsel"))
     {   // Tracker+ / Mini (P12): "slotsel P SLOT": Synth::selectPatchSlot as Shift + Up / Down does it, "slotsel part P slot S rc R name N"
@@ -1478,6 +1729,12 @@ void run(const char* line)
         out("paircap stored %d cap %d", stored, synthPlayPairCapSim(stored, got >= 3 ? (n < 0 ? -1 : int(n)) : -2));
     }
 #endif
+    else if (!strcmp(cmd, "pvoices"))
+    {   // pvoices PART N: the part's voice count (Synth page Polyphony), set before an fmsave + fmopen round trip like ptype (plus_flows.sh *_strumid.flow)
+        const int p = atoi(a);
+        if (got >= 3 && p >= 0 && p < kSynthInstrumentsCount)
+            mtProject.values.synthPart[p].voiceCount = (int32_t)n;
+    }
     else if (!strcmp(cmd, "ptype"))
     {
         const int p = atoi(a);
@@ -1865,6 +2122,28 @@ extern "C" void hostPokePoll()
             out("%s", l.c_str());
         }
     }
+    // the same trace: the macro target list of the patch editor (parity R4 row 20), "macropick len N files F": its entries and how many of them are wave file
+    // parameters (a name ending " File"), once per change
+    if (traceText && instrumentEditor.mode == mtInstEditModeSynthPatchEdit && instrumentEditor.paramValueMode == cInstrumentEditor::kList &&
+        instrumentEditor.paramValueListNames != nullptr && instrumentEditor.isMacroSelected() && mtInterface.isInstrumentParamsScreenActive())
+    {
+        static std::string prevPick;
+        const int len = instrumentEditor.modelListData.length;
+        int files = 0;
+        for (int i = 0; i < len; i++)
+        {
+            const char* nm = instrumentEditor.paramValueListNames[i];
+            const size_t n = nm ? strlen(nm) : 0;
+            if (n > 5 && !strcmp(nm + n - 5, " File")) files++;
+        }
+        char l[64];
+        snprintf(l, sizeof l, "macropick len %d files %d", len, files);
+        if (prevPick != l)
+        {
+            prevPick = l;
+            out("%s T=%lu", l, (unsigned long)hostp::g_nowMs);
+        }
+    }
     // UISHOT_TRACE_SYNTHGRID=1: every change of the patch editor's section tiles (the synthgrid line, plus_flows.sh *_grid.flow)
     static const bool traceGrid = getenv("UISHOT_TRACE_SYNTHGRID") != nullptr;
     if (traceGrid && instrumentEditor.mode == mtInstEditModeSynthPatchEdit && instrumentEditor.sectionNamesList != nullptr
@@ -1891,6 +2170,22 @@ extern "C" void hostPokePoll()
                 out("follow track %d mode %d src %d T=%lu", t, int(prev.mode[t]), int(prev.source[t]), (unsigned long)hostp::g_nowMs);
             }
     }
+    // UISHOT_TRACE_STEP0=1: "step0 note N instr I fx T:V,T:V keyboard K T=<ms>" at every change of step 1 of track 1 of the pattern that plays and of the Mini note
+    // keyboard popup (R5 M3, plus_flows.sh *_chordpads.flow): the chord a held key group writes
+    static const bool traceStep0 = getenv("UISHOT_TRACE_STEP0") != nullptr;
+    if (traceStep0 && mtInterface.isPatternScreenActive())
+    {
+        static std::string prev;
+        char l[128];
+        const auto& st = sequencer.getPatternToUI()->track[0].step[0];
+        snprintf(l, sizeof l, "step0 note %d instr %d fx %d:%d,%d:%d keyboard %d", int(st.note), int(st.instrument), int(st.fx[0].type), int(st.fx[0].value),
+                 int(st.fx[1].type), int(st.fx[1].value), int(mtPopups.isNoteKeyboardPopupActive()));
+        if (prev != l)
+        {
+            prev = l;
+            out("%s T=%lu", l, (unsigned long)hostp::g_nowMs);
+        }
+    }
 #ifdef FEATURE_PARTS
     // UISHOT_TRACE_PARTS=1: every change of the Parts list size, the selected Part, the view, Build, the list mode or the playing Part
     // (plus_flows.sh *_parts.flow)
@@ -1898,9 +2193,48 @@ extern "C" void hostPokePoll()
     if (traceParts)
     {
         static std::string prev;
-        char l[96];
-        snprintf(l, sizeof l, "parts count %d sel %d view %d build %d mode %d play %d", int(parts::list().count), partsSelected(),
-                 int(songEditor.partsView), int(songEditor.editMode), int(parts::list().mode), parts::currentPart());
+        char l[160];
+        const int sp = partsSelected();
+        const bool spOk = sp >= 0 && sp < int(parts::list().count);
+        // st: the start steps of tracks 1-4 of the selected Part, pt: their source patterns (M1, M2)
+        snprintf(l, sizeof l, "parts count %d sel %d view %d build %d mode %d play %d st %d,%d,%d,%d pt %d,%d,%d,%d len %d", int(parts::list().count), sp,
+                 int(songEditor.partsView), int(songEditor.editMode), int(parts::list().mode), parts::currentPart(),
+                 spOk ? int(parts::list().start[sp][0]) : -1, spOk ? int(parts::list().start[sp][1]) : -1, spOk ? int(parts::list().start[sp][2]) : -1,
+                 spOk ? int(parts::list().start[sp][3]) : -1, spOk ? int(parts::list().part[sp].src[0]) : -1, spOk ? int(parts::list().part[sp].src[1]) : -1,
+                 spOk ? int(parts::list().part[sp].src[2]) : -1, spOk ? int(parts::list().part[sp].src[3]) : -1,
+                 spOk ? int(parts::list().part[sp].length) : -1);
+        if (prev != l)
+        {
+            prev = l;
+            out("%s T=%lu", l, (unsigned long)hostp::g_nowMs);
+        }
+    }
+#endif
+#if defined(UISHOT_PLUS_SYNTH_DEFAULT) && defined(FEATURE_TABLES)
+    // UISHOT_TRACE_PLUGPART=1: every change of the plugin engine part 0's controls and of the table runner mask (plus_flows.sh *_tablerel, *_bendtable,
+    // *_plugtape flows): "plugpart act A bend B tsemi S tgain G tmode M tpos N treq R mask X"
+    static const bool tracePlugPart = getenv("UISHOT_TRACE_PLUGPART") != nullptr;
+    if (tracePlugPart)
+    {
+        static std::string prev;
+        char l[160];
+        snprintf(l, sizeof l, "plugpart act %d bend %d tsemi %d tgain %d tmode %d treq %d mask %04x", uishotPlugPart(0, 0), uishotPlugPart(0, 1),
+                 uishotPlugPart(0, 2), uishotPlugPart(0, 3), uishotPlugPart(0, 4), uishotPlugPart(0, 6), unsigned(tables::g_runMask));
+        if (prev != l)
+        {
+            prev = l;
+            out("%s T=%lu", l, (unsigned long)hostp::g_nowMs);
+        }
+    }
+#endif
+#if defined(UISHOT_PLUS_SYNTH_DEFAULT) && defined(FEATURE_PLUG_HOST)
+    // UISHOT_TRACE_SYNTHVIEW=1: every change of the patch editor's cycle view of a plugin engine (plus_flows.sh *_view flows): "synthview shown S sum N"
+    static const bool traceView = getenv("UISHOT_TRACE_SYNTHVIEW") != nullptr;
+    if (traceView)
+    {
+        static std::string prev;
+        char l[80];
+        snprintf(l, sizeof l, "synthview shown %d sum %d", uishotSynthView(0), uishotSynthView(1));
         if (prev != l)
         {
             prev = l;
@@ -2000,6 +2334,116 @@ extern "C" void hostPokePoll()
             out("playstoplock %d T=%lu", v, (unsigned long)hostp::g_nowMs);
         }
     }
+#if defined(PLATFORM_IMX) && defined(FEATURE_PLUG_HOST)
+    // UISHOT_TRACE_PARITY=1 (parity R1 rows): "strumq RAMP T=ms" on every change of the Strum ramp depth a plugin engine reads through the IMX host's
+    // PLUG_EXT_STRUM query (plug::imx::host()->query, -1 when the host answers NULL)
+    static const bool traceParity = getenv("UISHOT_TRACE_PARITY") != nullptr;
+    if (traceParity)
+    {
+        static int prevStrum = -2;
+        const plug_host* h = plug::imx::host();
+        const void* q = h && h->query ? h->query(PLUG_EXT_STRUM) : nullptr;
+        const int v = q ? int(static_cast<const plug_ext_strum*>(q)->ramp_pct) : -1;
+        if (v != prevStrum)
+        {
+            prevStrum = v;
+            out("strumq %d T=%lu", v, (unsigned long)hostp::g_nowMs);
+        }
+    }
+#endif
+#if defined(PLATFORM_IMX) && defined(FEATURE_FEATURES) && defined(FEATURE_SYNTH_PATCHFX)
+    // UISHOT_TRACE_PARITY=1 (parity R1 row 12): "splaycfg BEND T=ms" on every change of the Bend line of the card file /Features/synthplay.cfg (-1: no
+    // file or no such line) and "splaypage BEND T=ms" on every change of the Bend the Synth play page has now (plus_flows.sh *_splaycfg.flow)
+    {
+        static const bool traceCfg = getenv("UISHOT_TRACE_PARITY") != nullptr;
+        static int prevFile = -2, prevPage = -2, tick = 0;
+        if (traceCfg && (++tick & 7) == 0)
+        {
+            int f = -1;
+            const features::Io* io = features::cardIo();
+            char b[224];
+            const int n = io ? io->read("/Features/synthplay.cfg", b, sizeof(b) - 1) : -1;
+            if (n > 0)
+            {
+                b[n] = 0;
+                const char* k = strstr(b, "bend ");
+                if (k) f = atoi(k + 5);
+            }
+            if (f != prevFile)
+            {
+                prevFile = f;
+                out("splaycfg %d T=%lu", f, (unsigned long)hostp::g_nowMs);
+            }
+            const int pg = int(synthplay::value[synthplay::kBend]);
+            if (pg != prevPage)
+            {
+                prevPage = pg;
+                out("splaypage %d T=%lu", pg, (unsigned long)hostp::g_nowMs);
+            }
+        }
+    }
+#endif
+#if defined(PLATFORM_IMX) && defined(FEATURE_PLUG_HOST) && defined(FEATURE_SYNTH)
+    // UISHOT_TRACE_PARITY=1 (parity R1 row 29): "pmiss MISSING SAFE T=ms" on every change of: Synth 1 is a Missing part (its engine did not attach) and the plugin
+    // host is in safe mode (Shift at power on, plug::safeMode). plus_flows.sh *_safestart.flow
+    {
+        static const bool traceMiss = getenv("UISHOT_TRACE_PARITY") != nullptr;
+        static int prevMiss = -1;
+        if (traceMiss)
+        {
+            const int v = int(Synth::storedIsMissing(mtProject.values.synthPart[0].synthType)) | int(plug::safeMode()) << 1;
+            if (v != prevMiss)
+            {
+                prevMiss = v;
+                out("pmiss %d %d T=%lu", v & 1, v >> 1 & 1, (unsigned long)hostp::g_nowMs);
+            }
+        }
+    }
+#endif
+#if defined(PLATFORM_IMX) && defined(FEATURE_FEATURES)
+    // UISHOT_TRACE_PARITY=1 (parity R1 rows 23 and 24): "featrows DEVL DEMOL DEVON DEMOON DEVMODE T=ms" on every change of: Developer mode and Demo start
+    // listed on Config > Features (L), switched on (ON), and the develop mode this start runs in (interfaceGlobals.devMode). plus_flows.sh *_develop.flow
+    // (and, with UISHOT_TRACE_FEATURES, *_features.flow: a card without /.develop lists neither row, "featrows 0 0 0 0 0")
+    {
+        static const bool traceRows = getenv("UISHOT_TRACE_PARITY") != nullptr || getenv("UISHOT_TRACE_FEATURES") != nullptr;
+        static int prevRows = -1;
+        if (traceRows)
+        {
+            const int dev = features::find("develop"), demo = features::find("demo");
+            const int v = int(features::listed(dev)) | int(features::listed(demo)) << 1 | int(features::on(dev)) << 2 |
+                          int(features::on(demo)) << 3 | int(interfaceGlobals.devMode) << 4;
+            if (v != prevRows)
+            {
+                prevRows = v;
+                out("featrows %d %d %d %d %d T=%lu", v & 1, v >> 1 & 1, v >> 2 & 1, v >> 3 & 1, v >> 4 & 1, (unsigned long)hostp::g_nowMs);
+            }
+        }
+    }
+#endif
+#if defined(UISHOT_PLUS_SYNTH_DEFAULT) && defined(PLATFORM_IMX)
+    // UISHOT_TRACE_PARITY=1: "strumid ON TAGGED T=ms" on every change of the plugin voices of Synth 1 that sound (ON) and of those that carry the
+    // sequencer's note id (TAGGED, field 7 of the guest probe, PlugSynthVoice.cpp). A strummed chord whose notes keep the id of their step has TAGGED == ON
+    {
+        static const bool traceId = getenv("UISHOT_TRACE_PARITY") != nullptr;
+        static int prevOn = -1, prevTag = -1, divider = 0;
+        if (traceId && (++divider & 3) == 0)
+        {
+            int on = 0, tagged = 0;
+            for (int i = 0; i < 32; i++)
+                if (uishotPlugMpeVoice(i, 0) && uishotPlugMpeVoice(i, 1) == 0)
+                {
+                    on++;
+                    tagged += uishotPlugMpeVoice(i, 7) != 0;
+                }
+            if (on != prevOn || tagged != prevTag)
+            {
+                prevOn = on;
+                prevTag = tagged;
+                out("strumid %d %d T=%lu", on, tagged, (unsigned long)hostp::g_nowMs);
+            }
+        }
+    }
+#endif
     if (!s_pokePat.empty() && mtInterface.isPatternScreenActive())
     {
         for (auto& e : s_pokePat)

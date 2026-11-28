@@ -70,6 +70,20 @@ inline uint16_t duckBlockPeak(const int16_t* d)
     return uint16_t(peak > 65535u ? 65535u : peak);
 }
 
+// The peak of the mono mix (l + r) / 2 of the two chains of a voice (Tracker+ and Mini, a null chain is silence). Rounded towards zero like
+// the left shift of a mixer, the sum is exact in 32 bits.
+inline uint16_t duckBlockPeakMono(const int16_t* l, const int16_t* r)
+{
+    uint32_t peak = 0;
+    for (int n = 0; n < 128; n++)
+    {
+        const int32_t v = ((l ? l[n] : 0) + (r ? r[n] : 0)) / 2;
+        const uint32_t a = uint32_t(v < 0 ? -v : v);
+        peak = a > peak ? a : peak;
+    }
+    return uint16_t(peak);
+}
+
 struct DuckState
 {
     DuckParams params = {0, 0, 0, 0};

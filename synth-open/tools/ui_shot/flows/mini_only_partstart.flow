@@ -1,0 +1,47 @@
+# R5 M1: the Parts start step on the Mini. The encoder path is held track + Shift + encoder, the Mini has no encoder: held track + Shift + Down / Up
+# steps the start step of the held track in its source pattern +1 / -1 (Build mode, where Shift + Up / Down is free).
+# Menu box 4 opens Song, Shift + F8 its Parts view, Rec = Build, Insert adds Part 1 with every track Off, a tap on F1 gives track 1 the pattern on screen, F1 held is track 1.
+# Down x3 then Up once: the start step of track 1 goes 1, 2, 3, 2 and only track 1 (the poke read, plus_flows.sh poke_ok, UISHOT_TRACE_PARTS).
+title: Parts start step on the Mini (R5 M1)
+check: texts
+pause: 80ms
+
+wait 1500ms
+press Menu
+wait 400ms
+tap Down
+wait 300ms
+release Menu
+wait 1000ms
+press Shift
+wait 200ms
+tap F8
+wait 250ms
+release Shift
+wait 1000ms
+expect text "Parts - ARRANGE"
+tap Rec
+wait 800ms
+tap Insert
+wait 1000ms
+tap F1
+wait 500ms
+shot partstart-before
+press F1
+wait 200ms
+press Shift
+wait 200ms
+tap Down
+wait 300ms
+tap Down
+wait 300ms
+tap Down
+wait 300ms
+shot partstart-three
+tap Up
+wait 300ms
+release Shift
+wait 200ms
+release F1
+wait 600ms
+shot partstart-after

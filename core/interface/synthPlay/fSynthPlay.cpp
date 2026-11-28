@@ -34,8 +34,9 @@
 #include "synthPlayRec.h"
 #include "VoiceStreamManager.h"
 #include "fileManager.h"
-#ifdef FEATURE_EXT_HOOKS
-#include "features.h"
+#include "feature_flags.h"
+#ifdef FEATURE_FEATURES
+#include "features.h"   // the settings file of the page, /Features/synthplay.cfg (FEATURE_FEATURES: the MK66 and the Tracker+ and Mini registry)
 #endif
 
 namespace sp = synthplay;
@@ -57,6 +58,7 @@ namespace part
 #ifdef FEATURE_SYNTH_OPEN
 constexpr int kBankSlots = polysynth::open::kPatchBankSlots;
 inline void bendRange(int p, float semitones) { polysynth::open::partBendRange(p, semitones); }
+constexpr float kBendRest = 1.0f;   // the range a part has outside the page
 inline void gain(int p, float g) { polysynth::open::partGain(p, g); }
 inline void mpeConfig(int p, int range, int pressPercent) { polysynth::open::partMpe(p, float(range), float(pressPercent) * 0.01f); }
 inline void mpeNote(uint8_t chan) { polysynth::open::mpeNote(chan); }
@@ -67,7 +69,10 @@ inline void pagePool(bool on) { polysynth::open::setVoiceBudget(on ? polysynth::
 inline bool bankHas(int p, int slot) { return polysynth::open::patchBankHas(p, slot); }
 #else
 constexpr int kBankSlots = Synth::kPatchSlots;
-inline void bendRange(int, float) {}
+// A part that plays a plugin engine takes the page's Bend row as its range (PlugSynthVoice partBendRange, the router sends it the whole wheel),
+// the stock parts keep the lib's 2 semitones and the router scales for them
+inline void bendRange(int p, float semitones) { polysynth::plugimx::partBendRange(p, semitones); }
+constexpr float kBendRest = 2.0f;   // the lib's own range, what a part has outside the page
 // MPE in per note for a part that plays a plugin engine (PlugSynthVoice.cpp keeps the member bends and pressures, its voices follow them).
 // The stock parts of Tracker+ and Mini have no per note access (ref/mpe-scope.md section 6): they ignore it, as before
 inline void mpeConfig(int p, int range, int pressPercent) { polysynth::plugimx::partMpe(p, float(range), float(pressPercent) * 0.01f); }
@@ -113,6 +118,8 @@ static void functRec();
 #ifdef TRACKER_MINI
 static void functMiniNote(uint8_t state);
 static void functMiniMenu(uint8_t state);
+static void functMiniKeys(uint8_t state);
+static void functMiniShift(uint8_t state);
 #endif
 
 namespace
@@ -461,6 +468,12 @@ void cSynthPlay::stop()
         recUpdate();
     }
 #endif
+#ifdef TRACKER_MINI
+    if (mtPopups.isNoteKeyboardPopupActive())
+    {
+        mtPopups.toggleNoteKeyboardPopup();
+    }
+#endif
     leave();
     confirming = false;
     mtPopups.hideInfoPopup();
@@ -636,7 +649,7 @@ void cSynthPlay::leave()
 // The part the page leaves: bend range, gain, patch slot and mod macro back to what the project has
 void cSynthPlay::restorePart(uint8_t p)
 {
-    part::bendRange(p, 1.0f);
+    part::bendRange(p, part::kBendRest);
     part::mpeConfig(p, 48, 0);   // pressure does nothing outside the page, the member range is the MPE default
     part::gain(p, 1.0f);
     DISABLE_AUDIO_INTERRUPTS();
@@ -702,7 +715,7 @@ void cSynthPlay::loadSettings()
         settingsLoaded = true;
     }
     settingsDirty = false;
-#ifdef FEATURE_EXT_HOOKS
+#ifdef FEATURE_FEATURES
     const features::Io* io = features::cardIo();
     char buf[224];
     const int n = io ? io->read(kFile, buf, sizeof(buf) - 1) : -1;
@@ -752,7 +765,7 @@ void cSynthPlay::touchSettings()
 void cSynthPlay::saveSettings()
 {
     settingsDirty = false;
-#ifdef FEATURE_EXT_HOOKS
+#ifdef FEATURE_FEATURES
     const features::Io* io = features::cardIo();
     if (!io)
     {
@@ -809,6 +822,9 @@ void cSynthPlay::setFunctions()
     // Menu shows the page popup (a box leaves the page, the Synth Play box is this page), +1 / -1 / +10 / -10 are the encoder (Interface)
     ip->setButtonObj(interfaceButtonMiniMiddle, functMiniNote);
     ip->setButtonObj(interfaceButtonMiniMenu, functMiniMenu);
+    // Shift + Note opens the note keyboard (R5 M4): F1-F8 play the notes of the pads (Shift shows Oct- Note- Note+ Oct+, as on the Pattern page)
+    ip->setButtonObj(interfaceButtonNote, functMiniKeys);
+    ip->setButtonObj(interfaceButtonShift, functMiniShift);
 #endif
 }
 
@@ -1551,6 +1567,42 @@ static void functMiniNote(uint8_t state)
     {
         sp::noteOff(sp::kPad, 0, kMiniNote);
     }
+}
+
+// The keyboard takes the F-row (the column buttons), a note still down when it closes is let go of
+void cSynthPlay::closeKeyboard()
+{
+    if (!mtPopups.isNoteKeyboardPopupActive()) return;
+    mtPopups.toggleNoteKeyboardPopup();
+    const sp::Cell* c = sp::cells();
+    for (int i = 0; i < sp::kCells; i++)
+    {
+        if (c[i].state == sp::kHeld)
+        {
+            panic();
+            break;
+        }
+    }
+    setFunctions();
+    showAll();
+}
+
+static void functMiniKeys(uint8_t state)
+{
+    if (state != buttonPress || !shiftDown()) return;
+    if (mtPopups.isNoteKeyboardPopupActive())
+        SPL->closeKeyboard();
+    else
+        mtPopups.toggleNoteKeyboardPopup();
+}
+
+static void functMiniShift(uint8_t state)
+{
+    if (!mtPopups.isNoteKeyboardPopupActive()) return;
+    if (state == buttonPress)
+        mtPopups.toggleNoteKeyboardPopup(InterfacePopups::noteKeyboardOption::kShowEditButtons);
+    else if (state == buttonRelease)
+        mtPopups.toggleNoteKeyboardPopup(InterfacePopups::noteKeyboardOption::kForceShow);
 }
 
 static void functMiniMenu(uint8_t state)

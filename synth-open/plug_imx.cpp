@@ -3,6 +3,7 @@
 #if defined(PLATFORM_IMX)
 
 #include "plug_imx.h"
+#include "strum_depth.h"
 #include "cr_section_macros.h"
 
 #include <math.h>
@@ -49,11 +50,11 @@ uint32_t hostCycles()
 #endif
 }
 
-// host level 2: PLUG_EXT_FILES needs the FatFs wave list of plug_synth.cpp (P6), PLUG_EXT_STRUM the project's ramp depth (P6).
-// Until then every id answers NULL, which a plugin reads as "not offered" (plug_abi.h).
-const void* hostQuery(uint32_t)
+// host level 2: PLUG_EXT_STRUM is the project's Strum ramp depth, live (strum_depth.h, the same object as on the MK66, plug_host.cpp). PLUG_EXT_FILES
+// needs the FatFs wave list of plug_synth.cpp, so every other id answers NULL, which a plugin reads as "not offered" (plug_abi.h).
+const void* hostQuery(uint32_t id)
 {
-    return nullptr;
+    return id == PLUG_EXT_STRUM ? &strumramp::g_depth : nullptr;
 }
 
 float hSin(float x) { return sinf(x); }

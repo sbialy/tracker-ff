@@ -129,11 +129,11 @@ void Sequencer::captureKeep()
 }
 #endif
 
-void Sequencer::captureCommit()
+bool Sequencer::captureCommit()
 {
     if (!captureFeatureOn)
     {
-        return;
+        return false;
     }
 #ifdef FEATURE_CAPTURE_MODULE
     const char* line1 = nullptr;
@@ -153,15 +153,17 @@ void Sequencer::captureCommit()
         {
             mtPopups.show(0, line1 ? line1 : "Capture needs extras.plg");
         }
-        return;
+        return false;
     }
 #endif
-    call(CAPTURE_OP_COMMIT);
+    return call(CAPTURE_OP_COMMIT) == 1;
 }
 
 // ---- the spill (mtCapture.h capspill): the new patterns of a press longer than the pattern, the song slots they take and the one Undo
 #include "fileManager.h"
 #include "fileManagerDefs.h"
+#include "core/interfacePopups.h"
+#include "fx34_io.h"
 #include "ff_config.h"
 #ifdef FEATURE_PARTS
 #include "parts.h"
@@ -179,15 +181,26 @@ namespace
 // that pattern, the song length after the press and the new patterns (the block), in song order. SRAM (zero at start, like the Undo ring's
 // counters it belongs to)
 constexpr uint8_t kNoSlot = 0xFF;
+// The other patterns of the song the press wrote into (the take was played over them): the number and the slot of the song Undo ring that holds
+// the file the press found. Pending until land() puts them into the group.
+struct Other
+{
+    uint8_t number;
+    uint8_t slot;
+};
 struct Group
 {
     uint8_t slot;
     uint8_t pos;
     uint8_t len;
-    uint8_t n;     // 0: no group
+    uint8_t n;     // new patterns, 0: none
+    uint8_t m;     // other patterns written, 0: none (n and m 0: no group)
+    Other other[kMaxOthers];
     uint8_t number[kMaxPatterns - 1];
 } s_group;
 uint8_t s_lastSlot;
+Other s_pend[kMaxOthers];
+uint8_t s_pendN;
 
 // Pacing of the spill's file writes. A press writes up to 15 pattern files in the main loop, which also refills the sample streams: while it
 // writes, the streamed voices drain their rings (371 ms) and drop out. With a loaded audio ISR each pass (compute + write) takes much longer
@@ -221,6 +234,15 @@ uint8_t block()
     return intact() && sequencer.findSlotWithPattern() == s_group.pos ? s_group.n : 0;
 }
 
+// a press may change more than the pattern on screen: no Part plays (no Undo snapshot to tie to) and Performance does not mix tracks
+bool allowed()
+{
+#ifdef FEATURE_PARTS
+    if (parts::playing()) return false;
+#endif
+    return !sequencer.isPerformanceImageMixed();
+}
+
 bool taken(uint8_t c)
 {
 #ifdef FEATURE_PARTS
@@ -241,11 +263,9 @@ uint16_t pacedPasses;
 
 uint8_t freePatterns(uint8_t want, uint8_t* number)
 {
-#ifdef FEATURE_PARTS
-    if (parts::playing()) return 0;
-#endif
-    if (sequencer.isPerformanceImageMixed() || sequencer.findSlotWithPattern() < 0) return 0;
-    s_mark = tickMs();
+    s_pendN = 0; // a new press: nothing written into other patterns yet
+    s_mark = tickMs(); // also when no spill follows: the passes into other patterns are paced from here, not from an older press
+    if (!allowed() || sequencer.findSlotWithPattern() < 0) return 0;
     const uint8_t room = uint8_t(SONG_MAX - songLength());
     // a second press on the same pattern writes the same block again (pattern numbers and song slots stay, one more slot or less is no matter)
     const uint8_t old = block();
@@ -258,15 +278,136 @@ uint8_t freePatterns(uint8_t want, uint8_t* number)
     return n;
 }
 
-Sequencer::strPattern* scratch(const Sequencer::strPattern* like)
+uint16_t scan(uint32_t first, uint16_t count, uint8_t cur, uint8_t* other, uint8_t* nOther, bool* playedHere, uint16_t* left)
+{
+    uint16_t* const off = captureScratch.off;
+    uint16_t* const open = captureScratch.open;
+    uint16_t* const ref = captureScratch.ref;
+    constexpr uint16_t kNone = 0xFFFF;
+    memset(open, 0xFF, sizeof(captureScratch.open));
+    uint16_t onsets = 0;
+    for (uint16_t j = 0; j < count; j++)
+    {
+        const CaptureEvent& e = captureRingAt(first + j);
+        off[j] = kNone;
+        ref[j] = kNone;
+        if (e.note > 127) continue;
+        if (e.vel & kCapOn)
+        {
+            open[e.note] = j;
+            onsets++;
+        }
+        else if (open[e.note] != kNone)
+        {
+            off[open[e.note]] = j;
+            open[e.note] = kNone;
+        }
+    }
+    const auto keyOf = [&](const CaptureEvent& e) -> uint8_t { return (e.flags & kCapFlagRunning) ? e.pattern : cur; };
+    bool here = false;
+    for (uint16_t j = 0; j < count; j++)
+    {
+        const CaptureEvent& e = captureRingAt(first + j);
+        here = here || ((e.vel & kCapOn) && e.note <= 127 && keyOf(e) == cur);
+    }
+    *playedHere = here;
+    uint16_t runRef = kNone;
+    uint8_t runKey = 0;
+    *nOther = 0;
+    *left = 0;
+    for (uint16_t j = 0; j < count; j++)
+    {
+        const CaptureEvent& e = captureRingAt(first + j);
+        if (!(e.vel & kCapOn) || e.note > 127) continue;
+        const uint8_t key = here ? keyOf(e) : cur;
+        if (runRef == kNone || key != runKey)
+        {
+            runRef = j;
+            runKey = key;
+        }
+        bool known = key == cur;
+        for (uint8_t k = 0; k < *nOther && !known; k++) known = other[k] == key;
+        if (!known && *nOther < kMaxOthers)
+        {
+            other[(*nOther)++] = key;
+            known = true;
+        }
+        ref[j] = known ? runRef : kNone;
+        *left = uint16_t(*left + (known ? 0 : 1));
+    }
+    return onsets;
+}
+
+uint16_t onsetsOver(uint32_t first, uint16_t count, uint8_t cur, uint8_t number)
+{
+    uint16_t n = 0;
+    for (uint16_t j = 0; j < count; j++)
+    {
+        const CaptureEvent& e = captureRingAt(first + j);
+        const uint8_t key = (e.flags & kCapFlagRunning) ? e.pattern : cur;
+        n = uint16_t(n + (((e.vel & kCapOn) && e.note <= 127 && captureScratch.ref[j] != 0xFFFF && key == number) ? 1 : 0));
+    }
+    return n;
+}
+
+void announce(uint16_t placed, uint8_t extra, uint16_t left)
+{
+    // the popup keeps the pointers of its lines (InterfacePopups::show), so the text lives here
+    static char title[24];
+    static char line[40];
+    snprintf(title, sizeof(title), placed == 1 ? "Captured %d note" : "Captured %d notes", int(placed));
+    char* q = line;
+    *q = 0;
+    if (extra)
+    {
+        q += snprintf(q, sizeof(line), "%d patterns", 1 + int(extra));
+    }
+    if (left)
+    {
+        snprintf(q, sizeof(line) - size_t(q - line), extra ? ", %d left out" : "%d left out", int(left));
+    }
+    // the press leaves the pattern editor in the edit mode (functCapture), where Undo takes the whole press back: the popup says so, unless the
+    // line has to tell about the spill patterns and the notes left out
+    mtPopups.show(0, title, *line ? line : "Undo to revert");
+}
+
+Sequencer::strPattern* copyOf(const Sequencer::strPattern* like, int track)
 {
     Sequencer::strPattern* p = &songTrackCopy[1];
-    sequencer.clearPattern(p);
-    p->rezerwa1 = like->rezerwa1; // the polymeter mark and the first track's own length (mtSequencer.h isPolymeter)
-    p->rezerwa2 = like->rezerwa2;
-    p->rezerwa3 = like->rezerwa3;
-    for (int t = 0; t < kAllTracks; t++) p->track[t].length = like->track[t].length;
+    fx34io::copyPattern(p, like); // every track, its effects (also the FX 3 and 4 of the 4 FX switch), the lengths and the polymeter mark
+    sequencer.clearSingleTrack(&p->track[track]);
     return p;
+}
+
+int grow(int track, int need)
+{
+    Sequencer::strPattern* const p = sequencer.getActualPattern();
+    const int last = Sequencer::getTrackLastStep(p, track);
+    if (need <= last + 1 || last != p->track[0].length || !allowed()) return last + 1;
+    for (int t = 0; t < kAllTracks; t++)
+        for (int s = (t == track ? last + 1 : 0); s <= Sequencer::MAXSTEP; s++) // steps past the end of the track would sound once it is longer
+            if (!p->track[t].step[s].isNoteEmpty() && (t != track || s > last)) return last + 1;
+    static const uint8_t kLengths[] = { 2, 4, 8, 16, 32, 48, 64, 80, 96, 128 }; // the stock lengths (fPatternEdit.cpp changeLengthVals)
+    int to = 128;
+    for (const uint8_t v : kLengths)
+        if (v >= need) { to = v; break; }
+    sequencer.setPatternLastStep(p, to - 1);
+    return Sequencer::getTrackLastStep(p, track) + 1;
+}
+
+Sequencer::strPattern* otherOpen(uint8_t number)
+{
+    if (!allowed() || s_pendN >= kMaxOthers || number == 0) return nullptr;
+    Sequencer::strPattern* p = &songTrackCopy[0];
+    if (!newFileManager.readWorkspacePatternTo(number, p)) sequencer.clearPattern(p);
+    s_pend[s_pendN++] = Other{ number, newFileManager.captureBackup(number) };
+    return p;
+}
+
+void otherSave(uint8_t number, Sequencer::strPattern* p)
+{
+    save(number, p);
+    newFileManager.captureChanged(number);
 }
 
 void save(uint8_t number, Sequencer::strPattern* p)
@@ -291,15 +432,22 @@ void save(uint8_t number, Sequencer::strPattern* p)
 
 void land(uint8_t n, const uint8_t* number)
 {
-    if (!n) return;
-    const int16_t pos = sequencer.findSlotWithPattern();
-    uint8_t* const pl = mtProject.song.playlist;
-    const uint8_t len = songLength();
-    const uint8_t old = block(); // the first `old` numbers are in the song already
-    memmove(pl + pos + 1 + n, pl + pos + 1 + old, size_t(len - pos - 1 - old));
-    memcpy(pl + pos + 1 + old, number + old, n - old);
-    s_group = Group{ s_lastSlot, uint8_t(pos), uint8_t(len + n - old), n, {} };
+    if (!n && !s_pendN) return;
+    int16_t pos = 0;
+    uint8_t len = 0;
+    if (n)
+    {
+        pos = sequencer.findSlotWithPattern();
+        uint8_t* const pl = mtProject.song.playlist;
+        len = songLength();
+        const uint8_t old = block(); // the first `old` numbers are in the song already
+        memmove(pl + pos + 1 + n, pl + pos + 1 + old, size_t(len - pos - 1 - old));
+        memcpy(pl + pos + 1 + old, number + old, n - old);
+        len = uint8_t(len + n - old);
+    }
+    s_group = Group{ s_lastSlot, uint8_t(pos), len, n, s_pendN, {}, {} };
     memcpy(s_group.number, number, n);
+    memcpy(s_group.other, s_pend, sizeof(s_pend));
     newFileManager.setProjectStructChanged();
     newFileManager.autosaveProjectStruct_ASAP();
 }
@@ -315,10 +463,12 @@ void undoStored(uint8_t slot)
 bool undone(uint8_t slot)
 {
     Group& g = s_group;
-    if (!g.n || g.slot != slot) return false;
+    if ((!g.n && !g.m) || g.slot != slot) return false;
     const uint8_t n = g.n;
     const bool run = intact();
     g.n = 0;
+    for (uint8_t k = 0; k < g.m; k++) newFileManager.captureRestore(g.other[k].slot, g.other[k].number); // the other patterns: the files the press found
+    g.m = 0;
     uint8_t* const pl = mtProject.song.playlist;
     const uint8_t len = songLength();
     if (run)
@@ -346,5 +496,6 @@ bool undone(uint8_t slot)
 void forget()
 {
     s_group.n = 0;
+    s_group.m = 0;
 }
 } // namespace capspill

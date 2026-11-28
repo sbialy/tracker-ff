@@ -997,6 +997,9 @@ class Sequencer
         chordPad_done,        // taken, the last held pad came up: the cursor moves on
     };
     enChordPad chordCapturePad(uint8_t fxIndex, uint8_t note, bool press);
+#ifdef TRACKER_MINI
+    bool chordCaptureCell(uint8_t fxIndex);   // the cursor cell of that FX column takes a chord from pads (the Mini keyboard stays open there)
+#endif
     void chordCaptureMidiOn(uint8_t note, bool firstWritten);
     void chordCaptureMidiOff(uint8_t note);
 
@@ -1004,13 +1007,13 @@ class Sequencer
     // pads from handleNoteOn, MIDI from mtMidi.cpp), the take logic (mtSequencer_captureMod.cpp, the Capture tenant of extras.plg in the release
     // image) keeps the take and the gap rule, and the under-screen button 3 writes the take into the destination track of the pattern on screen.
     void captureTap(uint8_t note, uint8_t velocity, bool on, uint8_t src);
-    void captureCommit();       // main loop, a popup tells what was captured or why not
+    bool captureCommit();       // main loop, a popup tells what was captured or why not, true: notes were written (one Undo revision)
     uint8_t captureIndicator(); // main loop, every 60 ms: the CaptureIndicator state for the title bar
     void captureClear();        // long press of button 3: the take ends, popup "Capture cleared"
     void captureFlushNow();     // before the card is lent to the computer (USB drive mode): the take file gets every pending event
     static uint32_t captureOp(uint32_t op); // the take logic (CAPTURE_OP_*): ext_hooks.capture in the release image
     bool captureWindow(int& track); // the destination track of a press (false: no usable track)
-    void captureCommitTake();   // the commit itself (take logic)
+    bool captureCommitTake();   // the commit itself (take logic), true: notes were written
     uint8_t captureTakeTick();  // the indicator itself (take logic)
     static void captureKeep();  // the release image: keeps what only extras.plg calls
 
@@ -1217,6 +1220,11 @@ class Sequencer
     };
     static constexpr uint8_t kStrumSlots = 12;
     strStrumNote strumQ[kStrumSlots] = {};
+#if defined(SEQ_NNA_IMX)
+    // the note id of each queued strum slot (strumQ[i]), 0 for a MIDI out note: a separate SRAM_OC array, a field in strStrumNote would pad every
+    // slot of the DTC object by 2 B (the original Tracker keeps it in the slot, FEATURE_SYNTH_OPEN above)
+    static uint16_t strumId[kStrumSlots];
+#endif
     uint8_t strumPending = 0;   // used slots
     uint32_t seqClockUs = 0;    // audio time, advanced by every tick (strum due times, the record join window)
     int8_t stepStrum(const strPlayer::strPlayerTrack::strSendStep* step);

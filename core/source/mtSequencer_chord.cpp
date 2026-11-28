@@ -143,6 +143,23 @@ bool Sequencer::chordCaptureWrite()
     return true;
 }
 
+#ifdef TRACKER_MINI
+// The cursor cell of FX column fxIndex takes a chord from pads: what chordCapturePad asks of the first pad of a group. The Mini keeps its
+// note keyboard open on such a cell (fPatternEdit.cpp functFx1 / functFx2)
+bool Sequencer::chordCaptureCell(uint8_t fxIndex)
+{
+    if (!isSelectionCorrect(&selection) || fxIndex > 1)
+    {
+        return false;
+    }
+    strPattern::strTrack::strStep& st = currentPattern->track[selection.firstTrack].step[selection.firstStep];
+    const uint8_t cellType = st.fx[fxIndex].type;
+    const bool chordCell = cellType == fx.FX_TYPE_MIDI_CHORD ||
+                           (cellType == 0 && interfaceGlobals.fxNameToId(patternEditor.getPreviousUsedFx()) == fx.FX_TYPE_MIDI_CHORD);
+    return chordCell && chordCaptureContext(st.isNoteEmpty() ? mtProject.values.lastUsedInstrument : st.instrument);
+}
+#endif
+
 Sequencer::enChordPad Sequencer::chordCapturePad(uint8_t fxIndex, uint8_t note, bool press)
 {
     strChordCapture& c = chordCap;

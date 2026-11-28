@@ -179,6 +179,11 @@ const DuckParams& duck();
 void duckSet(const DuckParams& p);
 
 bool safeMode();
+// The safe flag, also while Shift is held inside the key window of the start (a plugin synth engine attaches when the project loads, before tick()
+// has seen the key). A Shift press after the window is the player's own and does not count.
+#ifdef PLATFORM_IMX
+bool safeStart();
+#endif
 const char* safeReason();            // "" or why: the crash marker named a plugin, or Shift was held at power on
 
 // ---- project sidecars (the file manager calls these, dir is "Workspace" or a project folder). Two files travel with a project:
@@ -221,6 +226,9 @@ bool plugUiShiftHeld();
 void plugUiSlotGone(int slot);
 void plugUiSynthLoading(const char* name);
 void synthViewTick();    // SynthPatchEditor.cpp: keeps the cycle view of the open patch editor page current (main loop)
+#ifdef PLATFORM_IMX
+void synthServiceTick(); // SynthPatchEditor.cpp (Tracker+ and Mini): the service of each part's plugin engine, where its wave files load (main loop)
+#endif
 void synthModelTick();   // SynthEditor.cpp: installs and picks the engine the model list rests on (main loop)   // "Loading <name>" popup, drawn now (the install that follows blocks the main loop)
 
 #include "AudioStream.h"

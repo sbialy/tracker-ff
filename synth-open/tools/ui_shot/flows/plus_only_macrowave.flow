@@ -1,0 +1,38 @@
+# IMX round 4 (parity R4 row 20): the macro target list of the patch editor (a macro tile, its target row) on a part that plays ALCO lists the wave file
+# parameters (A File, B File) while the card has /Waves, as the MK66 editor does (macroPickCount). On a card without /Waves they stay out of the list.
+# plus_flows.sh reads the trace (UISHOT_TRACE_SYNTHTEXT, macropick): the list holds 2 wave file entries.
+# Replay: plus_flows.sh plus
+title: Macro target list with the wave file rows of a plugin engine on Tracker+ (parity R4 row 20)
+check: texts
+pause: 90ms
+
+use boot-to-pattern
+press Instr
+wait 400ms
+tap Up x3
+wait 300ms
+release Instr
+wait 600ms
+use goto-instrument
+wait 1500ms
+expect text "Synth 1"
+tap Down x5
+wait 1500ms
+expect text "ALCO"
+tap F8
+wait 1500ms
+expect text "Edit Patch"
+wait 24000ms
+expect text "Edit Patch"
+pad 26 press
+wait 200ms
+pad 26 release
+wait 800ms
+tap Right
+wait 600ms
+tap Down x2
+wait 600ms
+tap Right
+wait 800ms
+expect text "Edit Patch"
+shot macro-targets

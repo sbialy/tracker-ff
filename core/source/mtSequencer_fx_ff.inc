@@ -42,6 +42,24 @@
                     playerRow.snapFx = _fx.value >= kSnapFxTrack ? kSnapFxNone : _fx.value;
                     break;
 #endif
+#if defined(FEATURE_SYNTH) && !defined(FEATURE_SYNTH_OPEN) && defined(PLATFORM_IMX)
+                case fx.FX_TYPE_TAPE:
+                    // Tracker+ and Mini: a part that plays a plugin engine runs its voices down or up (PlugSynthVoice partTape, the same curves
+                    // as the original). A stock engine part has no varispeed in the closed lib: the FX stays as it was there (a sample track goes on
+                    // to the player engine, a stock synth step plays its note)
+                    if (isSynthInstrument(stepToSend.instrument))
+                    {
+                        const int synthIdx = instrumentIdxToMidiChannel(stepToSend.instrument) - 1;
+                        if (synthIdx >= 0 && synthIdx < kSynthParts &&
+                            TrackerImpl::getInstance()->getSynth().plugTape(synthIdx, tapefx::isStart(_fx.value),
+                                                                            tapefx::lengthFrames(tapefx::lengthMs(_fx.value, getStepPeriodMs()))))
+                        {
+                            killFxOnSlot(row, fxIndex);
+                            atLeastOneFx = 1;
+                        }
+                    }
+                    break;
+#endif
 #if defined(FEATURE_SYNTH) && defined(FEATURE_SYNTH_OPEN)
                 case fx.FX_TYPE_TAPE:
                     // one-shot on the part (audio callback, before the synth renders): the voices of the part run down or up. The

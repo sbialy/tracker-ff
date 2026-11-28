@@ -1,0 +1,54 @@
+# Parity R2 row 1 (engine param destination) on the Tracker Mini: Instr held + Up x3 picks Synth 1 (WTFM), Fn2 x3 opens Synth Automation 3/4, F3 puts the
+# frame on Type and Down turns slot 1 to an LFO on the first entry of the picker, the engine param Shape 1 (the wave group comes first, as on the
+# original Tracker). The LFO drives the stock patch through Patch::setParamValue (core/synth/Synth_auto_imx.inc), Delete on Type turns it Off and
+# the param goes back to its base. Ends on the poke reads of plus_flows.sh (UISHOT_TRACE_PARTAUTO, synthauto 0): slot 1 is an LFO of kind 0 (param)
+# on a resolved param, its value moves between reads, and after Off the watched param is back at the value it had before the LFO
+title: Synth Automation on an engine param (Tracker Mini, parity R2)
+check: texts
+pause: 90ms
+
+wait 1500ms
+press Instr
+wait 400ms
+tap Up x3
+wait 300ms
+release Instr
+wait 600ms
+tap Fn2
+wait 1200ms
+tap Fn2
+wait 1200ms
+tap Fn2
+wait 1500ms
+expect text "Synth Automation 3/4"
+expect text "Destination"
+tap F3
+wait 400ms
+tap Down
+wait 600ms
+expect text "Shape"
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+shot autoparam-lfo
+tap Delete
+wait 600ms
+expect no-text "Shape"
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+shot autoparam-off

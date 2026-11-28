@@ -55,6 +55,7 @@ Sequencer sequencer;
 #endif
 SEQ_NNA_RAM uint16_t Sequencer::noteSerial = 0;
 SEQ_NNA_RAM uint16_t Sequencer::noteId[kAllTracks] = {};
+SEQ_NNA_RAM uint16_t Sequencer::strumId[Sequencer::kStrumSlots] = {};
 SEQ_NNA_RAM Sequencer::NnaPark Sequencer::nnaParked[Sequencer::kNnaParkMax] = {};
 SEQ_NNA_RAM uint8_t Sequencer::nnaParkCount = 0;
 #endif
@@ -2996,6 +2997,8 @@ void Sequencer::strumQueue(uint8_t track, uint8_t note, uint8_t velocity, uint8_
             q.velocity = velocity;
 #ifdef FEATURE_SYNTH_OPEN
             q.id = synth ? noteId[track] : uint16_t(0);
+#elif defined(SEQ_NNA_IMX)
+            strumId[&q - strumQ] = synth ? noteId[track] : uint16_t(0);
 #endif
             q.channel = uint8_t((channel & 0x7F) | (synth ? 0x80 : 0)); // last: the slot is live from here on
             strumPending++;
@@ -3023,10 +3026,14 @@ void Sequencer::strumService()
             {
 #ifdef FEATURE_SYNTH_OPEN
                 polysynth::open::noteTag(q.id);
+#elif defined(SEQ_NNA_IMX)
+                SEQ_NOTE_TAG(strumId[&q - strumQ]);
 #endif
                 sendMidiNoteOn(q.note, q.velocity, ch & 0x7F, (ch & 0x80) != 0);
 #ifdef FEATURE_SYNTH_OPEN
                 polysynth::open::noteTag(0);
+#elif defined(SEQ_NNA_IMX)
+                SEQ_NOTE_TAG(0);
 #endif
             }
         }

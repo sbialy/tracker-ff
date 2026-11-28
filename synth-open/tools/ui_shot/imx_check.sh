@@ -23,7 +23,7 @@ for t in "${TOOLCHAIN:-}" "$ROOT/agt/12.3.rel1/bin/arm-none-eabi-" "$HOME/prj/po
 done
 [ -x "${TOOLCHAIN:-}c++" ] || { echo "imx_check: no ${TOOLCHAIN:-}c++ (set TOOLCHAIN=.../arm-none-eabi-)" >&2; exit 2; }
 if [ -z "${DEVTOOLS_DIR:-}" ]; then
-    for d in "$HOME/prj/poly-devtools/.wt/rel141-int" "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools"; do
+    for d in "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools/.wt/rel141-int" "$HOME/prj/poly-devtools"; do
         grep -q UISHOT_PLUS "$d/firmware/include/UsbTest.h" 2>/dev/null && { DEVTOOLS_DIR="$d"; break; }
     done
 fi

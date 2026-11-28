@@ -78,6 +78,9 @@ FF_HOOK_INLINE void ffHookMainLoopEarly()
     plug::tick();
     synthModelTick(); // SynthEditor.cpp: the model list rested on a plugin engine that is not installed
     synthViewTick();  // SynthPatchEditor.cpp: the cycle view of a plugin engine (ABI 1.2 plug_ext_synth.view)
+#if defined(PLATFORM_IMX) && !defined(FEATURE_SYNTH_OPEN)   // the same guard as the definition (SynthPatchEditor_view_imx.inc)
+    synthServiceTick(); // SynthPatchEditor.cpp: the service of a plugin engine per part (ABI 1.2), where its wave files load
+#endif
 #endif
 }
 

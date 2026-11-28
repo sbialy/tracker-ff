@@ -147,6 +147,18 @@ void Interface::padHold(uint8_t n)
 
 //=======================================================================
 #ifdef TRACKER_MINI
+// A Fn key goes straight to the page, past Interface::buttonChange. Shift + the Song key (the shifted binding of a Fn key that is Song) has to
+// open the Parts view like on the Song key itself, and that check is in buttonChange (parity round 1, M5)
+static void fnToPage(uint8_t button, uint8_t state)
+{
+    if (button == interfaceButtonSong) // the Mini is an IMX product, every IMX build has the Parts (config/ff_release.mk)
+    {
+        mtInterface.buttonChange(button, state);
+        return;
+    }
+    mtInterface.ip->processButtonsInput(button, state);
+}
+
 static void functMiniFn1(uint8_t state)
 {
     if (state == buttonPress)
@@ -157,12 +169,12 @@ static void functMiniFn1(uint8_t state)
 
     if (fnButtonShiftPressed[0])
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[4]].button, state);
     }
     else
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[0]].button, state);
     }
 
@@ -182,12 +194,12 @@ static void functMiniFn2(uint8_t state)
 
     if (fnButtonShiftPressed[1])
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[5]].button, state);
     }
     else
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[1]].button, state);
     }
 
@@ -207,12 +219,12 @@ static void functMiniFn3(uint8_t state)
 
     if (fnButtonShiftPressed[2])
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[6]].button, state);
     }
     else
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[2]].button, state);
     }
 
@@ -232,12 +244,12 @@ static void functMiniFn4(uint8_t state)
 
     if (fnButtonShiftPressed[3])
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[7]].button, state);
     }
     else
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[3]].button, state);
     }
 

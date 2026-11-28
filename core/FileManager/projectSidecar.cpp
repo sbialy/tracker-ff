@@ -35,6 +35,9 @@
 #include "Platform.h"
 #include "mtAudioEngine.h"
 #include "fileManager.h"
+#if defined(FEATURE_SYNTH) && !defined(FEATURE_SYNTH_OPEN)
+#include "Synth.h"
+#endif
 #include "fileManagerDefs.h"
 #include "mtStructs.h"
 #include "scales.h"
@@ -156,6 +159,15 @@ void applySynthAuto()   // synth.N.auto.K, every slot Off when the project has n
             partauto::setSlot(p, k, r);
         }
     }
+#if !defined(FEATURE_SYNTH_OPEN) && defined(FEATURE_SYNTH)
+    // the slots of the part's open patch file (.patch field 64, as the original Tracker stores them: engine params, macros and part
+    // destinations) win over the keys above, which older Tracker+ and Mini builds wrote for the part destinations only
+    for (int p = 0; p < kMtffAutoParts; p++)
+    {
+        Synth* s = newFileManager.getSynth();
+        s->autoReadFile(p, s->autoWorkspacePath(p), false);
+    }
+#endif
 #endif
 }
 void applyMacro()   // macro.mode, 0 = each patch as it always was

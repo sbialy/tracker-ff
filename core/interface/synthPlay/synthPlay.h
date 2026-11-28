@@ -30,6 +30,9 @@ class cSynthPlay : public ModuleBase
     void programIn(int side, uint8_t program);   // MIDI Program Change (the router's hook): side 0 A, 1 B, the slot of that side's part
     void panic();
     void padNote(uint8_t pad, bool down);
+#ifdef TRACKER_MINI
+    void closeKeyboard();            // the Mini note keyboard (Shift + Note) closes, the F-row is the columns again
+#endif
     void confirmStop();
     void recPress();                 // REC: start a take, or stop it (the take lands as an instrument)
     bool leaveKey(uint8_t button);   // a page key: false when it must wait for the take to land (it is repeated once the take is saved)

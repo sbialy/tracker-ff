@@ -754,6 +754,16 @@ bool command(const std::string& line)
         fflush(stdout);
         return true;
     }
+    if (c == "tracklen")
+    {   // tracklen T N: track T of the pattern on screen plays N steps (the polymeter edit of the pattern editor: marks the pattern, setTrackLastStep)
+        int t = 0, n = 16;
+        is >> t >> n;
+        sequencer.setTrackLastStep(sequencer.getPatternToUI(), t, n - 1);
+        newFileManager.setActualPatternStructChanged();
+        patternEditor.refreshPattern();
+        run(40);
+        return true;
+    }
     if (c == "patop")
     {   // the pattern actions of the second action button page: dup (duplicate), exp (expand), shr (shrink)
         is >> a;
@@ -2019,7 +2029,7 @@ bool command(const std::string& line)
         printf("\n%s", hostp::eve().log().c_str());
         return true;
     }
-    static const char* const kSynthCmds[] = {"padon", "padoff", "voices", "view", "waitview", "encto", "maxreset", "poly", "pickmodel", "cardstats", "audiostats", "card"};
+    static const char* const kSynthCmds[] = {"padon", "padoff", "voices", "view", "waitview", "encto", "maxreset", "poly", "pickmodel", "guestheap", "cardstats", "audiostats", "card"};
     for (const char* k : kSynthCmds)
         if (c == k)
         {

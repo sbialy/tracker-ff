@@ -259,6 +259,36 @@ check "clear the whole table (header): table 4 is empty again" "$(echo "$d5" | g
 check "the page's edits reach project.mtff (tbl.3 and instr.1.table 4)" \
     "$(grep -q '^tbl\.3 24 0 4 ' "$WORK/page/Workspace/project.mtff" && grep -q '^instr\.1\.table 4$' "$WORK/page/Workspace/project.mtff" && echo ok || cat "$WORK/page/Workspace/project.mtff")"
 runst syn "instr 64; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; shot $SH/page-synth.png; tap Params; wait 400; shot $SH/page-synth-back.png" >/dev/null
+# the grid takes the theme (Reddit, tracker-ff 2.0.0 beta 2: a fixed black page on every theme, all eight F key labels dimmed in the grid):
+# theme 1 (Whiteout, background block 3E3E3E) must paint the page with that colour, not the dark theme's 0A0A0A, and the labels must stay in the
+# active colours (the F8 label's own box colour is the label bar colour of the active set, not the inactive one)
+runst thm "instr 64; theme 1; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap F1; enc 3; wait 200; shot $SH/page-theme.png" >/dev/null
+px() { python3 -I - "$1" "$2" "$3" <<'PY'
+import struct, sys, zlib
+d = open(sys.argv[1], 'rb').read(); i = 8; idat = b''
+while i < len(d):
+    n, t = struct.unpack('>I4s', d[i:i + 8]); c = d[i + 8:i + 8 + n]; i += 12 + n
+    if t == b'IHDR': w, h, bd, ct = struct.unpack('>IIBB', c[:10])
+    if t == b'IDAT': idat += c
+bp = {2: 3, 6: 4}[ct]; raw = zlib.decompress(idat); st = w * bp; rows = []; prev = bytearray(st); o = 0
+for y in range(h):
+    f = raw[o]; row = bytearray(raw[o + 1:o + 1 + st]); o += 1 + st
+    for x in range(st):
+        a = row[x - bp] if x >= bp else 0; b = prev[x]; cc = prev[x - bp] if x >= bp else 0
+        if f == 1: row[x] = (row[x] + a) & 255
+        elif f == 2: row[x] = (row[x] + b) & 255
+        elif f == 3: row[x] = (row[x] + ((a + b) >> 1)) & 255
+        elif f == 4:
+            p = a + b - cc; pa, pb, pc = abs(p - a), abs(p - b), abs(p - cc)
+            row[x] = (row[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else cc)) & 255
+    rows.append(row); prev = row
+x, y = int(sys.argv[2]), int(sys.argv[3]); print('%02X%02X%02X' % tuple(rows[y][x * bp:x * bp + 3]))
+PY
+}
+check "Table page on theme 1: the page background is the theme's (3E3E3E), not the fixed 0A0A0A" \
+    "$([ "$(px "$SH/page-theme.png" 400 300)" = 3E3E3E ] && echo ok || echo "pixel (400,300) = $(px "$SH/page-theme.png" 400 300)")"
+check "Table page on the dark theme: the page background is still 0A0A0A" \
+    "$([ "$(px "$SH/page-synth.png" 400 300)" = 0A0A0A ] && echo ok || echo "pixel (400,300) = $(px "$SH/page-synth.png" 400 300)")"
 # live playhead: the mark moves with no key press (pads start the table, the page only waits)
 o=$(runst live "$PAGE audio 1; enc 3; wait 100; padon 0 50; wait 80; shot $SH/live-a.png; wait 330; shot $SH/live-b.png; padoff 0 50; wait 100")
 check "the Table page playhead moves with no key press (two screens apart differ)" "$([ -s "$SH/live-a.png" ] && [ -s "$SH/live-b.png" ] && ! cmp -s "$SH/live-a.png" "$SH/live-b.png" && echo ok || echo "no change (or no shot)")"

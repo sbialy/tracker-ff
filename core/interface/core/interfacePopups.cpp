@@ -4,6 +4,7 @@
 
 #include "core/songTimer.h"
 #include "mtPadBoard.h"
+#include "mtTuning.h"
 #include "mtPadsBacklight.h"
 
 #include "mtSequencer.h"
@@ -261,6 +262,11 @@ void InterfacePopups::showNotesPopup()
 }
 
 char* noteKeyboardNames[8];
+#ifdef TRACKER_MINI
+// the Parts page names the keys of the Mini note keyboard itself while it feeds the keyboard's pad numbers to its pads handler (fSongParts.cpp),
+// nullptr: the keyboard is the notes'
+const char* partsKeyboardLabel(int key, int pad);
+#endif
 
 void InterfacePopups::showNotesKeyboardPopup(bool showEditButtons)
 {
@@ -275,6 +281,9 @@ void InterfacePopups::showNotesKeyboardPopup(bool showEditButtons)
     {
         int padIdx = noteToPadIdx(firstNoteIdx + idx);
         noteKeyboardNames[idx] = interfaceGlobals.padNamesPointer[padIdx];
+#ifdef TRACKER_MINI
+        if (const char* t = partsKeyboardLabel(idx, padIdx)) noteKeyboardNames[idx] = const_cast<char*>(t);
+#endif
     }
 
     if (showEditButtons)
@@ -539,13 +548,19 @@ void InterfacePopups::modifyMiniKeyboardFirstPadIdx(int8_t& idx, int delta)
     delta = -delta;
 
     assert(idx >= 0 && idx < interfacePadsCount);
+#ifdef TRACKER_MINI
+    // Oct- / Oct+ move one period of the project tuning (12 keys in the default 12-EDO)
+    const int octave = tuning::octaveKeys();
+#else
+    const int octave = 12;
+#endif
     if (delta > 1)
     {
-        delta = 12;
+        delta = octave;
     }
     else if (delta < -1)
     {
-        delta = -12;
+        delta = -octave;
     }
     int noteIdx = idxToNoteOrder[idx];
 
@@ -557,6 +572,7 @@ void InterfacePopups::modifyMiniKeyboardFirstPadIdx(int8_t& idx, int delta)
         {
             miniKeyboardFirstPadIdx = pair.first;
             idx = pair.first;
+            return;
         }
     }
 

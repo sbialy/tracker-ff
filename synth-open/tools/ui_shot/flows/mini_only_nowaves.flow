@@ -1,0 +1,36 @@
+# IMX round 4 (parity R4 row 7): the patch editor of a part that plays a plugin engine (ALCO, picked in the Model list) draws the engine's cycle view
+# (plug_ext_synth.view, ABI 1.2) in the box right of the model logo, as the MK66 editor does. Before: Tracker+ and Mini had no cycle view (the control stayed
+# hidden). Row 7 without a /Waves folder: the wave file rows stay hidden (waveFilesAbsent), as on the MK66. plus_flows.sh reads the trace (UISHOT_TRACE_SYNTHTEXT): the A File row (id 71) of the Oscillator A page is not there: the second row of the page is Unison.
+# Replay: plus_flows.sh mini
+title: Wave file list of the card for a plugin engine (PLUG_EXT_FILES), no /Waves folder on the Mini (parity R4 row 14)
+check: texts
+pause: 90ms
+
+wait 1500ms
+press Instr
+wait 400ms
+tap Up x3
+wait 300ms
+release Instr
+wait 600ms
+press Menu
+wait 400ms
+tap Right
+wait 300ms
+release Menu
+wait 1500ms
+expect text "Synth 1"
+tap Down x5
+wait 1500ms
+expect text "ALCO"
+tap F8
+wait 1500ms
+expect text "Edit Patch"
+wait 24000ms
+expect text "Edit Patch"
+tap Mid
+wait 500ms
+tap Down
+wait 800ms
+expect text "Edit Patch"
+shot waves-zeta

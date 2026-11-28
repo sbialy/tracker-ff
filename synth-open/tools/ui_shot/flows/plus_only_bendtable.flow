@@ -1,0 +1,51 @@
+# IMX round 4 (parity R4 row 11): a part that plays a plugin engine (ALCO, picked in the Model list) takes the volume column of the Table (V) and the whole
+# Bend row of the Synth play page, as on the original. Before: the plugin voices of Tracker+ and Mini ignored both (the stock part has no per note gain,
+# the page scaled the wheel for the lib's 2 semitones). Setup (plus_flows.sh): the *_tablerel setup with the volumes 50 / 25 / 100 on the rows and
+# Bend 7 on the page (synthset 5 7, the unit has it in /Features/synthplay.cfg). A MIDI note on the track runs the table, then the page opens and leaves.
+# plus_flows.sh reads the trace (UISHOT_TRACE_PLUGPART): tgain 50 and 25 during the table and 100 after it, bend 700 while the page is open and 200 after.
+# The page opens once first so its settings load (the defaults), synthset 5 7 then gives it Bend 7 for the second open.
+# Replay: plus_flows.sh plus
+title: Table volume and Bend row on a plugin engine (Tracker+, parity R4 row 11)
+check: texts
+pause: 80ms
+
+use boot-to-pattern
+press Shift
+wait 300ms
+tap Performance
+wait 300ms
+release Shift
+wait 1200ms
+expect text "Synth A"
+tap Pattern
+wait 1200ms
+press Instr
+wait 400ms
+tap Up x3
+wait 300ms
+release Instr
+wait 600ms
+use goto-instrument
+wait 1500ms
+expect text "Synth 1"
+tap Down x5
+wait 1500ms
+expect text "ALCO"
+tap Pattern
+wait 1000ms
+tap Play
+wait 2500ms
+tap Play
+wait 500ms
+wait 2500ms
+press Shift
+wait 300ms
+tap Performance
+wait 300ms
+release Shift
+wait 1500ms
+expect text "Synth A"
+wait 1000ms
+tap Pattern
+wait 1500ms
+shot leave

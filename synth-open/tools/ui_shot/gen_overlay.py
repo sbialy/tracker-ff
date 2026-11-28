@@ -335,6 +335,8 @@ BRIDGE_PTFX_LOADER = [
     (re.compile(r'    return externalRamScratchBuff;'), '    return ucbScratch();'),
     (re.compile(r'reinterpret_cast<void\*>\(externalRamScratchBuff \+ kPtfxScratchOffset\)'), 'reinterpret_cast<void*>(ucbScratch() + kPtfxScratchOffset)'),
     (re.compile(r'    syncInstructionCache\(codeBuf, totalCodeSize\);'), '    ucb::codeChanged();   // ui_shot: the K66 cache registers are the translation flush of every Unicorn lane\n    (void)totalCodeSize;'),
+    # IMX only: the D-cache clean before the load writes SCB->DCCIMVAC (0xE000EF70), a wild store on the host (the crash of every card .ptfx on the Tracker+ and Mini sim)
+    (re.compile(r'    cleanInvalidateDCache\(codeBuf, getMaxCodeSize\(\)\);'), '    (void)cleanInvalidateDCache;   // ui_shot: no SCB cache registers, the host has no D-cache to clean'),
     (re.compile(r'    uintptr_t base = reinterpret_cast<uintptr_t>\(codeBuf\);'), '    const uintptr_t base = ucb::h2gOr0(codeBuf);   // the guest address of the code\n    if (!base) return false;'),
     (re.compile(r'(    outProcessBlock = reinterpret_cast<PtfxProcessBlockFunc>\(\(base \+ outHeader\.process_block_offset\) \| 0x1\);)'),
      '\\1\n    ucb::mirrorPtfx(uint32_t((base + outHeader.init_offset) | 1u), uint32_t((base + outHeader.set_param_offset) | 1u),\n                    uint32_t((base + outHeader.process_block_offset) | 1u), outInit, outSetParam, outProcessBlock);')]

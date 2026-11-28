@@ -634,5 +634,77 @@ void h2_mpe_note(int chan) { polysynth::plugimx::mpeNote(uint8_t(chan)); }
 void h2_part_mpe(int part, int range, int pressPercent) { polysynth::plugimx::partMpe(part, float(range), float(pressPercent) * 0.01f); }
 void h2_note_bend(int part, int chan, int raw) { polysynth::plugimx::partNoteBend(part, uint8_t(chan), raw); }
 void h2_note_press(int part, int chan, int press) { polysynth::plugimx::partNotePress(part, uint8_t(chan), uint8_t(press)); }
+// part controls (PlugSynthVoice partBendRange, partTable, partTape, partActive): the range in 1/100 semitone, the table transpose in 1/100 semitone
+// and gain in percent, the tape length in frames
+void h2_part_bend_range(int part, int range100) { polysynth::plugimx::partBendRange(part, float(range100) * 0.01f); }
+void h2_part_table(int part, int semis100, int gainPercent) { polysynth::plugimx::partTable(part, float(semis100) * 0.01f, float(gainPercent) * 0.01f); }
+void h2_part_tape(int part, int start, int frames) { polysynth::plugimx::partTape(part, start != 0, uint32_t(frames)); }
+int h2_part_active(int part) { return polysynth::plugimx::partActive(part) ? 1 : 0; }
+int h2_part_probe(int part, int f) { return polysynth::plugimx::partProbe(part, f); }
+}   // extern "C"
+extern "C" float h2_view_in[84] = { 0 };   // ot::audio::kSynthParamMax: the patch values of a view or a service call
+// PLUG_EXT_FILES (plug_files_imx.h): no card in the guest, every files call is a request the host serves with the unit's own plug::imxFiles
+// (host_plusproxy.cpp filesHook). Waves cross in pieces of kFilesChunk frames through h2_files_buf
+extern "C"
+{
+struct H2Files { uint32_t op, a, b, n; int32_t ret; } h2_files;
+char h2_files_path[64];
+char h2_files_name[64];
+int16_t h2_files_buf[4096];
+__attribute__((noinline, used)) void h2_files_trap() { asm volatile("" ::: "memory"); }
+}
+#include "plug_files_imx.h"
+namespace plug
+{
+int32_t imxFiles(uint32_t op, uint32_t a, uint32_t b, void* buf, uint32_t n, const char* path)
+{
+    constexpr uint32_t kChunk = sizeof h2_files_buf / sizeof h2_files_buf[0];
+    if (path)
+    {
+        std::strncpy(h2_files_path, path, sizeof h2_files_path - 1);
+        h2_files_path[sizeof h2_files_path - 1] = 0;
+    }
+    else h2_files_path[0] = 0;
+    if (op == kFilesRead || op == kFilesReadPath)
+    {
+        int32_t whole = -1;
+        uint32_t done = 0;
+        do
+        {
+            const uint32_t k = n - done < kChunk ? n - done : kChunk;
+            h2_files = { op, a, b + done, k, 0 };
+            h2_files_trap();
+            whole = h2_files.ret;
+            if (whole < 0) return whole;
+            const uint32_t got = b + done >= uint32_t(whole) ? 0 : (uint32_t(whole) - b - done < k ? uint32_t(whole) - b - done : k);
+            if (buf) std::memcpy(static_cast<int16_t*>(buf) + done, h2_files_buf, got * sizeof(int16_t));
+            done += k;
+            if (got < k) break;
+        } while (done < n);
+        return whole;
+    }
+    h2_files = { op, a, b, n < sizeof h2_files_name ? n : uint32_t(sizeof h2_files_name), 0 };
+    h2_files_trap();
+    if (buf && n && h2_files.ret >= 0 && (op == kFilesName || op == kFilesNext))
+    {
+        const uint32_t k = n < sizeof h2_files_name ? n : uint32_t(sizeof h2_files_name);
+        std::memcpy(buf, h2_files_name, k);
+        static_cast<char*>(buf)[k - 1] = 0;
+    }
+    return h2_files.ret;
+}
+}   // namespace plug
+extern "C" uint32_t h2_service(int typeId, int part, int count)
+{
+    return polysynth::plugimx::service(typeId, uint32_t(part), h2_view_in, uint32_t(count));
+}
+extern "C"
+{
+// the cycle view (PlugSynthVoice view): the patch values in h2_view_in, the samples come back in h2_view_out
+int8_t h2_view_out[256];   // PLUG_VIEW_MAX
+int h2_view(int typeId, int count, int n)
+{
+    return polysynth::plugimx::view(typeId, h2_view_in, uint32_t(count), h2_view_out, uint32_t(n)) ? 1 : 0;
+}
 void h2_note_chord(int part, int note, int cs) { polysynth::plugimx::noteChord(part, uint8_t(note), uint8_t(cs & 0xFF), int8_t(uint8_t(cs >> 8))); }
 }

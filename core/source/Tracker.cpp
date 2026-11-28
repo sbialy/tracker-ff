@@ -186,7 +186,9 @@ void TrackerImpl::init(Platform* platform)
 #else
     interfaceGlobals.devMode = platform->getFileSystem()->exists("/.develop");
 #ifdef FEATURE_FEATURES
-    features::boot(platform);   // Config > Features on Tracker+ and Mini: MIDI remote, Play stop lock, Chord names (no module, no restart mode)
+    features::boot(platform);   // Config > Features on Tracker+ and Mini: Developer mode, Demo start, MIDI remote, Play stop lock, Chord names
+    // the Developer mode row (switched on in Config > Features) is the same switch as the /.develop file, the file stays an override
+    interfaceGlobals.devMode = interfaceGlobals.devMode || features::on(features::find("develop"));
 #endif
 #endif
     lowPower.initRestartMode();

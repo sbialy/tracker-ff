@@ -430,6 +430,7 @@ void cInstrumentEditor::showTitleBar()
         case mtInstEditModeSynthMacros: label = "Synth Macros 2/" PAGE_COUNT_SYNTH; break;
         case mtInstEditModeSynthAutomation:
         {
+#ifdef FEATURE_SYNTH_OPEN
             // the automation belongs to the open slot's file: its number and name are in the title
             int syntPartIdx = mtProject.values.lastUsedInstrument - SYNTH_INSTRUMENTS_START_IDX;
             assert(syntPartIdx >= 0 && syntPartIdx < kSynthInstrumentsCount);
@@ -439,6 +440,11 @@ void cInstrumentEditor::showTitleBar()
                      synth->getPatchSlot(syntPartIdx),
                      synth->getPatchName(syntPartIdx).c_str());
             label = synthPatchNameText;
+#else
+            // Tracker+ and Mini: the slots belong to the part (partAuto.h), not to a patch, so no slot or patch name. The part is
+            // in the header's right side, and a longer title is cut where the play time starts
+            label = "Synth Automation 3/" PAGE_COUNT_SYNTH;
+#endif
             break;
         }
 #else

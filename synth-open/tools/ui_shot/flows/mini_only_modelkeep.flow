@@ -1,0 +1,72 @@
+# parity R3 row 6: a Model list step keeps the part's patch on Mini, as on the original Tracker. The patch editor turns the second
+# parameter of Synth 1 (a list value, Init base 0.064) up (the - key x3, Minus1 is the Mini's encoder step, it moves the list index up), the step away writes the open slot and keeps the slot 0 file as <P>-b.patch, the step back onto
+# the engine the backup is of brings it back as slot 0 ("Previous patch restored"). The editor (back on that parameter by Up then Down, it keeps its row)
+# shows the edited value again:
+# plus_flows.sh reads it (UISHOT_TRACE_SYNTHVAL), the value must have risen above its non-zero Init base and be the same after the return.
+# Before: every step loaded the Init patch of the engine (scrolling past an engine lost the edited patch). An untouched Init on slot 0 is
+# not backed up (A to B to A keeps A's backup), so without the edit the return shows "Init patch loaded", as on the original Tracker.
+# Mini keys only: Menu + Right opens the Synth parameters (no Params key), Menu + Left then Menu + Right leaves the patch editor (Menu + Right from it is the next page) and Left x8 puts the cursor
+# back on the Model column (it stops at the first column), Down / Up step the Model list.
+# Replay: plus_flows.sh mini
+title: Model list step and return keeps the patch (Mini, parity R3 row 6)
+check: texts
+pause: 80ms
+
+wait 1500ms
+press Instr
+wait 400ms
+tap Up x3
+wait 300ms
+release Instr
+wait 600ms
+press Menu
+wait 400ms
+tap Right
+wait 300ms
+release Menu
+wait 1500ms
+expect text "Synth 1"
+tap F8
+wait 1500ms
+expect text "Edit Patch"
+tap Mid
+wait 400ms
+tap Down
+wait 600ms
+tap Minus1 x3
+wait 600ms
+press Menu
+wait 400ms
+tap Left
+wait 300ms
+release Menu
+wait 800ms
+press Menu
+wait 400ms
+tap Right
+wait 300ms
+release Menu
+wait 1200ms
+expect text "Synth 1"
+tap Left x8
+wait 400ms
+wait 1500ms
+tap Down
+wait 1500ms
+expect text "Init patch loaded"
+wait 2500ms
+tap Up
+wait 600ms
+shot modelkeep-back
+expect text "Previous patch restored"
+wait 2500ms
+tap F8
+wait 1500ms
+expect text "Edit Patch"
+tap Mid
+wait 400ms
+tap Up
+wait 400ms
+tap Down
+wait 800ms
+shot modelkeep-value

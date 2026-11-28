@@ -23,6 +23,9 @@
 //   Length and Repeats are separate fields: a Part of 3 bars x 5 plays 240 steps, no repeat is hidden in the length
 //   Hold a track button + Shift + encoder: the start step of that track in its source pattern (+-1), + Shift + pad 12-19: start at bar 1-8.
 //   A track plays its source from the start step to the end of the pattern, and tiles that window, not the whole pattern
+//   Mini (no encoder, no pads): held track + Shift + Down / Up = the start step +-1 (the encoder path). Shift + Note opens the note keyboard: F1-F8 are
+//   the pads (labels Pat N, with Shift Bank 1-6 and Bar 1-8), Shift shows Oct- Note- Note+ Oct+ on F1 F2 F7 F8, held tracks stay held, Shift + Note
+//   closes it (Auto Length is the Length field, pad 12 is out of reach under Shift)
 //   Shift + Copy: Unlink, the cursor track of the selected Part becomes a pattern of its own (its window, tiled, from step 1)
 //   Copy: copy the selected Part(s)   Insert / Shift + Insert: paste after / before (nothing copied: a duplicate of the selected
 //   Part, an empty list: Part 1 from the pattern on screen, tracks with no notes Off)   Delete: cells Off, Shift + Delete: Part(s)
@@ -70,6 +73,10 @@ struct Ui
     uint32_t flashMs;         // snapshot tint start
     char title[32];
     char patt[8][12];         // Build F-row second lines
+#ifdef TRACKER_MINI
+    uint8_t kbd;              // Mini: the note keyboard is open on the Build page (1), with Shift down (2): its keys are the pads
+    char kbLab[8][8];         // Mini: the labels of its 8 keys
+#endif
 };
 constexpr uint32_t kMagic = 0x50554931;   // "PUI1"
 __NOINIT(EXTERNAL_RAM) Ui s_ui;
@@ -572,6 +579,15 @@ void upDown(int d)
         return;
     }
     if (L().count == 0) return;
+#ifdef TRACKER_MINI
+    if (build() && s_ui.held && selectionValid() && shift())
+    {   // the Mini has no encoder: held tracks + Shift + Up / Down is the start step of those tracks, -1 / +1 per press (the encoder path above)
+        setStart(s_ui.held, d, true);
+        s_ui.heldUsed |= s_ui.held;
+        edited();
+        return;
+    }
+#endif
     if (shift())
     {   // a range for Copy / Delete: grows down from the selected Part
         int rows = s_ui.selRows + d;
@@ -762,7 +778,94 @@ void pads(uint8_t pad, uint8_t state, int16_t)
     edited();
 }
 
+#ifdef TRACKER_MINI
+// ---- the Mini has no pads: Shift + Note opens the note keyboard on the Build page and its 8 keys send their pad numbers to pads() (R5 M2).
+// F1-F8 are the keyboard while it is open (Shift shows Oct- / Note- / Note+ / Oct+ on F1 F2 F7 F8, as on the Pattern page, F3-F6 stay pads),
+// held tracks stay held. Shift + Note again, Rec or leaving the page closes it
+void closeKeyboard()
+{
+    if (!s_ui.kbd) return;
+    s_ui.kbd = 0;
+    if (mtPopups.isNoteKeyboardPopupActive()) mtPopups.toggleNoteKeyboardPopup();
+    s_ui.held = 0;
+    s_ui.heldUsed = 0;
+    SE->setDefaultScreenFunct();
+    SE->lastPartsLabels = 0xFF;
+    SE->partsRefresh();
+}
+
+void fNote(uint8_t state)
+{
+    if (SE->isBusy || state != buttonPress || !build() || !shift()) return;
+    key();
+    if (s_ui.kbd)
+    {
+        closeKeyboard();
+        return;
+    }
+    s_ui.kbd = 2;   // Shift is down
+    mtPopups.toggleNoteKeyboardPopup();
+}
+
+// Shift with the keyboard open: the edit keys come and go as on the Pattern page, the labels follow (Bank / Bar names while it is down)
+void fShift(uint8_t state)
+{
+    if (!s_ui.kbd) return;
+    if (state == buttonPress)
+    {
+        s_ui.kbd = 2;
+        mtPopups.toggleNoteKeyboardPopup(InterfacePopups::noteKeyboardOption::kShowEditButtons);
+    }
+    else if (state == buttonRelease)
+    {
+        s_ui.kbd = 1;
+        mtPopups.toggleNoteKeyboardPopup(InterfacePopups::noteKeyboardOption::kForceShow);
+    }
+}
+#endif
+
 }   // namespace
+
+#ifdef TRACKER_MINI
+// the text of key `key` of the note keyboard (interfacePopups.cpp), nullptr when the keyboard is not the Parts page's. A pad is a pattern of
+// the bank, with Shift a bank (pads 1-6) or a Length of bars (pads 12-19)
+const char* partsKeyboardLabel(int key, int pad)
+{
+    if (!s_ui.kbd || key < 0 || key > 7) return nullptr;
+    char* t = s_ui.kbLab[key];
+    if (s_ui.kbd == 2)
+    {
+        if (pad < 6)
+            snprintf(t, sizeof(s_ui.kbLab[0]), "Bank %d", pad + 1);
+        else if (pad == 11)
+            snprintf(t, sizeof(s_ui.kbLab[0]), "Auto");
+        else if (pad >= 12 && pad < 20)
+            snprintf(t, sizeof(s_ui.kbLab[0]), "Bar %d", pad - 11);
+        else
+            snprintf(t, sizeof(s_ui.kbLab[0]), "-");
+    }
+    else
+    {
+        const int pattern = padBank() * 48 + pad + 1;
+        if (pattern > PATTERN_INDEX_MAX)
+            snprintf(t, sizeof(s_ui.kbLab[0]), "-");
+        else
+            snprintf(t, sizeof(s_ui.kbLab[0]), "Pat %d", pattern);
+    }
+    return t;
+}
+
+void cSongEditor::partsStop()
+{
+    if (s_ui.magic == kMagic && s_ui.kbd)
+    {
+        s_ui.kbd = 0;
+        if (mtPopups.isNoteKeyboardPopupActive()) mtPopups.toggleNoteKeyboardPopup();
+        s_ui.held = 0;
+        s_ui.heldUsed = 0;
+    }
+}
+#endif
 
 // a source pattern's length, as the assembly or the pattern on screen saw it (the Auto lengths of the song map). pat 0: forget all
 void partsNoteSourceLength(uint8_t pat, uint8_t len)
@@ -792,10 +895,21 @@ void cSongEditor::partsBind()
     ip->setButtonObj(interfaceButtonInsert, buttonPress, fInsert);
     ip->setButtonObj(interfaceButtonCopy, buttonPress, fCopy);
     ip->setButtonObj(interfaceButtonDelete, buttonPress, fDelete);
+#ifdef TRACKER_MINI
+    if (editMode)
+    {
+        ip->setButtonObj(interfaceButtonNote, fNote);
+        ip->setButtonObj(interfaceButtonShift, fShift);
+    }
+#endif
 }
 
 void cSongEditor::partsModeChanged()
 {
+#ifdef TRACKER_MINI
+    s_ui.kbd = 0;
+    if (mtPopups.isNoteKeyboardPopupActive()) mtPopups.toggleNoteKeyboardPopup();
+#endif
     s_ui.held = 0;
     s_ui.heldUsed = 0;
     s_ui.bank = 0xFF;
@@ -916,6 +1030,9 @@ void cSongEditor::partsShowLabels()
         snprintf(s_ui.title, sizeof(s_ui.title), "Parts - %s", mode);
     titleBar->setTitle(s_ui.title);
 
+#ifdef TRACKER_MINI
+    if (s_ui.kbd) return;   // the note keyboard is on the F-row, the labels come back when it closes
+#endif
     if (editMode)
     {   // Build: track buttons, name over the pattern of the selected Part ("Off"), held = red. F8 is track 8 / 16 here, in the style of
         // the other labels (the Tempo field is not in this mode)

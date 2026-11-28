@@ -199,6 +199,11 @@ AUDIO_CORE_RAM_COLD bool Sequencer::tableVoiceSilent(uint8_t track)
 #if defined(FEATURE_SYNTH) && defined(FEATURE_SYNTH_OPEN)
         const int part = instrumentIdxToMidiChannel(r.instr) - 1;
         return !polysynth::open::partActive(part);
+#elif defined(FEATURE_SYNTH) && defined(PLATFORM_IMX)
+        // Tracker+ and Mini: a plugin engine reports its voices (PlugSynthVoice partActive), so the table runs through the release tail as on
+        // the original. A stock engine has no voice state in the closed lib: its table ends at the note release
+        const int part = instrumentIdxToMidiChannel(r.instr) - 1;
+        return !TrackerImpl::getInstance()->getSynth().plugPartActive(part);
 #else
         return true;
 #endif
@@ -309,7 +314,8 @@ AUDIO_CORE_RAM void Sequencer::tableAdvance(uint8_t track)
 #if defined(FEATURE_SYNTH) && !defined(FEATURE_SYNTH_OPEN) && defined(PLATFORM_IMX)
 // Tracker+ and Mini: the stock synth parts have no table transpose and no bend range setter, a full wheel is kLibBendSemis semitones
 // (core/source/synthPlayRouter.cpp), so the row's transpose goes out as the part's pitch bend and ends at that range (the row's volume
-// is not taken: the stock part has no per note gain the table could own)
+// is not taken: the stock part has no per note gain the table could own). A part that plays a plugin engine takes both through
+// Synth::plugTable (PlugSynthVoice partTable), any transpose and the volume, as the original does
 static constexpr int kTableLibBendSemis = 2;
 AUDIO_CORE_RAM static void tableSynthTranspose(int part, int semis)
 {
@@ -337,7 +343,8 @@ AUDIO_CORE_RAM void Sequencer::tableApply(uint8_t track)
         if (semis != r.semis || vol != r.vol)
             polysynth::open::partTable(part, semis, float(vol) * 0.01f);
 #else
-        if (semis != r.semis)
+        // a plugin engine takes the row's transpose (any number of semitones) and volume, a stock engine only the transpose as a pitch bend
+        if ((semis != r.semis || vol != r.vol) && !TrackerImpl::getInstance()->getSynth().plugTable(part, semis, float(vol) * 0.01f) && semis != r.semis)
             tableSynthTranspose(part, semis);
 #endif
         if (fxOk && engine.isSynthFx(row.fxType))
@@ -389,7 +396,7 @@ AUDIO_CORE_RAM_COLD void Sequencer::tableStop(uint8_t track, bool restore)
             if (r.semis != 0 || r.vol != 100)
                 polysynth::open::partTable(part, 0, 1.0f);
 #else
-            if (r.semis != 0)
+            if ((r.semis != 0 || r.vol != 100) && !TrackerImpl::getInstance()->getSynth().plugTable(part, 0, 1.0f) && r.semis != 0)
                 tableSynthTranspose(part, 0);
 #endif
             if (restore && r.fx)

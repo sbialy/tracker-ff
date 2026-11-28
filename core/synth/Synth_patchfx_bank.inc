@@ -1,6 +1,7 @@
 // Synth.cpp, included where this block was: the Patch FX slot bank of Tracker+ and Mini (FEATURE_SYNTH_PATCHFX without the open synth, IMX port P12)
 #if defined(FEATURE_SYNTH_PATCHFX) && !defined(FEATURE_SYNTH_OPEN)
 #include "noinit_check.h"
+#include "../../synth-open/open_patchdata.h" // kMacroTargets, ModSlot (plain C++, header only)
 namespace
 {
 // The Patch FX bank of Tracker+ and Mini (IMX port P12). Row kPatchSlots is the shadow row: the open slot's live values, kept when the
@@ -10,9 +11,29 @@ constexpr int kBankParams = 84;
 constexpr int kBankRows = 16 + 1; // Synth::kPatchSlots + the shadow row
 constexpr uint32_t kUnsetBits = 0x7FC0FFEEu;
 constexpr int kKindWords = (kBankParams + 31) / 32;
+// The macros and automation of a slot (row 3 of the parity list, the MK66 SlotCfg of open_cold.cpp): every macro of the patch (M1..M6,
+// Velocity, Pressure) with its targets as the .patch file keeps them (open_patchdata.h PatchMacroData), and the 4 automation slots
+// (.patch field 64) as read and resolved. A row per slot file and the shadow row (the open slot's, kept while a Patch FX plays another).
+constexpr int kCfgMacros = int(polysynth::kMacroCount);
+constexpr int kCfgTargets = polysynth::open::kMacroTargets;
+struct CfgMacro
+{
+    uint8_t bipolar;
+    uint8_t count;
+    int16_t param[kCfgTargets];
+    float amount[kCfgTargets];
+};
+struct SlotCfgRow
+{
+    CfgMacro macro[kCfgMacros];
+#if defined(FEATURE_PART_AUTO)
+    polysynth::open::ModSlot mod[polysynth::open::kModSlots];
+#endif
+};
 struct PatchBank
 {
     float row[kBankRows][kBankParams];
+    SlotCfgRow cfg[kBankRows]; // macros and automation of the rows, main thread only (filled with the rows, same bits)
     polysynth::Patch* live; // the part's patch as the audio callback may use it, swapped with parts[].patch with audio off
     uint32_t filled;        // bit n: slot n has a row of the part's engine
     uint32_t roundMask[kKindWords];  // bit i: param i blends rounded to an integer (Morph FX), set with the rows (reloadPatchBank)
@@ -22,8 +43,12 @@ struct PatchBank
     int8_t current;         // the open slot
     int8_t applied;         // the slot the Patch FX left in the part, -1: the open slot's own values
     int8_t namesBad;        // <P>.names is there but could not be read: it is not written over with empty names
+    int8_t zeroInit;        // slot 0 is the untouched Init of initPatch: an engine change keeps the older backup (A to B to A keeps A)
+    volatile int8_t cfgWant; // the slot whose macros and automation the part should have (audio callback writes), -1: the open slot's own
+    int8_t cfgApplied;      // the slot whose macros and automation the part has (main thread), -1: the open slot's own
 };
-// SDRAM (17,160 B for the rows, paid by the IMX sample pool cut ea4599a9, + 540 B a part for names and kinds), built by Synth::init
+// SDRAM (17,160 B for the rows, paid by the IMX sample pool cut ea4599a9, + 540 B a part for names and kinds, + 8,160 B a part for the
+// macro and automation rows: 17 x (8 x 40 + 4 x 40) B), built by Synth::init
 // (ffSynthPatchFxBoot) before anything reads it. Raw bytes: SlotNames has default member initialisers, so a PatchBank object here
 // was built by a static constructor before main() sets up the SEMC (the 2.0.0 beta 1 Tracker+ and Mini boot hang, same as f563f27)
 alignas(PatchBank) __NOINIT(EXTERNAL_RAM) unsigned char s_bankMem[kSynthParts][sizeof(PatchBank)];
@@ -102,6 +127,69 @@ void rowFromPatch(const polysynth::Patch& patch, float* row, int n)
     {
         const uint32_t b = valueBits(patch.getParamValue(i));
         memcpy(&row[i], &b, sizeof(b));
+    }
+}
+
+// main thread: the macro tables of a patch into a cfg row (an unset target as -1)
+void cfgFromPatch(const polysynth::Patch& patch, SlotCfgRow& r)
+{
+    const auto& macros = patch.getMetadata().macros;
+    for (int m = 0; m < kCfgMacros; m++)
+    {
+        CfgMacro& d = r.macro[m];
+        d.bipolar = 0;
+        d.count = 0;
+        if (size_t(m) >= macros.size())
+        {
+            continue;
+        }
+        const auto& mods = macros[size_t(m)].modifiers;
+        d.bipolar = macros[size_t(m)].bipolar ? 1 : 0;
+        d.count = uint8_t(std::min<size_t>(mods.size(), size_t(kCfgTargets)));
+        for (int i = 0; i < d.count; i++)
+        {
+            d.param[i] = int16_t(mods[size_t(i)].paramId ? *mods[size_t(i)].paramId : -1);
+            d.amount[i] = mods[size_t(i)].amount;
+        }
+    }
+}
+
+// main thread: a cfg row's macro tables into the patch, only the macros whose table differs are rebuilt (setMacroModifier allocates)
+void cfgToPatch(polysynth::Patch& patch, const SlotCfgRow& r)
+{
+    const auto& macros = patch.getMetadata().macros;
+    for (int m = 0; m < kCfgMacros && size_t(m) < macros.size(); m++)
+    {
+        const CfgMacro& s = r.macro[m];
+        const auto& mods = macros[size_t(m)].modifiers;
+        const bool user = size_t(m) < polysynth::kUserMacroCount; // Velocity and Pressure are system macros: their targets only
+        bool same = mods.size() == s.count;
+        for (int i = 0; same && i < s.count; i++)
+        {
+            const int id = mods[size_t(i)].paramId ? *mods[size_t(i)].paramId : -1;
+            same = id == s.param[i] && memcmp(&mods[size_t(i)].amount, &s.amount[i], sizeof(float)) == 0;
+        }
+        if (!same)
+        {
+            for (int i = int(mods.size()) - 1; i >= 0; i--)
+            {
+                patch.setMacroModifier(m, i, std::nullopt);
+            }
+            int k = 0;
+            for (int i = 0; i < s.count; i++)
+            {
+                if (s.param[i] >= 0)
+                {
+                    patch.setMacroModifier(m, k, int(s.param[i]));
+                    patch.setMacroModifierAmount(m, k, s.amount[i]);
+                    k++;
+                }
+            }
+        }
+        if (user && macros[size_t(m)].bipolar != (s.bipolar != 0))
+        {
+            patch.setMacroBipolar(m, s.bipolar != 0);
+        }
     }
 }
 

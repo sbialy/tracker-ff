@@ -1,0 +1,28 @@
+# parity R1 row 12 (1.4.0 Synth 1): the Synth play page keeps its settings on the Tracker Mini (/Features/synthplay.cfg). plus_flows.sh seeds the
+# card with "bend 7" (the default is 2): the page opens with Bend 7 (read from the file, the IMX build read none before). F7 selects the Bend
+# column, Plus1 (the encoder +1 of the Mini) turns it to 8, the page saves the file after its delay and the card holds "bend 8".
+# plus_flows.sh reads both (UISHOT_TRACE_PARITY, host_poke.cpp): splaypage 7 then 8, splaycfg 7 then 8.
+# Replay: plus_flows.sh mini
+title: Synth play page settings are kept on the Mini (parity R1 row 12)
+check: texts
+pause: 80ms
+
+wait 1500ms
+press Menu
+wait 400ms
+tap Up
+wait 300ms
+tap Left
+wait 300ms
+release Menu
+wait 1200ms
+expect text "Synth A"
+shot splaycfg-open
+tap F7
+wait 400ms
+tap Plus1
+wait 600ms
+shot splaycfg-8
+wait 6000ms
+shot splaycfg-saved
+wait 500ms

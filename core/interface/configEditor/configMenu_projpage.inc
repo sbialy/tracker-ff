@@ -107,7 +107,12 @@ static const char* const tunePeriodTexts[8] = { "2/1 1200", "3/1 1902", "3/2 702
 static const char* const tuneHzTexts[9] = { "261.6256", "264.0000", "256.0000", "256.8687", "220.0000", "432.0000", "440.0000", "442.0000", "Custom" };
 static const char* const tuneNDesc =
   "Notes per period, 1 to 128. 12 is the usual tuning. 19, 22, 24 or 31 give an equal division of the octave with that many keys: pads, "
-  "MIDI keys and pattern notes play the next degree on the next key. Applies to sample and synth tracks (PERC and T-Type stay as they are). "
+  "MIDI keys and pattern notes play the next degree on the next key. "
+#ifdef PLATFORM_IMX
+  "Applies to sample tracks and to synth tracks on plugin engines (the stock synth engines, PERC and T-Type stay as they are). "
+#else
+  "Applies to sample and synth tracks (PERC and T-Type stay as they are). "
+#endif
   "Only while the sequencer is stopped. Not 12: note names show the degree and octave (17.2), Scale snap works in the degrees of the tuning.";
 static const char* const tunePeriodDesc =
   "The size of the period in cents: 2/1 is the octave (1200). 3/1 (1902) with 13 notes is Bohlen-Pierce. Custom is a value that is not in "

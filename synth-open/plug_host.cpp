@@ -819,6 +819,14 @@ bool safeMode()
     return s_safe;
 }
 
+#ifdef PLATFORM_IMX   // the IMX core asks (core/synth/Synth.cpp), the original image keeps its bytes
+bool safeStart()
+{
+    if (!s_safe && s_windowOpen && plugUiShiftHeld()) enterSafe("Safe mode: Shift at power on");
+    return s_safe;
+}
+#endif
+
 const char* safeReason()
 {
     return s_reason;
@@ -1067,6 +1075,101 @@ bool synthView(const polysynth::open::EngineDef*, const float*, int, int8_t*, in
 
 #ifdef PLATFORM_IMX
 const strBitmap* synthCardLogoAt(int id);   // core/synth/Synth.cpp: the card logos of the stock IMX list (P7)
+
+// PLUG_EXT_FILES of the IMX synth engine plugins (parity R4 row 7, plug_files_imx.h): the /Waves list of plug_files.h, the platform's single
+// directory walker and one file at a time over the plugin host's card (s_fs). The list is 57 KB of SDRAM, built by the first files call
+// of a session (the same rule as the MK66, plug_synth.cpp)
+#include "plug_files.h"
+#include "open_load.h"
+#include "plug_files_imx.h"
+
+namespace plug
+{
+namespace
+{
+static_assert(std::is_trivially_default_constructible_v<WaveList>, "SDRAM: no static constructor");
+__NOINIT(EXTERNAL_RAM) WaveList s_imxWaves;
+
+struct ImxWaveFs
+{
+    FileSystem::FileHandle f{};
+    bool dirOpen(const char* p) { return s_fs->nesDir_open(p); }
+    bool dirNext(char* name, bool& isDir, bool& hidden)
+    {
+        uint8_t d = 0, h = 0;
+        uint32_t size = 0;
+        if (!s_fs->nesDir_readItem(name, &d, &h, &size)) return false;
+        isDir = d != 0;
+        hidden = h != 0;
+        return true;
+    }
+    void dirClose() { s_fs->nesDir_close(); }
+    bool open(const char* p)
+    {
+        auto [ok, h] = s_fs->openFile(p, FileSystem::FileOpenMode::kRead);
+        f = h;
+        return ok;
+    }
+    int read(void* dst, int n) { return int(s_fs->readFile(dst, size_t(n), f)); }
+    bool seek(uint32_t pos) { return s_fs->seekFile(pos, f); }
+    void close() { s_fs->closeFile(f); }
+};
+
+const WaveList* imxWaves()
+{
+    if (!s_imxWaves.built)
+    {
+        ImxWaveFs fs;
+        waveBuild(fs, s_imxWaves);
+    }
+    return &s_imxWaves;
+}
+}   // namespace
+
+int32_t imxFiles(uint32_t op, uint32_t a, uint32_t b, void* buf, uint32_t n, const char* path)
+{
+    if (!s_fs) return op == kFilesAbsent ? 1 : PLUG_FILES_E_CARD;
+    switch (op)
+    {
+        case kFilesCount: return imxWaves()->n;
+        case kFilesName:
+        {
+            const WaveList* w = imxWaves();
+            if (a >= uint32_t(w->n)) return PLUG_FILES_E_NONE;
+            if (buf && n) snprintf(static_cast<char*>(buf), n, "%s", w->at(int(a)));
+            return int32_t(strlen(w->at(int(a))));
+        }
+        case kFilesRead:
+        {
+            ImxWaveFs fs;
+            return waveRead(fs, *imxWaves(), a, b, static_cast<int16_t*>(buf), n);
+        }
+        case kFilesReadPath:
+        {
+            ImxWaveFs fs;
+            return waveReadPath(fs, path, b, static_cast<int16_t*>(buf), n);
+        }
+        case kFilesNext:
+        {
+            ImxWaveFs fs;
+            return waveNext(fs, s_imxWaves.name, path, static_cast<char*>(buf), n);
+        }
+        case kFilesAbsent: return imxWaves()->n == 0 ? 1 : 0;
+        default: return PLUG_FILES_E_NONE;
+    }
+}
+}   // namespace plug
+
+// The editor's wave file rows and value text (SynthPatchEditor.cpp waveFileRowHidden, PlugSynthVoice.cpp): the same three answers the MK66 gives
+bool polysynth::open::waveFilesAbsent()
+{
+    return plug::imxFiles(plug::kFilesAbsent, 0, 0, nullptr, 0, nullptr) != 0;
+}
+
+bool polysynth::open::waveListName(int index, char* out, size_t cap)
+{
+    return index >= 0 && out && cap && plug::imxFiles(plug::kFilesName, uint32_t(index), 0, out, uint32_t(cap), nullptr) >= 0;
+}
 #endif
 
 const strBitmap* bitmapAt(int id)

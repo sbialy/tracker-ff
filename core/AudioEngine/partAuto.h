@@ -67,11 +67,30 @@ inline void clear(int part, int n)
     g_store.mask[part] = uint8_t(g_store.mask[part] & ~(1u << n));
 }
 // ---- the slots of the Synth Automation page (mtAudioEngine.cpp): the config in the SDRAM, the run state in internal RAM. A slot drives
-// a part destination only (ModKind::kPart, dest 0..3): the stock synth parts take no engine param or macro from here
+// a part destination (ModKind::kPart, dest 0..3), an engine param of the part's patch (kParam, dest = the lib param id) or a user macro
+// (kMacro, dest 0..5), the same three kinds as the original Tracker's open synth (open_synth.cpp OpenPatch::effective)
 constexpr int kSlots = polysynth::open::kModSlots;
 using Slot = polysynth::open::ModRun;
 const Slot& slot(int part, int k);
-void setSlot(int part, int k, const Slot& s);   // main thread, the copy runs with the audio interrupt off
+void setSlot(int part, int k, const Slot& s);   // main thread, the copy runs with the audio interrupt off. A part destination only (mtff keys)
+// The identity of a slot as the page shows it and .patch field 64 stores it (kind, index, name, nth: open_patchio.cpp writeMod). setFull
+// takes the run config from it (dest as resolved, -1 for an unresolved "? name" slot, which drives nothing and is written back as read)
+using Full = polysynth::open::ModSlot;
+const Full& full(int part, int k);
+void setFull(int part, int k, const Full& s);   // main thread, audio interrupt off for the copy
+// What tick() hands the synth each block for the engine param and macro slots: the params some slot drives with the sum of their slot
+// outputs (out, -1..1, the synth scales it by max - min as OpenPatch::effective does), and the macros with the sum of their outputs (the
+// offset of the knob position, -1..1)
+struct Drive
+{
+    uint8_t nParam;
+    int16_t param[kSlots];
+    float add[kSlots];
+    uint8_t macroMask;
+    float macroAdd[polysynth::open::kModMacros];
+};
+using DriveFn = void (*)(int part, const Drive& d);   // audio interrupt (Synth_auto_imx.inc), also called with an empty Drive to let go
+inline DriveFn g_drive = nullptr;
 void clearSlots();                              // every slot Off, the run states reset
 // a note of the part went out to the stock synth (MidiAdapter): LFOs restart after silence, envelopes start, the last release gates off
 void noteOn(int part, uint8_t note);

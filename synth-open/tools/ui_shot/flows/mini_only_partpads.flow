@@ -1,0 +1,90 @@
+# R5 M2: the Parts pad gestures on the Mini. The Mini has no pads: Shift + Note opens the note keyboard on the Parts Build page and F1-F8 send their
+# pad numbers to the page (pattern N, bank Shift + pad 1-6, Length Shift + pad 12-19, with a held track the start step at bar 1-8).
+# The keyboard starts at pads 37-44 (F1 = pad 37 = pattern 37 in bank 1). With Shift the keys F1 F2 F7 F8 are Oct- / Note- / Note+ / Oct+ (the Pattern page
+# keys), F3-F6 stay pads. Oct+ x3 puts notes 36-43 on the keys: F3 = pad 3 = Bank 3, then F1 = pad 1 of bank 3 = pattern 97.
+# Oct- puts notes 24-31 on the keys: Shift + F3 = pad 15 = 3 bars = Length 48.
+# F1 held, Shift + Note opens the keyboard with the track still held: Shift + F3 = start at bar 3 = step 32 (the poke read, plus_flows.sh poke_ok)
+title: Parts pad gestures through the Mini note keyboard (R5 M2)
+check: texts
+pause: 80ms
+
+wait 1500ms
+press Menu
+wait 400ms
+tap Down
+wait 300ms
+release Menu
+wait 1000ms
+press Shift
+wait 200ms
+tap F8
+wait 250ms
+release Shift
+wait 1000ms
+expect text "Parts - ARRANGE"
+tap Rec
+wait 800ms
+tap Insert
+wait 1000ms
+tap F1
+wait 500ms
+press Shift
+wait 200ms
+tap Note
+wait 600ms
+release Shift
+wait 600ms
+shot partpads-keyboard
+tap F1
+wait 500ms
+press Shift
+wait 300ms
+tap F8
+wait 300ms
+tap F8
+wait 300ms
+tap F8
+wait 300ms
+shot partpads-shift
+tap F3
+wait 500ms
+release Shift
+wait 500ms
+tap F1
+wait 500ms
+shot partpads-pattern97
+press Shift
+wait 300ms
+tap F1
+wait 300ms
+tap F3
+wait 500ms
+release Shift
+wait 500ms
+press Shift
+wait 200ms
+tap Note
+wait 500ms
+release Shift
+wait 600ms
+shot partpads-closed
+press F1
+wait 300ms
+press Shift
+wait 200ms
+tap Note
+wait 600ms
+tap F3
+wait 500ms
+release F1
+wait 200ms
+release Shift
+wait 500ms
+shot partpads-start
+press Shift
+wait 200ms
+tap Note
+wait 500ms
+release Shift
+wait 600ms
+shot partpads-end

@@ -199,12 +199,15 @@ void labels()
     else v[5][0] = 0;
     snprintf(v[6], sizeof(v[6]), "%s", v[4]);
     snprintf(v[7], sizeof(v[7]), "%s", s.place == kGrid && boundTable() ? "hold Fx" : "");
+    // a label is dimmed only when its key does nothing now: every F key without a table (but Table), Paste with an empty clip and Fx list
+    // off the grid. The cursor is drawn by the grid, not by the labels (all eight in the inactive colours made the value line unreadable)
+    const bool inGrid = s.place == kGrid && t;
     for (int i = 0; i < 8; i++)
     {
+        const bool on = i == 0 || (t && (i == 7 ? inGrid : i == 5 ? (s.clipRows || s.clipWhole) : true));
         display.setControlText(IE->label[i], kNames[i]);
         display.setControlText2(IE->label[i], v[i]);
-        display.setControlColors(IE->label[i],
-                                 (i < kGrid && i == s.place) ? display.getTheme().activeLabelsColors : display.getTheme().inactiveLabelsColors);
+        display.setControlColors(IE->label[i], on ? display.getTheme().activeLabelsColors : display.getTheme().inactiveLabelsColors);
         display.refreshControl(IE->label[i]);
     }
 }

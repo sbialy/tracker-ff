@@ -390,6 +390,12 @@ static bool synthPartMissing(int part)
     mtPopups.show(0, text);
     return true;
 }
+
+// For the Params key (fIinstrEdit.cpp): the Macros and Automation pages of a Missing part stay closed with the same popup (as on the MK66)
+bool synthPartMissingPopup(int part)
+{
+    return synthPartMissing(part);
+}
 #endif
 
 static cInstrumentEditor* IE = &instrumentEditor;
@@ -1281,7 +1287,7 @@ void cInstrumentEditor::changeSynthModel(int16_t value)
         return;
     }
 
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
     // An engine change keeps the slot files of the old engine (see Synth::setInstrumentType): an edited slot 1..15 is
     // written before the engine goes. Slot 0 is replaced by the new Init patch as it always was, but its file is kept first as
     // the one backup of the part (<P>-b.patch), and it comes back as slot 0 when the part returns to an engine the backup is of.
@@ -1305,7 +1311,7 @@ void cInstrumentEditor::changeSynthModel(int16_t value)
 
     showSynthModel(syntPartIdx);
 
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
     initCurrentPatch(synth->restoreSlotZeroBackup(syntPartIdx));
 #else
     initCurrentPatch();

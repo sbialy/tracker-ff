@@ -1,5 +1,12 @@
 // Synth.cpp, included where this block was: the Patch FX of Tracker+ and Mini (FEATURE_SYNTH_PATCHFX without the open synth, IMX port P12), its slot rows and the audio callback copy
 #if defined(FEATURE_SYNTH_PATCHFX) && !defined(FEATURE_SYNTH_OPEN)
+#if defined(FEATURE_PART_AUTO)
+#include "partAuto.h"
+namespace
+{
+std::string autoPatchPath(const char* folder, const std::string& name); // Synth_auto_imx.inc
+}
+#endif
 
 // Audio callback: copies the slot's row over the live patch, only the params that differ (a copy of equal values sends nothing)
 bool Synth::applyPatchBankSlot(int part, int slot)
@@ -15,6 +22,7 @@ bool Synth::applyPatchBankSlot(int part, int slot)
         return false; // no row of this engine: ignored, as on the MK66
     }
     const int n = b.params;
+    b.cfgWant = int8_t(slot == b.current ? -1 : slot); // its macros and automation: set by the main loop (patchCfgTick)
     if (slot == b.current && b.applied < 0)
     {
         return true; // the open slot's values are in the part already
@@ -73,6 +81,7 @@ bool Synth::applyPatchMorph(int part, int slot, int amount)
     const float* const r = slot == b.current ? b.row[kPatchSlots] : b.row[slot];
     const float t = float(amount) * 0.01f;
     const bool second = amount * 2 >= 100;
+    b.cfgWant = int8_t(second && slot != b.current ? slot : -1); // the macros and automation switch at 50, as the original Tracker's Morph
     // no batch, as applyPatchBankSlot: only the params whose value changes are sent
     for (int i = 0; i < n; i++)
     {
@@ -105,13 +114,70 @@ bool Synth::applyPatchMorph(int part, int slot, int amount)
 
 void Synth::restorePatchFx(int part)
 {
-    if (part < 0 || part >= kSynthParts || s_bank[part].applied < 0)
+    if (part < 0 || part >= kSynthParts)
     {
         return;
     }
-    DISABLE_AUDIO_INTERRUPTS();
-    applyPatchBankSlot(part, s_bank[part].current);
-    ENABLE_AUDIO_INTERRUPTS();
+    if (s_bank[part].applied >= 0)
+    {
+        DISABLE_AUDIO_INTERRUPTS();
+        applyPatchBankSlot(part, s_bank[part].current);
+        ENABLE_AUDIO_INTERRUPTS();
+    }
+    if (s_bank[part].cfgApplied >= 0)
+    {
+        s_bank[part].cfgWant = -1;
+        patchCfgApply(part); // the open slot's macros and automation back now, a save that follows writes them
+    }
+}
+
+// Main thread: the macros and automation of the slot the last Patch FX picked (cfgWant) into the part. The first one away from the open
+// slot keeps the open slot's in the shadow row. Automation: partauto::setFull per slot (the run state of a slot of the same type goes on)
+void Synth::patchCfgApply(int part)
+{
+    PatchBank& b = s_bank[part];
+    const int8_t want = b.cfgWant;
+    if (want == b.cfgApplied)
+    {
+        return;
+    }
+    polysynth::Patch* const p = parts[part].patch.get();
+    if (p == nullptr || parts[part].missing || b.params == 0 || (want >= 0 && !(b.filled & (1u << want))))
+    {
+        b.cfgApplied = want;
+        return;
+    }
+    SlotCfgRow& shadow = b.cfg[kPatchSlots];
+    if (b.cfgApplied < 0)
+    {
+        cfgFromPatch(*p, shadow);
+#if defined(FEATURE_PART_AUTO)
+        for (int k = 0; k < polysynth::open::kModSlots; k++)
+        {
+            shadow.mod[k] = partauto::full(part, k);
+        }
+#endif
+    }
+    const SlotCfgRow& r = want < 0 ? shadow : b.cfg[want];
+    cfgToPatch(*p, r);
+#if defined(FEATURE_PART_AUTO)
+    for (int k = 0; k < polysynth::open::kModSlots; k++)
+    {
+        partauto::setFull(part, k, r.mod[k]);
+    }
+#endif
+    b.cfgApplied = want;
+}
+
+void Synth::patchCfgTick()
+{
+    for (int part = 0; part < kSynthParts; part++)
+    {
+        if (s_bank[part].cfgWant != s_bank[part].cfgApplied)
+        {
+            patchCfgApply(part);
+        }
+    }
 }
 
 int Synth::getPatchSlot(int part)
@@ -266,11 +332,20 @@ void Synth::patchBankStoreLive(int part, int row)
     {
         DISABLE_AUDIO_INTERRUPTS();
         rowFromPatch(*parts[part].patch, b.row[row], b.params);
+        ENABLE_AUDIO_INTERRUPTS();
+        cfgFromPatch(*parts[part].patch, b.cfg[row]); // the macros and automation with the values (main thread reads them)
+#if defined(FEATURE_PART_AUTO)
+        for (int k = 0; k < polysynth::open::kModSlots; k++)
+        {
+            b.cfg[row].mod[k] = partauto::full(part, k);
+        }
+#endif
         if (row < kPatchSlots)
         {
+            DISABLE_AUDIO_INTERRUPTS();
             b.filled |= 1u << row;
+            ENABLE_AUDIO_INTERRUPTS();
         }
-        ENABLE_AUDIO_INTERRUPTS();
     }
 }
 
@@ -282,6 +357,8 @@ void Synth::reloadPatchBank(int part)
     b.applied = -1;
     b.current = 0;
     b.params = 0;
+    b.cfgWant = -1;
+    b.cfgApplied = -1; // the part's patch was replaced: its macros and automation are its own
     ENABLE_AUDIO_INTERRUPTS();
     forgetVary();
     if (parts[part].missing || !parts[part].patch || !patchStoreWorkspace)
@@ -318,6 +395,10 @@ void Synth::reloadPatchBank(int part)
             continue; // no file, or a slot of another engine: no row, the Patch FX to it is ignored
         }
         rowFromPatch(*scratch, b.row[slot], n); // the audio callback reads a row only once its bit is set
+        cfgFromPatch(*scratch, b.cfg[slot]);
+#if defined(FEATURE_PART_AUTO)
+        autoReadSlots(part, autoPatchPath(kWorkspaceFolder, name), b.cfg[slot].mod); // field 64 of the slot file, all Off when none
+#endif
         DISABLE_AUDIO_INTERRUPTS();
         b.filled |= 1u << slot;
         ENABLE_AUDIO_INTERRUPTS();
@@ -370,11 +451,33 @@ Synth::SlotSelect Synth::selectPatchSlot(int part, int slot)
         result = SlotSelect::kLoaded;
     }
     b.current = int8_t(slot);
+#if defined(FEATURE_PART_AUTO)
+    if (result == SlotSelect::kCopied)
+    {
+        autoHold(part, true);
+    }
+#endif
     if (result == SlotSelect::kCopied && !patchStoreWorkspace->savePatch(name, *parts[part].patch))
     {
         b.current = int8_t(previous);
+#if defined(FEATURE_PART_AUTO)
+        autoHold(part, false);
+#endif
         return SlotSelect::kError;
     }
+#if defined(FEATURE_PART_AUTO)
+    // the slot's automation: a copy keeps the open slot's (written into the new file), a loaded slot brings its own (MK66: field 64 of
+    // the slot file)
+    if (result == SlotSelect::kCopied)
+    {
+        autoHold(part, false);
+        autoWriteFile(part, autoWorkspacePath(part));
+    }
+    else
+    {
+        autoReadFile(part, autoWorkspacePath(part));
+    }
+#endif
     // the slot files carry no name: slot 0 has the name the project stores, the others the one in <P>.names ("Unnamed" when there is
     // none). A slot that starts as a copy keeps the open one's name, as on the MK66
     if (slot == 0)
@@ -448,7 +551,7 @@ void Synth::loadSlotNames(int part)
         return;
     }
     polysynth::open::decodeSlotNames(s_namesBuf, size_t(n), b.names); // a damaged file gives what it can, a wrong header nothing
-    b.names.name[0][0] = 0;                                           // no slot 0 backup on Tracker+ and Mini
+    // name[0] is the name of the slot 0 backup (<P>-b.patch) of the last engine change, the b= line as on the original Tracker
 }
 
 bool Synth::persistSlotNames(int part)
@@ -478,4 +581,125 @@ bool Synth::persistSlotNames(int part)
     filesystem->closeFile(f);
     return written;
 }
+namespace
+{
+std::string workspacePatchPath(const std::string& name)
+{
+    return fmt::format("{}/{}.patch", kWorkspaceFolder, name);
+}
+std::string backupFileName(int part)
+{
+    return fmt::format("{}-b", part);
+}
+// Byte copy of a Workspace file (the slot 0 file keeps its automation field 64 and every field the stock lib does not read). False: not
+// copied, the target may be partial
+bool copyCardFile(FileSystem* fs, const std::string& from, const std::string& to)
+{
+    auto [okIn, in] = fs->openFile(from.c_str(), FileSystem::FileOpenMode::kRead);
+    if (!okIn)
+    {
+        return false;
+    }
+    auto [okOut, out] = fs->openFile(to.c_str(), FileSystem::FileOpenMode::kWriteCreateNew);
+    if (!okOut)
+    {
+        fs->closeFile(in);
+        return false;
+    }
+    uint8_t buf[256];
+    bool ok = true;
+    for (;;)
+    {
+        const int32_t n = fs->readFile(buf, sizeof(buf), in);
+        if (n < 0)
+        {
+            ok = false;
+            break;
+        }
+        if (n == 0)
+        {
+            break;
+        }
+        if (fs->writeFile(buf, size_t(n), out) != n)
+        {
+            ok = false;
+            break;
+        }
+    }
+    fs->closeFile(in);
+    fs->closeFile(out);
+    return ok;
+}
+} // namespace
+
+bool Synth::flushPatchSlot(int part)
+{
+    if (part < 0 || part >= kSynthParts || !parts[part].patch || !patchStoreWorkspace)
+    {
+        return false;
+    }
+    restorePatchFx(part);
+    forgetVary();
+    return !parts[part].patchDirty || savePatchToWorkspace(part);
+}
+
+bool Synth::backupSlotZero(int part, const char* slotZeroName)
+{
+    if (parts[part].missing)
+    {
+        return true; // the file is the Missing engine's patch, it stays as slot 0 for that engine
+    }
+    PatchBank& b = s_bank[part];
+    if (b.zeroInit)
+    {
+        return true; // slot 0 is the untouched Init of the last change: the backup of the engine before it stays (A to B to A)
+    }
+    const std::string zero = slotFileName(part, 0);
+    if (b.current == 0 && !patchStoreWorkspace->loadPatchInstrumentType(zero).has_value() && !savePatchToWorkspace(part))
+    {
+        return false; // slot 0 of a new project has no file yet: it is written first, else the Init of the new engine would replace it
+    }
+    if (!patchStoreWorkspace->loadPatchInstrumentType(zero).has_value())
+    {
+        return true; // nothing to keep
+    }
+    if (!filesystem || !copyCardFile(filesystem, workspacePatchPath(zero), workspacePatchPath(backupFileName(part))))
+    {
+        return false; // the card failed: slot 0 may only exist there, the engine does not change
+    }
+    snprintf(b.names.name[0], sizeof(b.names.name[0]), "%s", slotZeroName && strcmp(slotZeroName, "Unnamed") != 0 ? slotZeroName : "");
+    persistSlotNames(part); // a failed write is tried again by the next project save
+    return true;
+}
+
+bool Synth::restoreSlotZeroBackup(int part)
+{
+    if (part < 0 || part >= kSynthParts || parts[part].missing || !parts[part].patch || !patchStoreWorkspace)
+    {
+        return false;
+    }
+    const std::string backup = backupFileName(part);
+    const auto type = patchStoreWorkspace->loadPatchInstrumentType(backup);
+    if (!type || static_cast<int>(*type) != static_cast<int>(*parts[part].instrumentTypeId))
+    {
+        return false; // no backup, or the backup is of another engine: the new engine's Init
+    }
+    if (!patchStoreWorkspace->loadPatch(backup, *parts[part].patch, true))
+    {
+        return false;
+    }
+    PatchBank& b = s_bank[part];
+#if defined(FEATURE_PART_AUTO)
+    autoReadFile(part, workspacePatchPath(backup)); // the backup's automation slots (field 64), all Off when it has none
+#endif
+    parts[part].patchName = b.names.name[0][0] ? b.names.name[0] : "Unnamed";
+    snprintf(mtProject.values.synthPart[part].patchName, sizeof(SynthPartSettings::patchName), "%s", parts[part].patchName.c_str());
+    // slot 0 is the backup again: its file and its bank row (the bank of the new engine was built from the Init)
+    if (!savePatchToWorkspace(part)) // writes the file and the bank row
+    {
+        setPatchDirty(part); // the next project save tries again
+    }
+    return true;
+}
+
 #endif

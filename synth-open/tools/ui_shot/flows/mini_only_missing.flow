@@ -1,0 +1,35 @@
+# parity R1 row 5 (1.3.1 Fixed 2): a part whose engine is not installed (Missing) keeps the Params key on the Synth page. plus_flows.sh stores
+# the stored engine 99 on Synth 1 (no plugin of that number on the card), saves and reopens the project (setup pokes), so the part is Missing.
+# Instr held + Up x3 picks Synth 1 (no pads on the Mini), Menu box 1 (Instrument Parameters) opens the Synth screen, the Params key
+# (Fn2, held: the popup goes when the key is let go) is pressed.
+# "<name> not installed" shows and the page stays on Synth Parameters 1/4: the Macros page does not open on the silent placeholder.
+# Replay: plus_flows.sh mini
+title: Missing engine keeps the Params key on the Synth page (parity R1 row 5)
+check: texts
+pause: 80ms
+
+wait 1500ms
+tap Fn1
+wait 12000ms
+press Instr
+wait 400ms
+tap Up x3
+wait 300ms
+release Instr
+wait 600ms
+press Menu
+wait 400ms
+tap Right
+wait 300ms
+release Menu
+wait 1200ms
+shot missing-synth
+press Fn2
+wait 300ms
+expect text "not installed"
+shot missing-popup
+release Fn2
+wait 1500ms
+shot missing-params
+expect text "Synth Parameters 1/4"
+expect no-text "Macros"

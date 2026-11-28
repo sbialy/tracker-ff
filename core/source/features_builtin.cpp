@@ -25,12 +25,10 @@ namespace
 {
 const char* const kOnOff[] = { "Off", "On" };
 
-#ifdef FEATURE_FEATURES_FULL
 Platform* platform()
 {
     return TrackerImpl::getInstance()->getPlatform();
 }
-#endif
 
 #ifdef FEATURE_FEATURES_FULL   // the MK66 set: restart mode, developer mode, USB audio and drive
 // ---- restart mode (RestartMode.h): on = a power off restarts the unit
@@ -197,7 +195,14 @@ const feat_desc kPlayLock = {
     nullptr, 0, playLockBoot, playLockApply, nullptr, nullptr, nullptr, nullptr,
 };
 
+// FEAT_F_RESTART lists "Restart now" and the Restart status: the MK66 restarts through its power sequence. Tracker+ and Mini have no restart
+// path (row 22, setRestartNow is not set), so a row that takes effect at the next start only says so in its text: power the unit off and on
 #ifdef FEATURE_FEATURES_FULL
+constexpr uint8_t kRestartFlag = FEAT_F_RESTART;
+#else
+constexpr uint8_t kRestartFlag = 0;
+#endif
+
 // ---- Demo start: a start with an empty project that leaves the Workspace of the last session alone. The Workspace folder is parked
 // as Workspace.keep, the unit finds no Workspace and opens a new project, which autosaves into a fresh Workspace as always. Switched off,
 // the demo Workspace is dropped and Workspace.keep comes back. Whatever the demo made is gone unless it was saved to Projects.
@@ -229,9 +234,18 @@ void demoBoot(uint8_t on, const uint8_t*)
 const feat_desc kDemo = {
     sizeof(feat_desc), FEAT_ABI, 1, "demo", "Demo start",
     "On: the unit starts with an empty project and leaves your last Workspace alone. Off: it comes back. Takes effect at the next start.",
-    FEAT_F_RESTART, 0, nullptr, 0, demoBoot, nullptr, nullptr, nullptr, nullptr, nullptr,
+    kRestartFlag, 0, nullptr, 0, demoBoot, nullptr, nullptr, nullptr, nullptr, nullptr,
 };
-#endif   // FEATURE_FEATURES_FULL
+
+#ifndef FEATURE_FEATURES_FULL
+// ---- developer mode on Tracker+ and Mini: the switch of /.develop (the extension module slot, the serial console), no CPU readouts row,
+// the extension module is loaded whenever develop mode is on (ext_imx_boot). Takes effect at the next start, like the MK66 row
+const feat_desc kDevelop = {
+    sizeof(feat_desc), FEAT_ABI, 1, "develop", "Developer mode",
+    "The extension module slot and the serial console. Takes effect at the next start.", kRestartFlag, 0, nullptr, 0,
+    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+};
+#endif
 
 // ---- MIDI remote (midiRemote.h): a controller on one channel plays the Tracker's keys and pads, CC 96 and 97 turn the encoder
 const feat_param kMidiRemoteParams[] = {
@@ -353,10 +367,18 @@ void registerBuiltins()
     add(&kCapture);
     setRestartNow(restartNowFn);
 #else
-    // Tracker+ and Mini: the features of the core that need no restart, no USB audio and no extension module
+    // Tracker+ and Mini: the features of the core that need no USB audio and no restart mode (no power path to restart through)
+    const int dev = add(&kDevelop);
     add(&kChordNames);
     add(&kPlayLock);
+    const int demo = add(&kDemo);
     add(&kMidiRemote);
+    // the same rule as the MK66: Developer mode and Demo start are listed with /.develop on the card, or while on (to switch them off)
+    if (!platform()->getFileSystem()->exists("/.develop"))
+    {
+        hideUnlessOn(dev);
+        hideUnlessOn(demo);
+    }
     add(&kCapture);
 #endif
 }

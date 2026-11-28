@@ -143,6 +143,42 @@ void cInstrumentEditor::start(uint32_t options)
             mode = mtInstEditModeInstrSynth;
             break;
         }
+#ifdef TRACKER_MINI
+        case 5: // the Mini Menu's third page: Automation of a synth part, the Table page of a sample part
+        case 6: // the fourth page: the Table page of a synth part
+        {
+            const uint8_t instr = mtProject.values.lastUsedInstrument;
+            if (isSynthInstrument(instr))
+            {
+                mode = mtInstEditModeSynth; // a Missing part keeps page 1 (as the Params key does)
+                if (!Synth::storedIsMissing(mtProject.values.synthPart[instr - SYNTH_INSTRUMENTS_START_IDX].synthType))
+                {
+#if GUI_SYNTH_AUTO
+                    mode = (options == 5) ? mtInstEditModeSynthAutomation : mtInstEditModeSynth;
+#endif
+#if GUI_TABLES
+                    if (options == 6 || !GUI_SYNTH_AUTO)
+                    {
+                        mode = mtInstEditModeTable;
+                    }
+#endif
+                }
+            }
+            else if (isSampleInstrument(instr))
+            {
+#if GUI_TABLES
+                mode = mtInstEditModeTable;
+#else
+                mode = mtInstEditModeParams;
+#endif
+            }
+            else
+            {
+                mode = mtInstEditModeMidi;
+            }
+            break;
+        }
+#endif
         case 4:
         {
             if (isSynthInstrument(mtProject.values.lastUsedInstrument))
@@ -346,6 +382,38 @@ void cInstrumentEditor::hideControlsUnderMiniMenu()
     hideControlUnderMenu();
 }
 
+#ifdef TRACKER_MINI
+// The Mini Menu's Instrument Parameters box (interfaceMenuPopup.cpp instrumentParamOptions): the pages of the part the box opens
+uint8_t miniInstrumentPageCount()
+{
+    if (isSynthInstrument(mtProject.values.lastUsedInstrument))
+    {
+        return 2 + GUI_SYNTH_AUTO + GUI_TABLES; // Synth, Macros, Automation, Table
+    }
+    if (isSampleInstrument(mtProject.values.lastUsedInstrument))
+    {
+        return 2 + GUI_TABLES; // Parameters, Envelopes, Table
+    }
+    return 2;
+}
+
+// the page index in the Menu box's order (miniInstrumentPageCount)
+uint8_t cInstrumentEditor::getCurrentModeIdx()
+{
+    switch (mode)
+    {
+        case mtInstEditModeEnv:
+        case mtInstEditModeSynthMacros: return 1;
+#if GUI_SYNTH_AUTO
+        case mtInstEditModeSynthAutomation: return 2;
+#endif
+#if GUI_TABLES
+        case mtInstEditModeTable: return isSynthInstrument(mtProject.values.lastUsedInstrument) ? 2 + GUI_SYNTH_AUTO : 2;
+#endif
+        default: return 0;
+    }
+}
+#else
 uint8_t cInstrumentEditor::getCurrentModeIdx()
 {
 #if GUI_SYNTH_AUTO
@@ -365,6 +433,7 @@ uint8_t cInstrumentEditor::getCurrentModeIdx()
     return (mode == mtInstEditModeEnv) ? 1 : 0;
 #endif
 }
+#endif
 
 void cInstrumentEditor::setBaseScreenFunct()
 {

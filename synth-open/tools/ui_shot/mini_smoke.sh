@@ -38,7 +38,7 @@ WORK="$ROOT/build/mini-smoke"
 MINI_PIN_REV="${MINI_PIN_REV:-release-2.0.0-int}"
 JOBS="$(sh "$HERE/../jobs.sh" n)"
 if [ -z "${DEVTOOLS_DIR:-}" ]; then
-    for d in "$HOME/prj/poly-devtools/.wt/rel141-int" "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools/.wt/plus-sim" "$HOME/prj/poly-devtools"; do
+    for d in "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools/.wt/rel141-int" "$HOME/prj/poly-devtools/.wt/plus-sim" "$HOME/prj/poly-devtools"; do
         grep -q UISHOT_PLUS "$d/firmware/include/UsbTest.h" 2>/dev/null && { DEVTOOLS_DIR="$d"; break; }
     done
 fi

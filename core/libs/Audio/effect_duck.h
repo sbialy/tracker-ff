@@ -19,14 +19,25 @@
 
 static_assert(kDuckSources == MUX_SIZE, "the detector takes the inputs of the limiter sidechain mux");
 
+#ifdef PLATFORM_IMX
+// Tracker+ and Mini: a voice has two chains, the detector hears both. Inputs kDuckRightBase + track carry the right chain of the track, the
+// source is the mono mix (L + R) / 2 of the two (the original Tracker plays a stereo sample in mono, one chain). Line in and the synth
+// parts keep one input each, as on the original.
+constexpr uint8_t kDuckTracks = 8;
+constexpr uint8_t kDuckRightBase = MUX_SIZE;
+constexpr uint8_t kDuckInputs = MUX_SIZE + kDuckTracks;
+#else
+constexpr uint8_t kDuckInputs = MUX_SIZE;
+#endif
+
 template<class MixerT>
 class AudioEffectDuck : public AudioStream
 {
   public:
     AudioEffectDuck(void)
-      : AudioStream(MUX_SIZE, inputQueueArray)
+      : AudioStream(kDuckInputs, inputQueueArray)
     {
-        for (int i = 0; i < MUX_SIZE; i++)
+        for (int i = 0; i < kDuckInputs; i++)
             inputQueueArray[i] = nullptr;
         // the engine's connections make it active, set() with source 0 takes it out of the update list again
     }
@@ -51,7 +62,7 @@ class AudioEffectDuck : public AudioStream
         else
         {   // no update from now on and no block is delivered: what is still queued goes back to the pool, the returns to unity
             active = false;
-            for (uint8_t ch = 0; ch < MUX_SIZE; ch++)
+            for (uint8_t ch = 0; ch < kDuckInputs; ch++)
             {
                 audio_block_t* in = receiveReadOnly(ch);
                 if (in)
@@ -77,15 +88,46 @@ class AudioEffectDuck : public AudioStream
     {
         const uint8_t sel = state.params.source ? uint8_t(state.params.source - 1) : uint8_t(0xFF);
         uint16_t peak = 0;
-        for (uint8_t ch = 0; ch < MUX_SIZE; ch++)
+#ifdef PLATFORM_IMX
+        audio_block_t* left = nullptr;
+        audio_block_t* right = nullptr;   // the two chains of the selected track, held until both are in
+#endif
+        for (uint8_t ch = 0; ch < kDuckInputs; ch++)
         {
             audio_block_t* in = receiveReadOnly(ch);
             if (!in)
                 continue;
+#ifdef PLATFORM_IMX
+            if (ch == sel && sel < kDuckTracks)
+            {
+                left = in;
+                continue;
+            }
+            if (sel < kDuckTracks && ch == kDuckRightBase + sel)
+            {
+                right = in;
+                continue;
+            }
+            if (ch >= kDuckRightBase)
+            {
+                release(in);
+                continue;
+            }
+#endif
             if (ch == sel)
                 peak = duckBlockPeak(in->data);
             release(in);
         }
+#ifdef PLATFORM_IMX
+        if (left || right)
+        {
+            peak = duckBlockPeakMono(left ? left->data : nullptr, right ? right->data : nullptr);
+            if (left)
+                release(left);
+            if (right)
+                release(right);
+        }
+#endif
         if (sel == 0xFF)
             return;
         float g;
@@ -104,7 +146,7 @@ class AudioEffectDuck : public AudioStream
     DuckState state;
     MixerT* mixer[2] = {nullptr, nullptr};
     unsigned delayCh = 1, reverbCh = 2;
-    audio_block_t* inputQueueArray[MUX_SIZE];
+    audio_block_t* inputQueueArray[kDuckInputs];
 };
 
 #endif /* LIBS_AUDIO_EFFECT_DUCK_H_ */

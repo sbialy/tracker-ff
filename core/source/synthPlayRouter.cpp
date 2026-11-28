@@ -3,6 +3,9 @@
 #include "synthPlayRouter.h"
 
 #include "mtMidi.h"
+#if !defined(FEATURE_SYNTH_OPEN) && !defined(SYNTHPLAY_TEST)
+#include "TrackerImpl.h" // Synth::plugPart: the Tracker+ and Mini bend of a plugin engine part
+#endif
 
 namespace synthplay
 {
@@ -125,7 +128,8 @@ void sendBend()
 #else
 // Tracker+ and Mini: the stock parts have a fixed bend range of their own (kLibBendSemis for a full wheel) and no setter, so the router
 // scales the wheel by Bend / kLibBendSemis and clips it at the full deflection (a Bend above the lib's range ends at the lib's range).
-// The open parts scale it themselves (open::partBendRange, set by the page)
+// The open parts scale it themselves (open::partBendRange, set by the page), and so does a part that plays a plugin engine
+// (PlugSynthVoice partBendRange, the page sets it to the Bend row): it gets the whole wheel, any Bend 0..12 semitones as on the original
 constexpr int kLibBendSemis = 2;
 void sendBend()
 {
@@ -134,7 +138,8 @@ void sendBend()
     uint8_t cs[2];
     for (int i = 0, n = channels(cs); i < n; i++)
     {
-        sendPitchbend(out, int8_t(cs[i]), true);
+        const bool plug = TrackerImpl::getInstance()->getSynth().plugPart(cs[i] - 1);
+        sendPitchbend(plug ? int16_t(s_bend) : out, int8_t(cs[i]), true);
     }
 }
 #endif

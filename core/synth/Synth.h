@@ -15,6 +15,14 @@
 #else
 #include "synth_types.h"
 #endif
+namespace partauto
+{
+struct Drive;
+}
+namespace polysynth::open
+{
+struct ModSlot;
+}
 #include <array>
 #include <cassert>
 #include <memory>
@@ -157,6 +165,15 @@ class Synth
     void plugNoteChord(int part, uint8_t note, uint8_t chord, int8_t strum);
     // The part plays an attached plugin engine (PlugSynthVoice.cpp): New Note Action and note ids apply (the stock engines keep Release)
     bool plugPart(int part) const;
+    // Tables (tables_run.inc): a voice of the part's plugin engine is on, a releasing one included. False for a stock engine part (the lib
+    // has no voice state, its table ends at the note release)
+    bool plugPartActive(int part) const;
+    // The Table row of a part that plays a plugin engine (PlugSynthVoice partTable): transpose in semitones and volume 0..1. False for a stock
+    // engine part, which has neither (the caller bends it instead). Audio callback
+    bool plugTable(int part, int semis, float gain);
+    // The Tape step FX on a part that plays a plugin engine (PlugSynthVoice partTape): the voices run down or up over `frames` frames. False for a
+    // stock engine part, the lib has no varispeed. Audio callback
+    bool plugTape(int part, bool start, uint32_t frames);
 #endif
     // A text file of the card into buf (cap - 1 bytes at most, terminated), the bytes read or -1 (the synth order file of the list)
     int readCardText(const char* path, char* buf, int cap);
@@ -228,7 +245,9 @@ class Synth
     // Workspace file <P>.patch (as stock), slot n is <P>-n.patch. The bank keeps every slot's values as lossless float rows in SDRAM
     // (3 parts x (16 slots + one shadow row of the open slot's edits) x 84 floats = 17,136 B), the Patch step FX copies a row over the
     // part's live patch in the audio callback (setParamValue of the params that differ). Plugin engines get the values through the
-    // same patch (PlugSynthVoice). The macros and automation of a slot are not switched (they stay the open slot's, D4).
+    // same patch (PlugSynthVoice). The bank also keeps every slot's macro tables (M1..M6, Velocity, Pressure) and automation slots, and the
+    // Patch FX switches them too, as the original Tracker does: the audio callback only marks the slot, the main loop (patchCfgTick) sets
+    // them (the stock macro tables are vectors, a change allocates). restorePatchFx puts the open slot's back at once.
     // Main thread only except applyPatchBankSlot (audio callback, no allocation).
     static constexpr int kPatchSlots = 16;
     enum class SlotSelect : uint8_t
@@ -242,6 +261,14 @@ class Synth
     };
     int getPatchSlot(int part);
     SlotSelect selectPatchSlot(int part, int slot);
+    void patchCfgTick(); // main loop: the macros and automation of the slot the Patch FX picked, into the part
+    // Engine change from the Model list, as on the original Tracker: flushPatchSlot writes the open slot when it was edited, backupSlotZero
+    // then keeps the slot 0 file as <P>-b.patch (its name in the b= line of <P>.names), restoreSlotZeroBackup puts it back as slot 0 when
+    // the part returns to the engine the backup is of (true: patch, automation and name are the backup's, else the caller loads Init).
+    // False from flushPatchSlot or backupSlotZero: the edits could not be written, the engine must not change.
+    bool flushPatchSlot(int part);
+    bool backupSlotZero(int part, const char* slotZeroName);
+    bool restoreSlotZeroBackup(int part);
     // If the Patch FX left another slot's values in the part, put the open slot's values back (call before showing, editing or saving)
     void restorePatchFx(int part);
     bool applyPatchBankSlot(int part, int slot);
@@ -281,6 +308,23 @@ class Synth
     int getVaryPercent();
     void setVaryPercent(int percent); // 5..100
 #endif
+
+    // Synth Automation on Tracker+ and Mini (Synth_auto_imx.inc): the engine param and macro destinations of the slots (partAuto.h) through
+    // the stock patch API, the slots in .patch field 64 as on the original Tracker. Main thread except autoDrive (audio interrupt).
+    // Defined in the Tracker+ and Mini build only (FEATURE_PART_AUTO without FEATURE_SYNTH_OPEN), called through the Synth_ff.inc hooks.
+    static void autoDrive(int part, const partauto::Drive& d);
+    void autoHold(int part, bool hold);                        // a save of the part's patch is on: the bases are in the patch
+    int autoDestinations(int part, int16_t* out, int max);     // the picker codes in the original Tracker's order, the count
+    const char* autoDestName(int part, int code);              // param display name, macro display name or part destination name
+    const char* autoSectionName(int part, int code);           // the param's Synth page section, "Macro", "Part"
+    void autoSetDest(int part, polysynth::open::ModSlot& s, int code);
+    void autoResolve(int part, polysynth::open::ModSlot& s);   // s.dest from the stored identity, -1 unresolved
+    bool autoReadFile(int part, const std::string& path, bool offWhenNone = true); // field 64 of the file into the part's slots, false: none
+    bool autoReadSlots(int part, const std::string& path, polysynth::open::ModSlot* out); // field 64 of the file, resolved (all Off when none)
+    void autoWriteFile(int part, const std::string& path);     // the part's slots into field 64 of the file
+    std::string autoWorkspacePath(int part);                   // the open slot's Workspace file
+    std::string autoLibraryPath(int part, const std::string& name); // the /Patches file of the part's engine (the library's type folder)
+    void autoBoot();
 
     std::string getInstrumentTypeName(int typeIdx);
     int getInstrumentTypeIdx(int part);
@@ -336,6 +380,7 @@ class Synth
 #endif
 #if defined(FEATURE_SYNTH_PATCHFX) && !defined(FEATURE_SYNTH_OPEN)
     void patchBankStoreLive(int part, int row); // main thread, audio off: the live values into a bank row
+    void patchCfgApply(int part);               // main thread: the macros and automation of the slot the Patch FX picked, into the part
 #endif
 
     friend class PolySynth;

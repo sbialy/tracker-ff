@@ -9,12 +9,20 @@ void audioEngine::connectSendDuck()
                     MixerAndFxs<kVoices>::TrackAndFxsChannels::kReverbChannel == 2,
                   "the return inputs of the tracks and sends mixer");
     static_assert(MUX_SIZE == 10 + kSynthParts, "sendDuck takes the inputs of the limiter sidechain mux");
+#ifdef PLATFORM_IMX
+    static_assert(kVoices == kDuckTracks, "the detector has a right chain input for each track");
+#endif
     for (int voiceIdx = 0; voiceIdx < kVoices; voiceIdx++)
     {
 #ifdef PLATFORM_IMX
-        // two chains per voice: the detector listens to the left one, the tap the limiter sidechain mux of the left output has
+        // two chains per voice: the detector hears both, the left one on the input of the limiter sidechain mux's tap, the right one on
+        // an input of its own (effect_duck.h sums them to the mono the original has)
         connections.push_back(new AudioConnection(
           instrumentPlayer[voiceIdx].getAudioVoice()->getAmplifier(AudioVoice::VoiceChannels::kLeft), 0, &sendDuck, voiceIdx));
+        connections.push_back(new AudioConnection(instrumentPlayer[voiceIdx].getAudioVoice()->getAmplifier(AudioVoice::VoiceChannels::kRight),
+                                                  0,
+                                                  &sendDuck,
+                                                  kDuckRightBase + voiceIdx));
 #else
         connections.push_back(
           new AudioConnection(instrumentPlayer[voiceIdx].getAudioVoice()->getAmplifier(), 0, &sendDuck, voiceIdx));

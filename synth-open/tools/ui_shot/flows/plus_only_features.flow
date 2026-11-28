@@ -1,5 +1,6 @@
-# P9 (ref/ff-imx-port-plan.md): Config > Features on the Tracker+ and Mini sims, which have no extension module. The page lists Chord names, Play stop
-# lock and MIDI remote (no restart mode, developer mode, USB audio or Demo start: those need the MK66 image). Play stop lock is switched on (Enter, Enter on
+# P9 (ref/ff-imx-port-plan.md): Config > Features on the Tracker+ and Mini sims, which have no extension module. The page (one row at a time) lists Developer mode, Chord names, Play stop
+# lock, Demo start, MIDI remote and Capture (no restart mode or USB audio: those need the MK66 image). The replay card always has /.develop, so Developer
+# mode and Demo start are listed here. A card without it hides both: plus_hidden_features.sh. *_develop.flow switches both on. Play stop lock is switched on (Enter, Enter on
 # State, encoder, Apply). The Play behaviour under the lock is plus_only_playlock.flow (the Mini maps Play to another key, P8: its lock is proven
 # by plus_remote_sim.sh R2 with the key ids). The MIDI remote page is opened. The MIDI note and CC injection is plus_remote_sim.sh (a flow has no MIDI input).
 # Replay: bun replay.ts synth-open/tools/ui_shot/flows/plus_only_features.flow --target sim --model plus --offline --ui <ui_shot> (plus_flows.sh)
@@ -18,6 +19,9 @@ wait 300ms
 use expect-text text="Play stop lock"
 tap Down
 wait 300ms
+use expect-text text="Demo start"
+tap Down
+wait 300ms
 use expect-text text="MIDI remote"
 tap F8
 wait 500ms
@@ -29,7 +33,7 @@ tap F7
 wait 500ms
 tap F7
 wait 500ms
-tap Up
+tap Up x2
 wait 300ms
 use expect-text text="Play stop lock"
 tap F8

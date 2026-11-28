@@ -347,7 +347,8 @@ const char* const fxDescriptions[FX_COUNT] = {
     "\n"
     "\n"
     "0: the open slot, 100: the other slot, in between a mix. Number settings glide, switches and lists"
-    " change at 50. The other slot is the Patch FX in the other FX column, else slot 1.",
+    " change at 50. The other slot is the Patch FX in the other FX column, else the Morph target"
+    " (Synth screen, Shift + Left or Right, slot 1 until set).",
 #endif
     // Sequencer::strFxConsts::enFxType::FX_TYPE_COND,
     "Destination: Sample, Synth, MIDI \n\nA condition for the other FX of the step. When it fails the note still plays, only the"
@@ -360,12 +361,22 @@ const char* const fxDescriptions[FX_COUNT] = {
     "1/8-8/8: Pass N of 8\n"
     "P01-P16: Pass N of 16",
     // Sequencer::strFxConsts::enFxType::FX_TYPE_TAPE,
-    "Destination: Sample, Synth \n\nTape stop and tape start in one FX. Values 1-64 (W) slow the track down like a tape that is stopped:"
+    "Destination: "
+#ifdef PLATFORM_IMX
+    "Sample" // Tracker+ and Mini (parity round 1, row 30): a synth step plays its note and the Tape is ignored
+#else
+    "Sample, Synth"
+#endif
+    " \n\nTape stop and tape start in one FX. Values 1-64 (W) slow the track down like a tape that is stopped:"
     " the pitch falls to a crawl and the sound fades out. Values 65-128 (Z) start the note like a tape that is switched on: it spins up from a standstill."
     "\n"
     "\n"
     "The run length is in quarters of a step (64 less than the value for a start): 4 is one step, 1 a quarter step, 64 sixteen steps. A stop on a step with a"
-    " note runs down at once, on an empty step it stops what still sounds. A start needs a note.",
+    " note runs down at once, on an empty step it stops what still sounds. A start needs a note."
+#ifdef PLATFORM_IMX
+    " A synth track plays the note and ignores the Tape."
+#endif
+    ,
     // Sequencer::strFxConsts::enFxType::FX_TYPE_SNAP,
     "Destination: Sample, Synth, MIDI \n\nSets the scale snap of the track from this step on, until the next Snap FX or the end of the pattern."
     " Then the track goes back to its Scale snap setting (Project Settings > Scale snap)."

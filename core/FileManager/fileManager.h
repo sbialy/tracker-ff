@@ -337,6 +337,10 @@ class cFileManager
     void storePatternUndoRevision();
     void storeSongUndoRevision(uint8_t index);
     void undoSongPattern();
+    // Capture (mtCapture.h capspill): a press that writes into other patterns of the song keeps what it found in the song Undo ring
+    uint8_t captureBackup(uint8_t patternIndex);                  // the ring slot that holds the Workspace file of this pattern now
+    bool captureRestore(uint8_t slot, uint8_t patternIndex);      // writes it back (false: the ring slot was reused since)
+    void captureChanged(uint8_t patternIndex);                    // the file changed under the pattern a preload may hold
     void undoPattern();
 #ifdef FEATURE_PARTS
     void clearPatternUndo();   // parts.cpp: a live Part edit changed pattern files under the snapshots

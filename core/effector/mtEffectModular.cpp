@@ -123,7 +123,7 @@ bool mtEffectModular::startProcess()
 
     m_processedSamples = 0;
     m_state = true;
-#if defined(FEATURE_STEREO_EDIT) && !defined(PLATFORM_IMX)
+#if defined(FEATURE_STEREO_EDIT) || defined(PLATFORM_IMX)   // one pass per channel for a plug-in that is not flagged STEREO
     m_pass = 0;
 #endif
 
@@ -148,7 +148,7 @@ int32_t mtEffectModular::processBlock()
     uint32_t remaining = m_length - m_processedSamples;
     uint32_t blockSize = remaining > 8192 ? 8192 : remaining;
 
-#if defined(FEATURE_STEREO_EDIT) && !defined(PLATFORM_IMX)
+#if defined(FEATURE_STEREO_EDIT) || defined(PLATFORM_IMX)   // one pass per channel for a plug-in that is not flagged STEREO
     // a plugin that is not flagged STEREO (every se_*.ptfx) ignores the channel count and works on in[0] / out[0], so a stereo
     // sample runs through it twice, one whole pass per channel, each with its own init: both channels equal the mono result
     const bool perPass = nChannels() > 1 && !(m_flags & PTFX_FLAG_STEREO);
@@ -212,7 +212,7 @@ int32_t mtEffectModular::processBlock()
             m_state = false;
         }
     }
-#if defined(FEATURE_STEREO_EDIT) && !defined(PLATFORM_IMX)
+#if defined(FEATURE_STEREO_EDIT) || defined(PLATFORM_IMX)   // one pass per channel for a plug-in that is not flagged STEREO
     if (perPass && !m_state && m_pass + 1 < nChannels())
     {
         // channel done: next pass from the start of the selection with a fresh plugin state
@@ -254,7 +254,7 @@ int32_t mtEffectModular::processBlock()
         }
     }
 
-#if defined(FEATURE_STEREO_EDIT) && !defined(PLATFORM_IMX)
+#if defined(FEATURE_STEREO_EDIT) || defined(PLATFORM_IMX)   // one pass per channel for a plug-in that is not flagged STEREO
     if (perPass && m_pass > 0)
         return -1; // the progress bar counted the first pass
 #endif

@@ -108,6 +108,9 @@ bool shown()
 }
 }   // namespace
 
+#ifdef UISHOT_PLUS_SYNTH_DEFAULT
+void uishotGuestHeap(uint32_t* inUse, uint32_t* peak, uint32_t* brk, uint32_t* mallocs, bool reset);
+#endif
 bool hostSynthCommand(const std::string& c, std::istringstream& is)
 {
     if (c == "padon" || c == "padoff")
@@ -242,6 +245,17 @@ bool hostSynthCommand(const std::string& c, std::istringstream& is)
                (unsigned long long)s.bytes, s.injected, s.audioViolations, s.waitMs);
         return true;
     }
+#ifdef UISHOT_PLUS_SYNTH_DEFAULT
+    if (c == "guestheap")
+    {   // guestheap [reset]: the stock synth stack's heap in the guest (host_plusproxy.cpp), in use now, peak, break, mallocs since the reset
+        std::string r;
+        is >> r;
+        uint32_t u = 0, pk = 0, b = 0, m = 0;
+        uishotGuestHeap(&u, &pk, &b, &m, r == "reset");
+        printf("guestheap inuse %u peak %u brk %u mallocs %u\n", u, pk, b, m);
+        return true;
+    }
+#endif
     if (c == "audiostats")
     {
         printf("audiostats blocks %u max_late_ms %u max_main_ms %u t %u\n", hostp::g_audio.blocks, hostp::g_audio.maxGapMs, hostp::g_audio.maxMainMs, hostp::g_nowMs);

@@ -21,6 +21,9 @@ FF_SYN_HOOK void ffSynthPatchFxBoot()
         b.current = 0;
         b.applied = -1;
         b.namesBad = 0;
+        b.zeroInit = 0;
+        b.cfgWant = -1;
+        b.cfgApplied = -1;
         polysynth::open::clearSlotNames(b.names);
         for (int w = 0; w < kKindWords; w++)
         {
@@ -28,6 +31,81 @@ FF_SYN_HOOK void ffSynthPatchFxBoot()
             b.switchMask[w] = 0;
         }
     }
+#endif
+}
+
+// Synth::initPatch after the Init patch is in the open slot's file: slot 0 is an untouched Init until a patch or an edit replaces it
+FF_SYN_HOOK void ffSynthInitPatchSaved(int part)
+{
+#if defined(FEATURE_SYNTH_PATCHFX) && !defined(FEATURE_SYNTH_OPEN)
+    s_bank[part].zeroInit = s_bank[part].current == 0 ? 1 : 0;
+#else
+    (void)part;
+#endif
+}
+
+// The Synth Automation of Tracker+ and Mini (Synth_auto_imx.inc, FEATURE_PART_AUTO without the open synth): engine params and macros through
+// the stock patch API, the slots in .patch field 64. Synth::init after the Patch FX bank: the drive state, the audio interrupt's drive hook
+FF_SYN_HOOK void ffSynthAutoBoot(Synth* synth)
+{
+#if defined(FEATURE_PART_AUTO) && !defined(FEATURE_SYNTH_OPEN)
+    synth->autoBoot();
+#else
+    (void)synth;
+#endif
+}
+
+// Synth::loadPatch after the library loaded a /Patches file: its slots come with it (all Off when it has none)
+FF_SYN_HOOK void ffSynthAutoLoaded(Synth* synth, int part, const char* name)
+{
+#if defined(FEATURE_PART_AUTO) && !defined(FEATURE_SYNTH_OPEN)
+    synth->autoReadFile(part, synth->autoLibraryPath(part, name));
+#else
+    (void)synth;
+    (void)part;
+    (void)name;
+#endif
+}
+
+// a save of the part's patch starts (true) or a slot file save ends without a file of its own (false): while it holds, the patch has the bases,
+// never a value a slot drives
+FF_SYN_HOOK void ffSynthAutoHold(Synth* synth, int part, bool hold)
+{
+#if defined(FEATURE_PART_AUTO) && !defined(FEATURE_SYNTH_OPEN)
+    synth->autoHold(part, hold);
+#else
+    (void)synth;
+    (void)part;
+    (void)hold;
+#endif
+}
+
+// Synth::savePatch after the library wrote /Patches: the hold ends and the slots go into the file (when it was written)
+FF_SYN_HOOK void ffSynthAutoSaved(Synth* synth, int part, bool saved, const std::string& name)
+{
+#if defined(FEATURE_PART_AUTO) && !defined(FEATURE_SYNTH_OPEN)
+    synth->autoHold(part, false);
+    if (saved)
+    {
+        synth->autoWriteFile(part, synth->autoLibraryPath(part, name));
+    }
+#else
+    (void)synth;
+    (void)part;
+    (void)saved;
+    (void)name;
+#endif
+}
+
+// the open bank slot's Workspace file was written: the hold ends and the slots go into that file
+FF_SYN_HOOK void ffSynthAutoSlotSaved(Synth* synth, int part)
+{
+#if defined(FEATURE_PART_AUTO) && !defined(FEATURE_SYNTH_OPEN)
+    synth->autoHold(part, false);
+    synth->autoWriteFile(part, synth->autoWorkspacePath(part));
+#else
+    (void)synth;
+    (void)part;
 #endif
 }
 

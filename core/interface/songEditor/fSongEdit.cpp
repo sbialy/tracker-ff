@@ -184,6 +184,9 @@ void cSongEditor::start(uint32_t /*options*/)
 
 void cSongEditor::stop()
 {
+#ifdef TRACKER_MINI
+    partsStop();
+#endif
     sequencer.stopManualNotes();
     cleanPatternsListResources();
 

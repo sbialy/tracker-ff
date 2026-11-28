@@ -57,7 +57,27 @@ void mpeNote(uint8_t chan);
 void partMpe(int part, float memberRange, float pressAmount);
 void partNoteBend(int part, uint8_t chan, int raw);
 void partNotePress(int part, uint8_t chan, uint8_t press);
+// Tables (tables_run.inc tableVoiceSilent): true while a voice of the part (its MIDI channel 0..2) is on, a releasing one included, so a
+// live note's table runs on through the release tail and ends once the voice is silent. False for a part that does not exist
+bool partActive(int part);
+// Pitch bend range of a part in semitones for a full deflection (+-8192), 0..24, default 2 (the lib's own range): the Synth play page's Bend row
+// (open::partBendRange) and the plugin engines' answer to a wider wheel. Main thread, a plain float store, taken with the next bend message
+void partBendRange(int part, float semitones);
+// The Table row of a part (open::partTable): transpose in semitones (any value, on top of the bend) and volume 0..1 (a factor on the voice gain),
+// (0, 1) is no table. Audio callback, plain stores
+void partTable(int part, float semis, float gain);
+// The Tape Stop / Start step FX (open::partTape): the part's voices run down (start false) or up over `frames` frames, from the note on of the step
+// or from the voices that sound (a request that gets no note for 3 blocks lapses). Audio callback
+void partTape(int part, bool start, uint32_t frames);
+// The service of the engine of type typeId for the part `part` (0..2), main thread, about every 50 ms (plug_ext_synth.service, ABI 1.2): the only time its
+// PLUG_EXT_FILES functions work. values: the stored values of the part's patch, count of them. Returns nonzero when what the part sounds like changed
+uint32_t service(int typeId, uint32_t part, const float* values, uint32_t count);
+// The cycle view of the engine of type typeId (plug_ext_synth.view, ABI 1.2): n samples (n <= PLUG_VIEW_MAX) of one cycle of what the oscillator plays
+// with these values (the stored values of the part's patch, count of them, the engine's own parameters), full scale -127..127. False for an engine
+// without a view, a type no attached engine plays or a wrong n. Main thread (the patch editor), a pure read
+bool view(int typeId, const float* values, uint32_t count, int8_t* out, uint32_t n);
 #if defined(PLUS_SYNTH_HARNESS)
+int partProbe(int part, int f);   // harness only (h2_part_probe)
 int mpeProbe(int i, int f);   // harness only: field f of voice i (PlugSynthVoice.cpp)
 #endif
 

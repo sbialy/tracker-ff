@@ -8,6 +8,8 @@
 #include "audio/synth_engine.h"   // synth-open/ot: SynthVoice, SynthParams, SynthNote, SynthSlotScratch (the engines' interface)
 #include "plug_abi.h"
 #include "plug_chord.h"   // PLUG_CHORD_COUNT: the 77 chords of the MIDI Chord FX
+#include "plug_files_imx.h"   // PLUG_EXT_FILES behind one call: plug::imxFiles (plug_host.cpp on the unit, a trap in the plus sim guest)
+#include "../../source/tapeFx.h"   // the Tape Stop / Start curves, shared with the sample voice and the MK66 synth parts
 #include "../../source/mtTuning.h"   // the project tuning (Project Settings, Scala): the same note pitch as the MK66 shim
 
 #if !defined(PLUS_SYNTH_HARNESS)
@@ -42,6 +44,7 @@ struct PartState
     ot::audio::SynthSlotScratch scratch;
     ot::audio::SynthParams params;
     float bend = 0.f;   // the instrument's pitch bend in semitones (kPitchBendChange), every voice of the part plays it
+    uint8_t part = 0;   // the part (MIDI channel) of the instrument's last note on, what the block's Tape run is keyed by
 };
 
 struct SlotEngine
@@ -91,6 +94,23 @@ struct MpePart
     uint8_t master = 127, masterSeq = 0;
 };
 
+// What the sequencer and the pages ask of one part (its MIDI channel 0..2) besides its notes, the IMX twin of the MK66 part state
+// (open_synth.cpp tableSt, tableGain, bend range, tapeReq, tapeMode). Plain floats and bytes, written by the main thread or the audio
+// callback and read by the voices' render (one aligned store each, no lock)
+struct PartCtl
+{
+    float bendRange = 2.0f;   // semitones of a full pitch bend (+-8192): the lib's own 2, the Synth play page's Bend row (partBendRange)
+    float tableSt = 0.0f;     // the Table row's transpose in semitones, on top of the bend (partTable)
+    float tableGain = 1.0f;   // the Table row's volume 0..1 (partTable), a factor on the voice gain target
+    // Tape Stop / Start (partTape, tapeFx.h): the request waits for a note on of the part or a voice that sounds, the run then moves one
+    // block at a time (renderPostProcessAudio)
+    uint8_t reqMode = 0;      // tapefx::Mode of the request, kOff: none
+    uint8_t reqBlocks = 0;    // blocks the request waits for a note on
+    uint8_t mode = 0;         // tapefx::Mode of the run
+    uint32_t reqFrames = 0;
+    uint32_t total = 0, pos = 0;
+};
+
 InstrumentTypeRegistry* g_registry;
 // A full pitch bend is this many semitones, the lib's own range for its engines (synthPlayRouter.cpp kLibBendSemis), so the wheel of the
 // Synth play page and the Table transpose (tables_run.inc kTableLibBendSemis) move a plugin engine as far as a built-in one
@@ -114,16 +134,27 @@ __attribute__((section(".data.$RAM3"))) SlotEngine g_slots[kSlots];
 __attribute__((section(".data.$RAM3"))) PendingChord g_pending[kParts];   // 12 B, CPU only, with g_slots out of the DTC
 __attribute__((section(".data.$RAM3"))) NoteTag g_tag;
 __attribute__((section(".data.$RAM3"))) MpePart g_mpe[kParts];   // 279 B, CPU only
+__attribute__((section(".data.$RAM3"))) PartCtl g_ctl[kParts] = { PartCtl{}, PartCtl{}, PartCtl{} };   // CPU only, with g_mpe out of the DTC
 __attribute__((section(".data.$RAM3"))) uint8_t g_mpeChan;        // the member channel (2..16) of the note on or off being sent, 0 outside
 #else
 SlotEngine g_slots[kSlots];
 PendingChord g_pending[kParts];
 NoteTag g_tag;
 MpePart g_mpe[kParts];
+PartCtl g_ctl[kParts];
 uint8_t g_mpeChan;
 #endif
 // R of the engine for the voice being rendered (the lib renders the voices one after the other in the audio interrupt)
 float g_right[kAudioBufferSize];
+
+class PlugVoice;
+// The live PlugVoices (made and destroyed by the lib), so a part can ask whether one of them is on: partActive. 24 entries (the lib's pool
+// is kSynthMaxVoices 8, a few more may wait to be destroyed), a voice past the end is not listed. CPU only, with g_slots out of the DTC
+#if defined(PLATFORM_IMX) && !defined(UI_SHOT_HOST)
+__attribute__((section(".data.$RAM3"))) PlugVoice* g_voiceList[24];
+#else
+PlugVoice* g_voiceList[24];
+#endif
 
 PartState* stateFor(SlotEngine& s, const Patch* patch)
 {
@@ -150,17 +181,23 @@ class PlugVoice final : public InstrumentVoice
   public:
     PlugVoice(int slot, uint32_t gen) : slot(slot), gen(gen)
     {
+        for (auto*& r : g_voiceList)
+            if (!r) { r = this; break; }
 #if defined(PLUS_SYNTH_HARNESS)
         for (auto*& r : h_voices)
             if (!r) { r = this; break; }
 #endif
     }
-#if defined(PLUS_SYNTH_HARNESS)
     ~PlugVoice() override
     {
+        for (auto*& r : g_voiceList)
+            if (r == this) r = nullptr;
+#if defined(PLUS_SYNTH_HARNESS)
         for (auto*& r : h_voices)
             if (r == this) r = nullptr;
+#endif
     }
+#if defined(PLUS_SYNTH_HARNESS)
     // the MPE probe (h2_mpe_voice): the sounding voices, as open_synth.cpp's mpevoices poke
     static PlugVoice* h_voices[32];
     int16_t hBend() const { return nbend; }
@@ -170,6 +207,7 @@ class PlugVoice final : public InstrumentVoice
     uint8_t hPress() const { return press; }
     bool hOn() const { return on; }
     uint8_t hPart() const { return part; }
+    uint16_t hId() const { return id; }
 #endif
 
     void onMidiEvent(const InstrumentVoiceContext& ctx, const MidiEvent& event) override
@@ -196,7 +234,8 @@ class PlugVoice final : public InstrumentVoice
         if (event.type == MidiEvent::Type::kPitchBendChange)
         {
             // the lib hands the instrument's bend to its voices: kept per part, so a voice started later plays it too (render takes it)
-            st->bend = float(event.data.pitchBendChange.value) * (kLibBendSemis * (1.0f / 8192.0f));
+            const float range = event.channel < kParts ? g_ctl[event.channel].bendRange : kLibBendSemis;   // the part's range, 2 st by default
+            st->bend = float(event.data.pitchBendChange.value) * (range * (1.0f / 8192.0f));
             return;
         }
         if (event.type == MidiEvent::Type::kNoteOn && event.data.note.velocity > 0)
@@ -234,6 +273,12 @@ class PlugVoice final : public InstrumentVoice
             // MPE: the note takes its member channel's last bend (not on a kit, the note picks the drum) and pressure, the older note of
             // the channel becomes a tail (open_synth.cpp noteOn)
             part = event.channel < kParts ? uint8_t(event.channel) : uint8_t(0);
+            st->part = part;
+            PartCtl& ctl = g_ctl[part];
+            if (ctl.reqMode)
+                tapeBegin(ctl);   // the note of the step takes the run (open_synth.cpp noteOn)
+            else
+                ctl.mode = tapefx::kOff;   // any other note plays at normal speed
             MpePart& m = g_mpe[part];
             chan = event.channel < kParts && g_mpeChan >= 2 && g_mpeChan <= 16 ? g_mpeChan : uint8_t(0);
             if (chan) owner = ++m.owner[chan];
@@ -245,7 +290,8 @@ class PlugVoice final : public InstrumentVoice
             v.note = n.note;
             v.gate = true;
             v.fading = false;
-            if (!reused) v.bend = v.bendStart = st->bend + tuneSt + mpeSt;   // a new voice starts on the bend, no ramp (open_synth.cpp noteOn)
+            // a new voice starts on the bend, the Table row's transpose and the tape speed, no ramp (open_synth.cpp noteOn)
+            if (!reused) v.bend = v.bendStart = st->bend + tuneSt + mpeSt + tapeBendNow(ctl) + ctl.tableSt;
             on = true;
             note = n.note;
             if (chord >= 0 && s->chord >= 0 && s->chord < st->params.count)
@@ -320,6 +366,16 @@ class PlugVoice final : public InstrumentVoice
             // g / vLast), as the MK66 shim does (open_synth.cpp renderAudioBuffer: hasVol false, vol 1, velK 1, range 0..1)
             target = std::clamp(1.0f * (1.0f + 1.0f * (vel - 1.0f)), 0.0f, 1.0f);
         }
+        PartCtl& ctl = g_ctl[part];
+        if (ctl.reqMode) tapeBegin(ctl);   // voices sound and no note on of the step came: the run takes them
+        float tapeSt = 0.0f, tapeGain = 1.0f;
+        if (ctl.mode != tapefx::kOff)
+        {
+            const float r = tapefx::ratio(tapefx::Mode(ctl.mode), ctl.pos + tapefx::kBlockFrames, ctl.total);
+            tapeSt = tapefx::semitonesFor(r);
+            tapeGain = tapefx::gainFor(r);
+        }
+        target *= tapeGain * ctl.tableGain;   // the level follows the tape speed, the Table row's V is a share of the voice gain
         MpePart& m = g_mpe[part];
         if (m.masterSeq != masterSeen)
         {
@@ -350,7 +406,7 @@ class PlugVoice final : public InstrumentVoice
         const float gInc = (target - g0) * (1.0f / float(kAudioBufferSize));
         gain = target;
         v.bendStart = v.bend;
-        v.bend = st->bend + tuneSt;
+        v.bend = st->bend + tuneSt + tapeSt + ctl.tableSt;
         if (nbend != 0)
         {
             v.bend += float(nbend) * (m.rangeSt * tuning::tableScale());   // MPE member bend, kept by a tail
@@ -374,6 +430,7 @@ class PlugVoice final : public InstrumentVoice
             s->ext->slot_post(slot, &st->scratch, &st->params, l, g_right);
             for (int i = 0; i < kAudioBufferSize; i++) l[i] = 0.5f * (l[i] + g_right[i]);
         }
+        tapeAdvance(st->part);
         // the block is done: the next one starts at these values
         std::memcpy(st->params.start, st->params.end, sizeof(float) * size_t(st->params.count));
         st->params.moving = false;
@@ -381,10 +438,35 @@ class PlugVoice final : public InstrumentVoice
     }
 
     bool isActive() override { return on && engine(); }
+    // partActive: a voice of the part that is on, a releasing one included (the same test as isActive)
+    bool sounds(int p) const { return on && engine() && int(part) == p; }
     bool handlesNote(note_t n) override { return on && v.gate && note == n; }
     bool handlesAnyNote() override { return on && v.gate; }
     tiny_optional<note_t> getLastNote() override { return on ? tiny_optional<note_t>(note) : tiny_optional<note_t>(); }
     tiny_optional<float> getCurrentNoteVelocity() override { return on ? tiny_optional<float>(vel) : tiny_optional<float>(); }
+
+  public:
+    // Tape (partTape): a finished run-down silences the part (its level reached 0 in the last block), a request nobody took in 3 blocks lapses
+    // (open_synth.cpp tapeAdvance, idle). Once per part and block, after the voices rendered. Static: the lib calls it on any voice of the part
+    static void tapeAdvance(int p);
+    // The part's voices stop (the end of a Tape run-down)
+    void silence(int p)
+    {
+        if (int(part) == p) on = false;
+    }
+    static void tapeBegin(PartCtl& c)
+    {
+        c.mode = c.reqMode;
+        c.total = c.reqFrames;
+        c.pos = 0;
+        c.reqMode = 0;
+        c.reqBlocks = 0;
+    }
+    // The tape speed at the start of a voice: a voice that starts inside a run-up begins slow (open_synth.cpp tapeBendNow)
+    static float tapeBendNow(const PartCtl& c)
+    {
+        return c.mode == tapefx::kOff ? 0.0f : tapefx::semitonesFor(tapefx::ratio(tapefx::Mode(c.mode), c.pos, c.total));
+    }
 
   private:
     SlotEngine* engine() const { return g_slots[slot].ext && g_slots[slot].gen == gen ? &g_slots[slot] : nullptr; }
@@ -459,6 +541,20 @@ class PlugVoice final : public InstrumentVoice
 PlugVoice* PlugVoice::h_voices[32];
 #endif
 
+void PlugVoice::tapeAdvance(int p)
+{
+    if (p < 0 || p >= kParts) return;
+    PartCtl& c = g_ctl[p];
+    if (c.reqMode && c.reqBlocks && --c.reqBlocks == 0) c.reqMode = 0;
+    if (c.mode == tapefx::kOff) return;
+    c.pos += tapefx::kBlockFrames;
+    if (c.pos < c.total) return;
+    if (c.mode == tapefx::kStop)
+        for (PlugVoice* v : g_voiceList)
+            if (v) v->silence(p);
+    c.mode = tapefx::kOff;
+}
+
 class SilentVoice final : public InstrumentVoice
 {
   public:
@@ -506,6 +602,26 @@ bool waveFileParam(const plug_synth_param& p)
     return p.fmt == PLUG_FMT_INT && p.min == 0.0f && p.max == 1024.0f && n > 5 && !std::strcmp(p.name + n - 5, " File");
 }
 
+// The value text of a wave file parameter (open_cold.cpp waveLabel, no stored path): 0 is "Sine" (ALCO plays its sine for no file), an index past the end of the
+// list "Missing", otherwise the file's name without its folder and .wav, cut to 20 characters keeping the last 10 behind a ~
+std::string waveLabel(long u)
+{
+    constexpr size_t kLabel = 20;
+    if (u <= 0) return "Sine";
+    char path[plug::kWavePathBytes];
+    if (plug::imxFiles(plug::kFilesName, uint32_t(u - 1), 0, path, sizeof path, nullptr) < 0) return "Missing";
+    const char* base = std::strrchr(path, '/');
+    base = base ? base + 1 : path;
+    size_t n = std::strlen(base);
+    if (n > 4 && base[n - 4] == '.' && (base[n - 3] | 0x20) == 'w' && (base[n - 2] | 0x20) == 'a' && (base[n - 1] | 0x20) == 'v') n -= 4;
+    if (n <= kLabel) return std::string(base, n);
+    constexpr size_t kTail = 10;
+    std::string cut(base, kLabel - kTail - 1);
+    cut += '~';
+    cut.append(base + n - kTail, kTail);
+    return cut;
+}
+
 std::string formatValue(const plug_synth_param& d, float v)
 {
     char buf[24];
@@ -541,7 +657,7 @@ std::string formatValue(const plug_synth_param& d, float v)
         case PLUG_FMT_SEMI: snprintf(buf, sizeof(buf), "%ld st", roundf32(v)); break;
         case PLUG_FMT_CENTS: snprintf(buf, sizeof(buf), "%ld c", roundf32(v)); break;
         case PLUG_FMT_INT:
-            if (waveFileParam(d)) return roundf32(v) <= 0 ? "Sine" : "Missing";   // MK66 waveLabel without a stored path or list
+            if (waveFileParam(d)) return waveLabel(roundf32(v));   // the MK66 waveLabel for an index with no stored path (a stock patch has none)
             snprintf(buf, sizeof(buf), "%ld", roundf32(v));
             break;
         case PLUG_FMT_RATIO: fixedText(buf, sizeof(buf), 0.25f * float(std::clamp(int(roundf32(v)), 0, 47) + 1), 2, ""); break;
@@ -597,7 +713,7 @@ void makeMetadata(int slot, uint32_t gen, Patch::Metadata& m)
         e.name = sec.name ? sec.name : "";
         e.shortName = sec.short_name ? sec.short_name : e.name;
         for (uint32_t k = 0; k < sec.count; k++)
-            if (sec.ids[k] < n && !waveFileParam(x.params[sec.ids[k]])) e.elements.push_back({ Layout::EditorElement::Type::kParam, int(sec.ids[k]) });
+            if (sec.ids[k] < n) e.elements.push_back({ Layout::EditorElement::Type::kParam, int(sec.ids[k]) });   // the editor hides a wave file row while /Waves is empty
         layout.sections.push_back(std::move(e));
     }
     m.layoutFlat = layout;
@@ -708,6 +824,48 @@ int chordInfo(int typeId)
     return -1;
 }
 
+void partBendRange(int part, float semitones)
+{
+    if (part < 0 || part >= kParts) return;
+    g_ctl[part].bendRange = std::clamp(semitones, 0.0f, 24.0f);
+}
+
+void partTable(int part, float semis, float gain)
+{
+    if (part < 0 || part >= kParts) return;
+    g_ctl[part].tableSt = semis;
+    g_ctl[part].tableGain = std::clamp(gain, 0.0f, 1.0f);
+}
+
+void partTape(int part, bool start, uint32_t frames)
+{
+    if (part < 0 || part >= kParts) return;
+    PartCtl& c = g_ctl[part];
+    c.reqMode = start ? uint8_t(tapefx::kStart) : uint8_t(tapefx::kStop);
+    c.reqFrames = frames < 1 ? 1u : frames;
+    c.reqBlocks = 3;
+}
+
+bool partActive(int part)
+{
+    if (part < 0 || part >= kParts) return false;
+    for (const PlugVoice* v : g_voiceList)
+        if (v && v->sounds(part)) return true;
+    return false;
+}
+
+bool view(int typeId, const float* values, uint32_t count, int8_t* out, uint32_t n)
+{
+    if (!values || !out || n == 0 || n > PLUG_VIEW_MAX) return false;
+    for (const SlotEngine& s : g_slots)
+        if (s.ext && s.typeId == typeId && PLUG_HAS(s.ext, plug_ext_synth, view) && s.ext->view)
+        {
+            s.ext->view(values, count, out, n);
+            return true;
+        }
+    return false;
+}
+
 void noteTag(uint16_t id, uint8_t endMode)
 {
     g_tag.id = id;
@@ -743,7 +901,26 @@ void partNotePress(int part, uint8_t chan, uint8_t press)
 }
 
 #if defined(PLUS_SYNTH_HARNESS)
-// harness only: voice i of the probe (h2_mpe_voice), field f: 0 on, 1 part, 2 note, 3 member channel, 4 gate, 5 raw member bend, 6 pressure
+// harness only: the part's controls (h2_part_probe, the plugpart poke): 0 voices on, 1 bend range * 100, 2 table transpose * 100, 3 table gain * 100,
+// 4 tape run mode, 5 tape position, 6 tape request mode, 7 tape run total
+int partProbe(int part, int f)
+{
+    if (part < 0 || part >= kParts) return -1;
+    const PartCtl& c = g_ctl[part];
+    switch (f)
+    {
+        case 0: return partActive(part) ? 1 : 0;
+        case 1: return int(c.bendRange * 100.0f + 0.5f);
+        case 2: return int(c.tableSt * (c.tableSt < 0 ? -100.0f : 100.0f) + 0.5f) * (c.tableSt < 0 ? -1 : 1);
+        case 3: return int(c.tableGain * 100.0f + 0.5f);
+        case 4: return c.mode;
+        case 5: return int(c.pos);
+        case 6: return c.reqMode;
+        case 7: return int(c.total);
+        default: return -1;
+    }
+}
+// harness only: voice i of the probe (h2_mpe_voice), field f: 0 on, 1 part, 2 note, 3 member channel, 4 gate, 5 raw member bend, 6 pressure, 7 note id
 int mpeProbe(int i, int f)
 {
     PlugVoice* p = i >= 0 && i < 32 ? PlugVoice::h_voices[i] : nullptr;
@@ -756,6 +933,7 @@ int mpeProbe(int i, int f)
         case 3: return p->hChan();
         case 4: return p->hGate();
         case 5: return p->hBend();
+        case 7: return p->hId();
         default: return p->hPress();
     }
 }
@@ -768,8 +946,57 @@ void noteChord(int part, uint8_t note, uint8_t chord, int8_t strum)
     g_pending[part].note = note;
 }
 
+namespace
+{
+// PLUG_EXT_FILES (plug_abi.h, host level 2): the wave files of the card for an engine's service. Only while its service runs (g_inService), as on the
+// MK66 (plug_synth.cpp). The card side is plug::imxFiles. A patch of the stock lib has no room for a wave path (the .patch file is the lib's), so a
+// wave is named by its index in the list: wave_ref answers "none" and the engine goes by the index, as it does for a patch of the MK66 without a path
+bool g_inService;
+int32_t filesCount() { return g_inService ? plug::imxFiles(plug::kFilesCount, 0, 0, nullptr, 0, nullptr) : int32_t(PLUG_FILES_E_CONTEXT); }
+int32_t filesName(uint32_t index, char* name, uint32_t cap)
+{
+    return g_inService ? plug::imxFiles(plug::kFilesName, index, 0, name, cap, nullptr) : int32_t(PLUG_FILES_E_CONTEXT);
+}
+int32_t filesRead(uint32_t index, uint32_t first, int16_t* dst, uint32_t max)
+{
+    return g_inService ? plug::imxFiles(plug::kFilesRead, index, first, dst, max, nullptr) : int32_t(PLUG_FILES_E_CONTEXT);
+}
+int32_t filesWaveRef(uint32_t, uint32_t, char*, uint32_t) { return g_inService ? int32_t(PLUG_FILES_E_NONE) : int32_t(PLUG_FILES_E_CONTEXT); }
+int32_t filesReadPath(const char* path, uint32_t first, int16_t* dst, uint32_t max)
+{
+    return g_inService ? plug::imxFiles(plug::kFilesReadPath, 0, first, dst, max, path) : int32_t(PLUG_FILES_E_CONTEXT);
+}
+int32_t filesNextPath(const char* path, char* out, uint32_t cap)
+{
+    return g_inService ? plug::imxFiles(plug::kFilesNext, 0, 0, out, cap, path) : int32_t(PLUG_FILES_E_CONTEXT);
+}
+const plug_ext_files kFiles = { sizeof(plug_ext_files), filesCount, filesName, filesRead, filesWaveRef, filesReadPath, filesNextPath };
+
+// The host the engines see: the loader's host with a query that also offers PLUG_EXT_FILES (the unit's host and the sim guest's answer nothing
+// for it). A copy that stays: an engine may keep the pointer
+const plug_host* g_hostIn;
+#if defined(PLATFORM_IMX) && !defined(UI_SHOT_HOST)
+__attribute__((section(".data.$RAM3"))) plug_host g_host;   // CPU only, with g_ctl out of the DTC
+#else
+plug_host g_host;
+#endif
+const void* hostQuery(uint32_t id)
+{
+    if (id == PLUG_EXT_FILES) return &kFiles;
+    return g_hostIn && g_hostIn->query ? g_hostIn->query(id) : nullptr;
+}
+}   // namespace
+
 int attach(int slot, uint32_t entryAddr, const plug_host* host)
 {
+    if (host && host->struct_size <= sizeof(plug_host) && host->query)
+    {
+        // the engines get the loader's host with the files query added (the same struct, level 2: PLUG_HOST_LEVEL)
+        g_hostIn = host;
+        std::memcpy(&g_host, host, host->struct_size);
+        g_host.query = hostQuery;
+        host = &g_host;
+    }
     if (!g_registry) return -1;
     if (slot < 0 || slot >= kSlots) return -2;
     detach(slot);
@@ -803,6 +1030,20 @@ int attach(int slot, uint32_t entryAddr, const plug_host* host)
     }
     registerSlot(slot);
     return x->type_id;
+}
+
+uint32_t service(int typeId, uint32_t part, const float* values, uint32_t count)
+{
+    uint32_t r = 0;
+    for (const SlotEngine& s : g_slots)
+        if (s.ext && s.typeId == typeId && PLUG_HAS(s.ext, plug_ext_synth, service) && s.ext->service)
+        {
+            g_inService = true;
+            r = s.ext->service(part, values, count);
+            g_inService = false;
+            break;
+        }
+    return r;
 }
 
 #if !defined(PLUS_SYNTH_HARNESS)

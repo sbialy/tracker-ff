@@ -29,6 +29,12 @@
 #if defined(FEATURE_PLUG_HOST) && defined(FEATURE_SYNTH_OPEN)   // synth engine plugins (MK66 bank), not the insert host
 #include "plug_host.h"
 #endif
+#if defined(PLATFORM_IMX)
+namespace plug
+{
+bool safeStart();   // synth-open/plug_host.cpp: safe start (Shift at power on), the IMX core has no synth-open include path
+}
+#endif
 #include "mtStructs.h"
 #if defined(PLATFORM_IMX)
 #include "cr_section_macros.h"
@@ -149,6 +155,7 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
 
     auto instruments = std::array<std::shared_ptr<polysynth::Instrument>, kSynthParts>{};
     ffSynthPatchFxBoot();
+    ffSynthAutoBoot(this);
     for (auto& part : parts)
     {
         int partIdx = std::distance(parts.begin(), &part);
@@ -200,6 +207,7 @@ bool Synth::loadPatch(int part, const char* name)
     if (patchStore->loadPatch(name, *parts[part].patch, true))
     {
         setPatch(part, std::move(parts[part].patch), name);
+        ffSynthAutoLoaded(this, part, name);
         return true;
     }
 
@@ -217,7 +225,10 @@ bool Synth::savePatch(int part, const char* name)
         parts[part].patchName = name;
     }
 
-    return patchStore->savePatch(parts[part].patchName, *parts[part].patch);
+    ffSynthAutoHold(this, part, true);
+    const bool saved = patchStore->savePatch(parts[part].patchName, *parts[part].patch);
+    ffSynthAutoSaved(this, part, saved, parts[part].patchName);
+    return saved;
 }
 
 bool Synth::savePatch(int part)
@@ -247,6 +258,7 @@ void Synth::initPatch(int part)
 #else
     savePatchToWorkspace(part);
 #endif
+    ffSynthInitPatchSaved(part);
 }
 
 bool Synth::savePatchToWorkspace(int part)
@@ -265,9 +277,15 @@ bool Synth::savePatchToWorkspace(int part)
     }
 #if defined(FEATURE_SYNTH_PATCHFX)
     // the open slot's file (<P>.patch for slot 0, <P>-n.patch otherwise) with the open slot's own values, not a Patch FX slot's
+    ffSynthAutoHold(this, part, true); // the file and the bank row get the bases, not the values a slot drives
     restorePatchFx(part);
     patchStoreWorkspace->savePatch(slotFileName(part, s_bank[part].current), *parts[part].patch);
     patchBankStoreLive(part, s_bank[part].current);
+    ffSynthAutoSlotSaved(this, part);
+    if (parts[part].patchDirty && s_bank[part].current == 0)
+    {
+        s_bank[part].zeroInit = 0; // edits of slot 0 are in its file: it is worth a backup
+    }
 #else
     patchStoreWorkspace->savePatch(fmt::format("{}", part), *parts[part].patch);
 #endif
@@ -327,6 +345,7 @@ bool Synth::loadPatchFromWorkspace(int part, std::optional<std::string> override
 #include "Synth_open_bank.inc"
 
 #include "Synth_patchfx_imx.inc"
+#include "Synth_auto_imx.inc"
 
 bool Synth::saveDirtyWorkspacePatches()
 {
@@ -472,6 +491,7 @@ void Synth::setPatch(int part, std::shared_ptr<polysynth::Patch> patch, std::str
     parts[part].patch = std::move(patch);
     s_bank[part].live = raw;
     s_bank[part].applied = -1; // a new patch holds no other slot's values
+    s_bank[part].zeroInit = 0; // initPatch sets it again once the Init is saved
     ENABLE_AUDIO_INTERRUPTS();
     forgetVary();
 #else
@@ -667,6 +687,10 @@ bool Synth::attachCardEngine([[maybe_unused]] int part, int stored)
         return ui >= 0 && list.at(ui).attached;
     }
 #if defined(PLATFORM_IMX)
+    if (plug::safeStart())
+    {
+        return false;   // safe start (Shift at power on): no plugin loads, the engines of the card included, as on the original
+    }
     const int32_t type = list.at(ui).typeId;
     int file = -1;
     for (int i = 0; i < s_cardEngines; i++)
@@ -757,6 +781,31 @@ bool Synth::plugChordPara(int part, uint8_t chord)
 void Synth::plugNoteChord(int part, uint8_t note, uint8_t chord, int8_t strum)
 {
     polysynth::plugimx::noteChord(part, note, chord, strum);
+}
+
+bool Synth::plugTable(int part, int semis, float gain)
+{
+    if (!plugPart(part))
+    {
+        return false;
+    }
+    polysynth::plugimx::partTable(part, float(semis), gain);
+    return true;
+}
+
+bool Synth::plugTape(int part, bool start, uint32_t frames)
+{
+    if (!plugPart(part))
+    {
+        return false;
+    }
+    polysynth::plugimx::partTape(part, start, frames);
+    return true;
+}
+
+bool Synth::plugPartActive(int part) const
+{
+    return plugPart(part) && polysynth::plugimx::partActive(part);
 }
 
 bool Synth::plugPart(int part) const

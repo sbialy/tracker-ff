@@ -93,7 +93,7 @@ int macroPickCount(const polysynth::Patch& patch)
     int n = 0;
     for ([[maybe_unused]] const auto& p : params)
     {
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || (defined(FEATURE_PLUG_HOST) && defined(PLATFORM_IMX))   // the wave file rows, MK66 and IMX (PLUG_EXT_FILES)
         if (polysynth::open::waveFileRowHidden(p.displayName.c_str(), p.isEnum, float(p.minValue), float(p.maxValue))) continue;
 #endif
         n++;
@@ -108,7 +108,7 @@ int macroPickId(const polysynth::Patch& patch, int entry)
     int n = 0;
     for (int i = 0; i < int(params.size()); i++)
     {
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || (defined(FEATURE_PLUG_HOST) && defined(PLATFORM_IMX))   // the wave file rows, MK66 and IMX (PLUG_EXT_FILES)
         if (polysynth::open::waveFileRowHidden(params[i].displayName.c_str(), params[i].isEnum, float(params[i].minValue), float(params[i].maxValue))) continue;
 #endif
         if (++n == entry) return i;
@@ -123,7 +123,7 @@ int macroPickEntry(const polysynth::Patch& patch, int id)
     int n = 0;
     for (int i = 0; i < int(params.size()); i++)
     {
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || (defined(FEATURE_PLUG_HOST) && defined(PLATFORM_IMX))   // the wave file rows, MK66 and IMX (PLUG_EXT_FILES)
         if (polysynth::open::waveFileRowHidden(params[i].displayName.c_str(), params[i].isEnum, float(params[i].minValue), float(params[i].maxValue)))
         {
             if (i == id) return 0;
@@ -1844,7 +1844,7 @@ void cInstrumentEditor::showSynthPatchSectionParam(bool refreshList)
                 const auto paramIdx = element.id;
                 const auto& param = metadata.params[paramIdx];
 
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || (defined(FEATURE_PLUG_HOST) && defined(PLATFORM_IMX))   // the wave file rows, MK66 and IMX (PLUG_EXT_FILES)
                 // a wave file parameter while /Waves holds no wave: no row, the cursor never lands on it
                 if (polysynth::open::waveFileRowHidden(param.displayName.c_str(), param.isEnum, float(param.minValue), float(param.maxValue)))
                 {
