@@ -6,7 +6,17 @@
 #ifdef UISHOT_PLUS
 #include "../../../platforms/imx/source/UartMidiImpl.h"
 #include "../../../platforms/imx/source/UsbMidiImpl.h"
+namespace imxheap { void onAdvance(uint32_t nowMs, bool mainLoop); }   // host_imxheap.cpp: the malloc guard arms, the stall watchdog's heartbeat
 #endif
+static int g_nestedAdvance;   // > 0 inside stall() and Platform::delay(): time goes on inside a call, not a main loop pass
+static void imxBeat(uint32_t nowMs)
+{
+#ifdef UISHOT_PLUS
+    imxheap::onAdvance(nowMs, g_nestedAdvance == 0);
+#else
+    (void)nowMs;
+#endif
+}
 
 #include "ConfigManager.h"
 #if __has_include("PowerOffGuard.h")
@@ -150,6 +160,7 @@ void advance(uint32_t ms)
     }
     systick_millis_count = g_nowMs;   // the firmware's systick follows the virtual clock (rate limits such as the 50 ms of the synth service)
     audioTick();                      // SIM_AUDIO=1 only (host_simcard.cpp)
+    imxBeat(g_nowMs);
 }
 
 void bootModel()
@@ -172,17 +183,18 @@ void bootModel()
 }
 
 void resetCommand() { mcuReset("reset", false); }
-void stall(uint32_t ms) { advance(ms); }   // the main loop blocked in a call: time and SysTick go on, no main loop pass
+void stall(uint32_t ms) { g_nestedAdvance++; advance(ms); g_nestedAdvance--; }   // the main loop blocked in a call: time and SysTick go on, no main loop pass
 #else
 void advance(uint32_t ms)
 {
     g_nowMs += ms;
     systick_millis_count = g_nowMs;
     audioTick();   // SIM_AUDIO=1 only (host_simcard.cpp)
+    imxBeat(g_nowMs);
 }
 void bootModel() {}
 void resetCommand() { printf("mcu reset: no model in this tree\n"); }
-void stall(uint32_t ms) { advance(ms); }
+void stall(uint32_t ms) { g_nestedAdvance++; advance(ms); g_nestedAdvance--; }
 #endif
 void syncSystick() { systick_millis_count = g_nowMs; }
 void setHeld(int idx, bool on) { if (idx >= 0 && idx < 64) g_held[idx] = on; }
@@ -210,7 +222,7 @@ class HTimer : public Timer
         const uint32_t pulseUs = ::g_pulseCostUs ? (hostSeqTimerTicks() - ::g_pulseBaseTicks) * ::g_pulseCostUs / 96u : 0u;
         return g_nowMs * 1000u + ::g_usbExtraUs + pulseUs;
     }
-    void delay(int ms) override { advance(uint32_t(ms)); }
+    void delay(int ms) override { g_nestedAdvance++; advance(uint32_t(ms)); g_nestedAdvance--; }
     uint32_t clockCycles() override { return g_nowMs * 180000u; }
     uint32_t clockCyclesPerUs() override { return 180; }
 };

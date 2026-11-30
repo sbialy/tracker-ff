@@ -30,6 +30,7 @@
 #include "PolySynth/config.h"
 
 #include <algorithm>
+#include <cxxabi.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -211,6 +212,91 @@ void heapHook(uc_engine* uc, uint64_t, uint32_t, void*)
     if (u > g_heap.peak) g_heap.peak = u;
 }
 
+// The IMX heap model (host_imxheap.cpp): the guest's _malloc_r, _free_r, _realloc_r and _malloc_usable_size_r are served from the ONE
+// model heap the core's allocations use too, as the closed lib shares the image's DTCM heap. The model keeps the unit's addresses, the
+// guest's blocks live at gbase + (model address - model start), gbase = the guest's `end` (8 aligned, as the unit's _pvHeapStart)
+}   // namespace
+namespace imxheap
+{
+bool on();
+uint32_t alloc(size_t size, bool guest);
+void release(uint32_t p, bool guest);
+uint32_t realloc(uint32_t p, size_t size, uint32_t* copyBytes);
+uint32_t usableSize(uint32_t p);
+void onNull(size_t size, const std::string& caller);
+uint32_t start();
+uint32_t limit();
+}
+namespace
+{
+struct GuestMap { uint32_t gbase = 0, mbase = 0; const std::map<std::string, uint32_t>* sym = nullptr; };
+GuestMap g_gm;
+uint32_t toGuest(uint32_t a) { return a ? a - g_gm.mbase + g_gm.gbase : 0; }
+uint32_t toModel(uint32_t a) { return a ? a - g_gm.gbase + g_gm.mbase : 0; }
+std::string guestCaller(uc_engine* uc)
+{
+    uint32_t lr = 0;
+    uc_reg_read(uc, UC_ARM_REG_LR, &lr);
+    lr &= ~1u;
+    std::string best = "?";
+    uint32_t ba = 0;
+    for (const auto& kv : *g_gm.sym)
+        if ((kv.second & ~1u) <= lr && (kv.second & ~1u) >= ba && kv.first.rfind("$", 0) != 0) { ba = kv.second & ~1u; best = kv.first; }
+    int st = 0;
+    char* d = abi::__cxa_demangle(best.c_str(), nullptr, nullptr, &st);
+    std::string nm = st == 0 && d ? d : best;
+    free(d);
+    const size_t paren = nm.find('(');
+    if (paren != std::string::npos) nm.resize(paren);
+    char b[32];
+    snprintf(b, sizeof b, " (guest lr 0x%08x)", lr);
+    return "libPolySynth " + nm + b;
+}
+void guestReturn(uc_engine* uc, uint32_t r0)
+{
+    uint32_t lr = 0;
+    uc_reg_write(uc, UC_ARM_REG_R0, &r0);
+    uc_reg_read(uc, UC_ARM_REG_LR, &lr);
+    uc_reg_write(uc, UC_ARM_REG_PC, &lr);
+}
+void gMalloc(uc_engine* uc, uint64_t, uint32_t, void*)
+{
+    uint32_t n = 0;
+    uc_reg_read(uc, UC_ARM_REG_R1, &n);
+    const uint32_t a = imxheap::alloc(n, true);
+    if (!a) imxheap::onNull(n, guestCaller(uc));
+    guestReturn(uc, toGuest(a));
+}
+void gFree(uc_engine* uc, uint64_t, uint32_t, void*)
+{
+    uint32_t p = 0;
+    uc_reg_read(uc, UC_ARM_REG_R1, &p);
+    imxheap::release(toModel(p), true);
+    guestReturn(uc, 0);
+}
+void gRealloc(uc_engine* uc, uint64_t, uint32_t, void*)
+{
+    uint32_t p = 0, n = 0, copy = 0;
+    uc_reg_read(uc, UC_ARM_REG_R1, &p);
+    uc_reg_read(uc, UC_ARM_REG_R2, &n);
+    const uint32_t q = imxheap::realloc(toModel(p), n, &copy);
+    if (!q && n) imxheap::onNull(n, guestCaller(uc));
+    if (q && copy && q != toModel(p))
+    {
+        std::vector<uint8_t> tmp(copy);
+        uc_mem_read(uc, p, tmp.data(), copy);
+        uc_mem_write(uc, toGuest(q), tmp.data(), copy);
+        imxheap::release(toModel(p), true);
+    }
+    guestReturn(uc, toGuest(q));
+}
+void gUsable(uc_engine* uc, uint64_t, uint32_t, void*)
+{
+    uint32_t p = 0;
+    uc_reg_read(uc, UC_ARM_REG_R1, &p);
+    guestReturn(uc, imxheap::usableSize(toModel(p)));
+}
+
 // h2_files_trap: one PLUG_EXT_FILES request of an engine's service (harness.cpp plug::imxFiles), served by the unit's own plug::imxFiles over the sim card
 struct FilesReq { uint32_t op, a, b, n; int32_t ret; };
 void filesHook(uc_engine*, uint64_t, uint32_t, void* user)
@@ -283,7 +369,24 @@ Guest* guest()
     uc_hook_add(g->uc, &hh, UC_HOOK_CODE, reinterpret_cast<void*>(fsHook), g, trap, trap);
     {
         auto e = g->sym.find("end"), b = g->sym.find("heap_end.0"), fl = g->sym.find("__malloc_free_list"), m = g->sym.find("_malloc_r");
-        if (e != g->sym.end() && b != g->sym.end() && fl != g->sym.end() && m != g->sym.end())
+        if (imxheap::on() && e != g->sym.end())
+        {
+            const char* fns[4] = { "_malloc_r", "_free_r", "_realloc_r", "_malloc_usable_size_r" };
+            void* cbs[4] = { reinterpret_cast<void*>(gMalloc), reinterpret_cast<void*>(gFree), reinterpret_cast<void*>(gRealloc), reinterpret_cast<void*>(gUsable) };
+            g_gm.mbase = imxheap::start();
+            g_gm.gbase = ((e->second + 7) & ~7u) + (g_gm.mbase & 7u);
+            g_gm.sym = &g->sym;
+            for (int i = 0; i < 4; i++)
+            {
+                auto it = g->sym.find(fns[i]);
+                if (it == g->sym.end()) { fprintf(stderr, "plusproxy: the guest has no %s, the IMX heap model cannot serve it\n", fns[i]); abort(); }
+                uc_hook hk;
+                const uint64_t ad = it->second & ~1u;
+                uc_hook_add(g->uc, &hk, UC_HOOK_CODE, cbs[i], nullptr, ad, ad);
+            }
+            if (g_gm.gbase + (imxheap::limit() - imxheap::start()) >= kRam + kRamSize - (1u << 20)) { fprintf(stderr, "plusproxy: no room for the heap model in the guest\n"); abort(); }
+        }
+        else if (e != g->sym.end() && b != g->sym.end() && fl != g->sym.end() && m != g->sym.end())
         {
             g_heap.start = (e->second + 7) & ~7u;
             g_heap.brkSym = b->second;

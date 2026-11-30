@@ -4,7 +4,7 @@
 # these three texts are looked up in the strings of the sim binary (the same sources as the image):
 #   row 10  Tuning, Notes/period:  "synth tracks on plugin engines" present, "Applies to sample and synth tracks" gone
 #   row 21  Morph FX:              "Shift + Left or Right" present, "else slot 1." gone
-#   row 30  Tape FX:               "A synth track plays the note and ignores the Tape." present (Destination is Sample only on IMX)
+#   row 30  Tape FX:               "A part on a built-in engine plays the note and ignores the Tape." present, the old "A synth track" sentence gone
 # Default SIMs: the Tracker+ and the Mini sim of this tree.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,7 +18,7 @@ for A in "${SIMS[@]}"; do
     chk() { if eval "$2"; then echo "ok    $(basename "$(dirname "$A")") $1"; else echo "FAIL  $(basename "$(dirname "$A")") $1"; fails=$((fails+1)); fi; }
     chk "row 10 plugin engines"   'has "synth tracks on plugin engines" && ! has "Applies to sample and synth tracks"'
     chk "row 21 morph target"     'has "Shift + Left or Right, slot 1 until set" && ! has "the Patch FX in the other FX column, else slot 1."'
-    chk "row 30 tape destination" 'has "A synth track plays the note and ignores the Tape."'
+    chk "row 30 tape destination" 'has "A part on a built-in engine plays the note and ignores the Tape." && ! has "A synth track plays the note and ignores the Tape."'
     rm -f "$S"
 done
 [ "$fails" = 0 ] && echo "plus_texts: GREEN" || { echo "plus_texts: RED ($fails)"; exit 1; }

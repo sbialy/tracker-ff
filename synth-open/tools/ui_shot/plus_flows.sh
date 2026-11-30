@@ -47,6 +47,25 @@ stage_logos() {
     rm -rf "$LOGO_CARD_DIR"; mkdir -p "$LOGO_CARD_DIR/Plugins/Synth"
     cp "$LOGO_SRC/pluck.plg" "$LOGO_SRC/pluck.plgi" "$LOGO_SRC/alco.plg" "$LOGO_SRC/alco.plgi" "$LOGO_CARD_DIR/Plugins/Synth/" 2>/dev/null
 }
+# *_scrollplug flows (engine-scroll freeze, Round 4): a card with every engine plugin of LOGO_SRC (the release kit's .plg and .plgi, the pinned
+# Mini card has none), the flow's own order: line writes /Plugins/synth-order.txt
+SCROLL_CARD_DIR="${TMPDIR:-/tmp}/plus_flows_scroll.$$"
+stage_scroll() {
+    rm -rf "$SCROLL_CARD_DIR"; mkdir -p "$SCROLL_CARD_DIR/Plugins/Synth"
+    cp "$LOGO_SRC"/*.plg "$LOGO_SRC"/*.plgi "$SCROLL_CARD_DIR/Plugins/Synth/" 2>/dev/null
+    [ -s "$SCROLL_CARD_DIR/Plugins/Synth/phz.plg" ] && [ -s "$SCROLL_CARD_DIR/Plugins/Synth/ju6.plg" ] && [ -s "$SCROLL_CARD_DIR/Plugins/Synth/fm4.plg" ]
+}
+# every other flow (KIT=1, the default): a card with the release kit's Plugins/Synth (LOGO_SRC .plg and .plgi, without chip.plg: the IMX image
+# refuses it, package_release.sh --imx leaves it out), so the flows meet the unit's heap with the card engines loaded (the IMX heap model of
+# host_imxheap.cpp ends a run that freezes the unit with a FREEZE line, printed with the FAIL). KIT=0: no card, replay.ts installs the pinned set
+KIT_CARD_DIR="${TMPDIR:-/tmp}/plus_flows_kit.$$"
+stage_kit() {
+    [ -s "$KIT_CARD_DIR/Plugins/Synth/phz.plg" ] && return 0
+    rm -rf "$KIT_CARD_DIR"; mkdir -p "$KIT_CARD_DIR/Plugins/Synth"
+    cp "$LOGO_SRC"/*.plg "$LOGO_SRC"/*.plgi "$KIT_CARD_DIR/Plugins/Synth/" 2>/dev/null
+    rm -f "$KIT_CARD_DIR/Plugins/Synth/chip.plg" "$KIT_CARD_DIR/Plugins/Synth/chip.plgi"
+    [ -s "$KIT_CARD_DIR/Plugins/Synth/phz.plg" ]
+}
 # *_wave* flows (parity R4 rows 7 and 20): the logo card plus /Waves with three small wave files (two cycles of 600 frames, 16 bit mono, names that sort
 # a_very_long_wave_file_name_zz < alpha < zeta). WAVES=0 stages the card without /Waves (the rows must stay hidden)
 WAVE_CARD_DIR="${TMPDIR:-/tmp}/plus_flows_waves.$$"
@@ -289,6 +308,9 @@ for m in $MS; do
                 stage_waves $w || { printf 'FAIL  %s %s (no pluck/alco .plg + .plgi in %s)\n' "$m" "$(basename "$f")" "$LOGO_SRC"; fails=$((fails+1)); continue; }
                 trace=UISHOT_TRACE_SYNTHVIEW; extra=(--card "$WAVE_CARD_DIR")
                 case "$(basename "$f")" in *_waves.flow|*_nowaves.flow|*_macrowave.flow) trace=UISHOT_TRACE_SYNTHTEXT;; esac;;
+            *_scrollplug.flow)
+                stage_scroll || { printf 'FAIL  %s %s (no phz/ju6/fm4 .plg in %s)\n' "$m" "$(basename "$f")" "$LOGO_SRC"; fails=$((fails+1)); continue; }
+                extra=(--card "$SCROLL_CARD_DIR");;
             *_missing.flow|*_strumq.flow) trace=UISHOT_TRACE_PARITY;;
             *_splaycfg.flow) trace=UISHOT_TRACE_PARITY; rm -rf "$SPLAY_CARD"; mkdir -p "$SPLAY_CARD/Features"; printf 'synthplay 1\nbend 7\n' > "$SPLAY_CARD/Features/synthplay.cfg"; extra=(--card "$SPLAY_CARD" --wav "${TMPDIR:-/tmp}/plus_flows_partauto.$$.wav");;
             *_develop.flow) trace=UISHOT_TRACE_PARITY; rm -rf "$DEV_CARD"; mkdir -p "$DEV_CARD"; : > "$DEV_CARD/.develop"; extra=(--card "$DEV_CARD");;
@@ -349,6 +371,10 @@ for m in $MS; do
                 printf '%s\n' 'pat 28000 progin 1 1' 'pat 28500 ptcfg 0' 'pat 29000 progin 1 0' 'pat 29500 ptcfg 0'; } > "$poke";;
             *_partauto.flow) printf '%s\n' 'pat 7000 partauto 0 0 40' 'pat 7000 partauto 0 2 30' 'pat 9000 partauto 0 0 off' 'pat 9000 partauto 0 2 off' > "$poke";;
         esac
+        if [ "${KIT:-1}" = 1 ] && [ ${#extra[@]} = 0 ]; then
+            stage_kit || { printf 'FAIL  %s %s (no kit .plg in %s)\n' "$m" "$(basename "$f")" "$LOGO_SRC"; fails=$((fails+1)); continue; }
+            extra=(--card "$KIT_CARD_DIR")
+        fi
         if [ "$m" = mini ] && ! mini_keys_ok "$f"; then printf 'FAIL  %s %s\n' "$m" "$(basename "$f")"; fails=$((fails+1)); continue; fi
         # a replay that dies on the console's own 60 s "_advance" timeout (a loaded host, load 20+ while other suites run) is run once more, any
         # other failure (a failed expect, a crash, a trace that poke_ok refuses) is red at once, and so is a second timeout (IMX round 4)
@@ -362,15 +388,17 @@ for m in $MS; do
         # the sim can still append its last poke line (a page closing at the end of the replay) after replay.ts returns: wait until the
         # file holds still for 300 ms, 3 s at most, before poke_ok reads it (mini_only_ab failed 1 run in 4 on the missing close line)
         if [ -n "$poke" ]; then
-            prev=-1; for _ in $(seq 10); do cur=$(wc -c < "$poke.out" 2>/dev/null || echo 0); [ "$cur" = "$prev" ] && break; prev=$cur; sleep 0.3; done
+            prev=-1; for _ in $(seq 10); do cur=$({ wc -c < "$poke.out"; } 2>/dev/null || echo 0); [ "$cur" = "$prev" ] && break; prev=$cur; sleep 0.3; done
         fi
+        [ -z "${KEEP_LOG:-}" ] || cp "${TMPDIR:-/tmp}/plus_flows.$$.log" "$KEEP_LOG/$m-$(basename "$f" .flow).log" 2>/dev/null   # KEEP_LOG=DIR: keep every replay log
         [ -z "${KEEP_POKE:-}" ] || [ -z "$poke" ] || cp "$poke.out" "$KEEP_POKE/$m-$(basename "$f" .flow).out" 2>/dev/null   # KEEP_POKE=DIR: keep every poke read
         if [ $rc = 0 ] && { [ -z "$poke" ] || poke_ok "$(basename "$f")" "$poke.out"; }; then
             printf 'ok    %s %s\n' "$m" "$(basename "$f")"
         else
-            tail -5 "${TMPDIR:-/tmp}/plus_flows.$$.log"; printf 'FAIL  %s %s\n' "$m" "$(basename "$f")"; fails=$((fails+1))
+            tail -5 "${TMPDIR:-/tmp}/plus_flows.$$.log"; grep -m1 '^FREEZE: ' "${TMPDIR:-/tmp}/plus_flows.$$.log" | sed 's/^/        /'
+            printf 'FAIL  %s %s\n' "$m" "$(basename "$f")"; fails=$((fails+1))
         fi
     done
 done
-rm -rf "$WAVE_CARD_DIR" "${TMPDIR:-/tmp}/plus_flows_partauto.$$.wav" "${TMPDIR:-/tmp}/plus_flows.$$.log" "$INS_CARD" "$LOGO_CARD_DIR" "$ORDER_CARD" "$SPLAY_CARD" "$DEV_CARD" "${TMPDIR:-/tmp}/plus_flows_poke.$$" "${TMPDIR:-/tmp}/plus_flows_poke.$$.out"
+rm -rf "$WAVE_CARD_DIR" "${TMPDIR:-/tmp}/plus_flows_partauto.$$.wav" "${TMPDIR:-/tmp}/plus_flows.$$.log" "$INS_CARD" "$LOGO_CARD_DIR" "$SCROLL_CARD_DIR" "$KIT_CARD_DIR" "$ORDER_CARD" "$SPLAY_CARD" "$DEV_CARD" "${TMPDIR:-/tmp}/plus_flows_poke.$$" "${TMPDIR:-/tmp}/plus_flows_poke.$$.out"
 [ "$fails" = 0 ] && echo "plus_flows: GREEN" || { echo "plus_flows: RED ($fails)"; exit 1; }

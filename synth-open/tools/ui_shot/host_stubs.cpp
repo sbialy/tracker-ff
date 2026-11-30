@@ -45,7 +45,8 @@ extern "C" unsigned f_stat(const char* path, void*)
 
 // ---- Profiler.cpp (stack watermark and CPU meter of the device)
 Profiler* Profiler::instance = nullptr;
-void Profiler::init() {}
+void hostHeapProfilerInit();   // host_heapmodel.cpp: the heap shape Profiler::init leaves on the unit (IMX heap model only)
+void Profiler::init() { hostHeapProfilerInit(); }
 long hostHeapFreeBytes();   // host_heapmodel.cpp: free bytes of the device heap model, -1 when it is off
 size_t Profiler::freeRamBytes() { const long f = hostHeapFreeBytes(); return f >= 0 ? size_t(f) : 40000; }
 size_t Profiler::maxStackBytes() { return 3000; }

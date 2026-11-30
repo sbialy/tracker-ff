@@ -361,20 +361,14 @@ const char* const fxDescriptions[FX_COUNT] = {
     "1/8-8/8: Pass N of 8\n"
     "P01-P16: Pass N of 16",
     // Sequencer::strFxConsts::enFxType::FX_TYPE_TAPE,
-    "Destination: "
-#ifdef PLATFORM_IMX
-    "Sample" // Tracker+ and Mini (parity round 1, row 30): a synth step plays its note and the Tape is ignored
-#else
-    "Sample, Synth"
-#endif
-    " \n\nTape stop and tape start in one FX. Values 1-64 (W) slow the track down like a tape that is stopped:"
+    "Destination: Sample, Synth \n\nTape stop and tape start in one FX. Values 1-64 (W) slow the track down like a tape that is stopped:"
     " the pitch falls to a crawl and the sound fades out. Values 65-128 (Z) start the note like a tape that is switched on: it spins up from a standstill."
     "\n"
     "\n"
     "The run length is in quarters of a step (64 less than the value for a start): 4 is one step, 1 a quarter step, 64 sixteen steps. A stop on a step with a"
     " note runs down at once, on an empty step it stops what still sounds. A start needs a note."
 #ifdef PLATFORM_IMX
-    " A synth track plays the note and ignores the Tape."
+    " A part on a built-in engine plays the note and ignores the Tape."
 #endif
     ,
     // Sequencer::strFxConsts::enFxType::FX_TYPE_SNAP,
@@ -390,13 +384,21 @@ const char* const fxDescriptions[FX_COUNT] = {
     " of the instrument), on an empty step it starts on the note that sounds."
     "\n"
     "\n"
-    "1-16: the table, 0: stop the table of the track. Synth tracks take the transpose, the volume and the Panning, Send and CC A-F FX of a row.",
+    "1-16: the table, 0: stop the table of the track. Synth tracks take the transpose, the volume and the Panning, Send and CC A-F FX of a row."
+#ifdef PLATFORM_IMX
+    " A part on a built-in engine takes the transpose up to 2 semitones and not the volume."
+#endif
+    ,
     // Sequencer::strFxConsts::enFxType::FX_TYPE_NNA,
     "Destination: Synth \n\nNew note action of the note on this step: what happens to this note when the next note starts on the track, instead of the"
     " New note setting of the part (Synth page). Only this note, the other steps keep the setting of the part."
     "\n"
     "\n"
-    "0: Release, 1: Continue (the note keeps sounding until the newest note of the track ends), 2: Cut, 3: Fade. Does nothing on sample and MIDI tracks.",
+    "0: Release, 1: Continue (the note keeps sounding until the newest note of the track ends), 2: Cut, 3: Fade. Does nothing on sample and MIDI tracks."
+#ifdef PLATFORM_IMX
+    " A part on a built-in engine always keeps Release."
+#endif
+    ,
     // Sequencer::strFxConsts::enFxType::FX_TYPE_BREAK_PATTERN,
     "Destination: Pattern \n\n"
     "Breaks current pattern playback and jumps to the next pattern.",

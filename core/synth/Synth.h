@@ -312,7 +312,7 @@ class Synth
     // Synth Automation on Tracker+ and Mini (Synth_auto_imx.inc): the engine param and macro destinations of the slots (partAuto.h) through
     // the stock patch API, the slots in .patch field 64 as on the original Tracker. Main thread except autoDrive (audio interrupt).
     // Defined in the Tracker+ and Mini build only (FEATURE_PART_AUTO without FEATURE_SYNTH_OPEN), called through the Synth_ff.inc hooks.
-    static void autoDrive(int part, const partauto::Drive& d);
+    static bool autoDrive(int part, const partauto::Drive& d);
     void autoHold(int part, bool hold);                        // a save of the part's patch is on: the bases are in the patch
     int autoDestinations(int part, int16_t* out, int max);     // the picker codes in the original Tracker's order, the count
     const char* autoDestName(int part, int code);              // param display name, macro display name or part destination name

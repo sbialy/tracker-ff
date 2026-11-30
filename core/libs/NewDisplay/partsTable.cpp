@@ -143,9 +143,12 @@ void cPartsTable::glyphs(int x, int y, int font, const char* s, int align)
     if (align == 1) x -= textWidth(font, s) / 2;
     else if (align == 2) x -= textWidth(font, s);
     const int h = fonts[font].handle;
+    if (lastHandle != h) { w(BITMAP_HANDLE(h)); lastHandle = h; }   // as string2Bitmaps: bind the font, do not rely on VERTEX2II alone
     for (; *s; s++)
     {
         const uint8_t c = (uint8_t)*s & 127;
+        if (fonts[font].data[c] == 0)
+            continue;   // an empty glyph, as string2Bitmaps skips it
         if (x >= 0 && y >= 0 && x < 512 && y < 512)
         {   // taken as changing the handle and cell state too (String2Bitmaps does the same)
             w(VERTEX2II(x, y, h, c));
@@ -185,6 +188,10 @@ void cPartsTable::update()
     words = 0;
     lastCell = lastHandle = -1;
     if (d == nullptr) return;
+    // as string2Bitmaps (displayControls.cpp): own graphics context, alpha and blend set here, not inherited from an earlier control
+    w(SAVE_CONTEXT());
+    w(COLOR_A(255));
+    w(BLEND_FUNC(SRC_ALPHA, ONE_MINUS_SRC_ALPHA));
     w(COLOR_RGB(0x0A, 0x0A, 0x0A));
     w(LINE_WIDTH(16));
     w(BEGIN(RECTS));
@@ -305,6 +312,7 @@ void cPartsTable::update()
     }
     w(END());
     songMap();
+    w(RESTORE_CONTEXT());
 }
 
 // cells. Changed (light), repeat (dark), drop (outline), off (dot), End (a rule)
@@ -378,6 +386,10 @@ void cPartsTable::numbers()
     char b[10];
     // what is left of the budget once the marks (selection, cursor, playing line: kMarksWords at most) are kept aside
     const int budget = kWordBudget - kMarksWords;
+    lastCell = lastHandle = -1;   // a new stage is a new context: glyphs() must bind the font again, not trust the last stage cache
+    w(SAVE_CONTEXT());
+    w(COLOR_A(255));
+    w(BLEND_FUNC(SRC_ALPHA, ONE_MINUS_SRC_ALPHA));
     w(BEGIN(BITMAPS));
     for (int pass = 0; pass < 2; pass++)
     {
@@ -415,6 +427,7 @@ void cPartsTable::numbers()
         if (d->dropped) break;
     }
     w(END());
+    w(RESTORE_CONTEXT());
 }
 
 // selection, cursor, playing marks and the progress line

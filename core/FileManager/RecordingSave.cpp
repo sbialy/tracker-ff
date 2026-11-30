@@ -9,6 +9,9 @@
 #include "polyassert.h"
 #include "polyrequire.h"
 #include <new>
+#if defined(PLATFORM_IMX)
+#include "../synth/imx_scratch.h" // the SDRAM scratch of the main loop (Tracker+ and Mini)
+#endif
 
 static char recordedFileName[SAMPLE_NAME_SIZE + 1];
 
@@ -106,8 +109,18 @@ bool RecordingSave::updateSave()
         }
         else if (sdCardFileSaveContext.soundAddress.size() == 2)
         {
+#if defined(PLATFORM_IMX)
+            // Tracker+ and Mini: the 2,048 B block in the SDRAM scratch for this call, not a heap block per 512 samples (a failed
+            // new spins in the IMX malloc guard). The heap only if the scratch is held, which no main loop path does during a save
+            static_assert(kBlockLength * 2 * sizeof(int16_t) <= imxscratch::kFileBytes, "a stereo block fits the file region");
+            imxscratch::Lease lease(imxscratch::kFile);
+            int16_t* const interleavedBuffer =
+              lease.get() ? reinterpret_cast<int16_t*>(lease.get())
+                          : new (std::nothrow) int16_t[blockSize / sizeof(int16_t)];
+#else
             int16_t* const interleavedBuffer =
               new (std::nothrow) int16_t[blockSize / sizeof(int16_t)];
+#endif
             if (interleavedBuffer == nullptr)
             {
                 // short heap: close the file (the wav is incomplete) and fail the save, nothing writes through null
@@ -130,7 +143,14 @@ bool RecordingSave::updateSave()
 
             fileSystem->writeFile(interleavedBuffer, blockSize, sdCardFileSaveContext.file);
 
+#if defined(PLATFORM_IMX)
+            if (!lease.get())
+            {
+                delete[] interleavedBuffer;
+            }
+#else
             delete[] interleavedBuffer;
+#endif
         }
 
         sdCardFileSaveContext.savedSoundData += blockLength;

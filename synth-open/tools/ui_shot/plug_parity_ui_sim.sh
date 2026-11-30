@@ -27,6 +27,9 @@
 #   U11 ALCO, the table with degree 2 at 150 cents: key 62 == key 63 of 24 notes per octave (both 61.5 semitones), bit equal, not with degree 2 at 200 cents
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# one sim run per row: 240 s was a load time out under the parallel suite (poly-int-final-gates: all 17 rows pass alone, the orphan run lost
+# M1 to M6 to "pickmodel did not pass" at load 200+), 600 s leaves the margin, a real hang still ends the row
+PP_TIMEOUT="${PP_TIMEOUT:-600}"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 PRODUCT="${PRODUCT:-plus}"
 PLG_DIR="${PLG_DIR:?PLG_DIR=<dir with ju6.plg and alco.plg>}"
@@ -56,7 +59,7 @@ row() { if [ "$2" = 0 ]; then echo "PASS $1"; pass=$((pass + 1)); else echo "FAI
 run() {
   rm -rf "$W/card_$1"; cp -R "$W/card" "$W/card_$1"
   local s="wait 500; instr 64; tap Params; wait 1500; pickmodel $2; wait 300; tap Pattern; wait 300; $3; wait 300; setstep 0 0 $4; audio 1; wav $W/$1.wav; tap Play; wait 800; tap Play; wait 400; wav off"
-  (cd "$W" && UISHOT_POKE="$W/poke_$1" ASAN_OPTIONS=detect_leaks=0 timeout 240 "$BIN" "$W/card_$1" "$s" > "$W/$1.log" 2>&1)
+  (cd "$W" && UISHOT_POKE="$W/poke_$1" ASAN_OPTIONS=detect_leaks=0 timeout "$PP_TIMEOUT" "$BIN" "$W/card_$1" "$s" > "$W/$1.log" 2>&1)
   grep -q "^pickmodel $2 ok" "$W/$1.log" || echo "  $1: pickmodel $2 did not pass ($W/$1.log)"
 }
 same() { [ -s "$W/$1.wav" ] && cmp -s "$W/$1.wav" "$W/$2.wav"; }
@@ -95,7 +98,7 @@ V4="poke voicecount 0 4; poke synthparam 0 Amp_Sustain 1"
 run2() {   # run2 NAME ENGINE "PRE" "SETSTEPS": like run with any number of steps, plays 1.2 s
   rm -rf "$W/card_$1"; cp -R "$W/card" "$W/card_$1"
   local s="wait 500; instr 64; tap Params; wait 1500; pickmodel $2; wait 300; tap Pattern; wait 300; $3; wait 300; $4; audio 1; wav $W/$1.wav; tap Play; wait 1200; tap Play; wait 400; wav off"
-  (cd "$W" && UISHOT_POKE="$W/poke_$1" ASAN_OPTIONS=detect_leaks=0 timeout 240 "$BIN" "$W/card_$1" "$s" > "$W/$1.log" 2>&1)
+  (cd "$W" && UISHOT_POKE="$W/poke_$1" ASAN_OPTIONS=detect_leaks=0 timeout "$PP_TIMEOUT" "$BIN" "$W/card_$1" "$s" > "$W/$1.log" 2>&1)
   grep -q "^pickmodel $2 ok" "$W/$1.log" || echo "  $1: pickmodel $2 did not pass ($W/$1.log)"
 }
 TWO="setstep 0 0 60 64 0 0 0 0; setstep 0 4 64 64 0 0 0 0"
@@ -135,7 +138,7 @@ case "$PRODUCT" in mini) ENTER="hold Menu; tap Up; tap Left; unhold Menu; wait 8
 run3() {   # run3 NAME ENGINE "SCRIPT": the engine on part 1, the Synth play page open with the MPE zone on
   rm -rf "$W/card_$1"; cp -R "$W/card" "$W/card_$1"
   local s="wait 500; instr 64; audio 1; tap Params; wait 1500; pickmodel $2; wait 300; tap Pattern; wait 300; $ENTER; poke synthset 14 15; $3"
-  (cd "$W" && UISHOT_POKE="$W/poke_$1" ASAN_OPTIONS=detect_leaks=0 timeout 240 "$BIN" "$W/card_$1" "$s" > "$W/$1.log" 2>&1)
+  (cd "$W" && UISHOT_POKE="$W/poke_$1" ASAN_OPTIONS=detect_leaks=0 timeout "$PP_TIMEOUT" "$BIN" "$W/card_$1" "$s" > "$W/$1.log" 2>&1)
   grep -q "^pickmodel $2 ok" "$W/$1.log" || echo "  $1: pickmodel $2 did not pass ($W/$1.log)"
 }
 pm() { grep '^plugmpe 0' "$W/poke_$1.out" | sed -n "$2p" | cut -d' ' -f3-; }
@@ -175,7 +178,7 @@ mkws() {   # NAME "mtff text": the plugin card with a saved default project whos
 }
 run4() {   # run4 NAME KEY: ALCO on part 1 of the card NAME (mkws), one step of KEY
   local s="wait 500; instr 64; tap Params; wait 1500; pickmodel ALCO; wait 300; tap Pattern; wait 300; setstep 0 0 $2 64 0 0 0 0; audio 1; wav $W/$1.wav; tap Play; wait 600; tap Play; wait 300; wav off"
-  (cd "$W" && UISHOT_POKE="$W/poke_$1" ASAN_OPTIONS=detect_leaks=0 timeout 240 "$BIN" "$W/card_$1" "$s" > "$W/$1.log" 2>&1)
+  (cd "$W" && UISHOT_POKE="$W/poke_$1" ASAN_OPTIONS=detect_leaks=0 timeout "$PP_TIMEOUT" "$BIN" "$W/card_$1" "$s" > "$W/$1.log" 2>&1)
 }
 mkws s_scl 'tffproj 1\ntune.n 12\ntune.file q.scl\ntune.cents 100000 150000 300000 400000 500000 600000 700000 800000 900000 1000000 1100000\n' &
 mkws s_scl2 'tffproj 1\ntune.n 12\ntune.file w.scl\ntune.cents 100000 200000 300000 400000 500000 600000 700000 800000 900000 1000000 1100000\n' &

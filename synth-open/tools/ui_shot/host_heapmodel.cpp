@@ -34,6 +34,7 @@
 #ifndef HEAPMODEL_ASAN
 #define HEAPMODEL_ASAN 0
 #endif
+#include <cxxabi.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <execinfo.h>
@@ -57,6 +58,18 @@
 #endif
 #endif
 
+namespace imxheap   // host_imxheap.cpp: the Tracker+ / Mini heap (PLATFORM=IMX sims, off in the original's sim)
+{
+std::string firmwareBacktrace(int skip);
+bool on();
+size_t charge(size_t size);
+uint32_t alloc(size_t size, bool guest);
+void release(uint32_t p, bool guest);
+void onNull(size_t size, const std::string& caller);
+int report(char* out, size_t n);
+uint32_t freeBytes();
+}
+
 namespace
 {
 constexpr size_t kHdr = 8;
@@ -73,7 +86,7 @@ struct Chunk   // in band, the way nano keeps it: size of the whole chunk, then 
 
 struct Model
 {
-    bool on = false, ready = false, arena = false;
+    bool on = false, ready = false, arena = false, imx = false;
     alignas(16) uint8_t heap[kMaxHeap];
     size_t heapBytes = 0;
     uint32_t freeHead = 0xffffffffu;
@@ -291,9 +304,15 @@ Model& model()
         // on by default in the original's sim (UISHOT_HEAP=host for the unlimited system heap), never under ASan (it owns operator new) and
         // not in the Tracker+ sim (the model is the MK66 heap)
         const char* e = getenv("UISHOT_HEAP");
-#if HEAPMODEL_ASAN || defined(UISHOT_PLUS)
+#if HEAPMODEL_ASAN
         m.on = false;
         (void)e;
+#elif defined(UISHOT_PLUS)
+        // the Tracker+ / Mini sims: the IMX heap of host_imxheap.cpp (UISHOT_HEAP=host turns it off)
+        (void)e;
+        m.on = false;
+        m.imx = imxheap::on();
+        if (m.imx) loadSyms(m);
 #else
         m.on = !e || !strcmp(e, "device");
 #endif
@@ -330,9 +349,12 @@ Model& model()
     return *g_m;
 }
 
+void* allocateImx(Model& m, size_t size);
+
 void* allocate(size_t size)
 {
     Model& m = model();
+    if (m.imx && !t_in) return allocateImx(m, size);
     if (!m.on || t_in)
     {
         void* p = malloc(size ? size : 1);
@@ -417,13 +439,93 @@ void* allocate(size_t size)
     t_in = false;
     return result;
 }
+// the IMX sims: a counted block takes its unit size in the IMX heap model (host_imxheap.cpp), the host keeps a shadow block of its own size.
+// A null is the image's malloc guard: imxheap::onNull ends the run with the FREEZE verdict once the guard is armed
+void* allocateImx(Model& m, size_t size)
+{
+    t_in = true;
+    const char* site = "?";
+    void* result = nullptr;
+    if (m.haveSyms && hostCaller(m, &site))
+    {
+        result = malloc(size ? size : 1);
+    }
+    else
+    {
+        std::lock_guard<std::mutex> lock(m.mu);
+        const size_t charged = imxheap::charge(size);
+        const uint32_t a = imxheap::alloc(charged, false);
+        if (!a)
+        {
+            imxheap::onNull(charged, imxheap::firmwareBacktrace(2));
+        }
+        else
+        {
+            result = malloc(size ? size : 1);
+            sideTable()[result] = {reinterpret_cast<void*>(uintptr_t(a)), site, charged};
+        }
+    }
+    t_in = false;
+    return result;
+}
 }   // namespace
+
+// the firmware frames of the current stack (host_symtab.txt F entries, demangled), innermost first: the caller line of a FREEZE verdict
+std::string imxheap::firmwareBacktrace(int skip)
+{
+    void* fr[40];
+    const int n = backtrace(fr, 40);
+    static const intptr_t slide = _dyld_get_image_vmaddr_slide(0);
+    std::string out;
+    int shown = 0;
+    for (int i = skip; i < n && shown < 8; i++)
+    {
+        const SymEnt* e = symAt(uintptr_t(fr[i]) - uintptr_t(slide));
+        if (!e || e->host)
+            continue;
+        if (!strncmp(e->name, "_Zn", 3))
+            continue;   // operator new
+        int st = 0;
+        char* d = abi::__cxa_demangle(e->name, nullptr, nullptr, &st);
+        std::string nm = st == 0 && d ? d : e->name;
+        free(d);
+        const size_t paren = nm.find('(');
+        if (paren != std::string::npos)
+            nm.resize(paren);
+        if (nm.rfind("tlb_", 0) == 0)
+            break;   // past main: libunicorn's static symbols, not firmware
+        if (!out.empty())
+            out += " < ";
+        out += nm;
+        shown++;
+        if (nm == "TrackerImpl::update")
+            break;   // the main loop pass, the driver below it is the host's
+    }
+    return out.empty() ? std::string("(no firmware frame)") : out;
+}
 
 static void release(void* p)
 {
     if (!p)
         return;
     Model& m = model();
+    if (m.imx && !t_in)
+    {
+        t_in = true;
+        {
+            std::lock_guard<std::mutex> lock(m.mu);
+            auto& t = sideTable();
+            auto it = t.find(p);
+            if (it != t.end())
+            {
+                imxheap::release(uint32_t(reinterpret_cast<uintptr_t>(it->second.mod)), false);
+                t.erase(it);
+            }
+        }
+        t_in = false;
+        free(p);
+        return;
+    }
     if (m.on && !t_in)
     {
         t_in = true;
@@ -478,10 +580,41 @@ void operatorNewArenaStats(uint32_t* o)
 #endif
 }
 
+// Profiler::init of the unit (core/source/Profiler.cpp:44): mallocs 4096 B blocks until the heap refuses, halves the size down to 16, then
+// frees everything in reverse. That grows the sbrk break to the limit and leaves one big hole (Renode: sbrk 138,748 room 4, largest 69,648 at
+// the first main loop slice). The host stub of Profiler::init calls this so the sim heap has the same shape when the guard arms. The reserve(128)
+// of the vector is one 512 B block of the unit heap, taken first and released last (shrink_to_fit).
+void hostHeapProfilerInit()
+{
+#if defined(UISHOT_PLUS)
+    Model& m = model();
+    if (!m.imx)
+        return;
+    const uint32_t vec = imxheap::alloc(128 * 4, false);
+    std::vector<uint32_t> blocks;
+    size_t allocSize = 4096;
+    do
+    {
+        const uint32_t p = imxheap::alloc(allocSize, false);
+        if (p)
+            blocks.push_back(p);
+        else
+            allocSize /= 2;
+    } while (allocSize > 16);
+    for (auto it = blocks.rbegin(); it != blocks.rend(); ++it)
+        imxheap::release(*it, false);
+    imxheap::release(vec, false);
+#endif
+}
+
 // mallinfo().fordblks of the unit: free bytes of the heap (Profiler::freeRamBytes). -1: the model is off
 long hostHeapFreeBytes()
 {
     Model& m = model();
+#if defined(UISHOT_PLUS)
+    if (m.imx)
+        return long(imxheap::freeBytes());
+#endif
     if (!m.on)
         return -1;
     std::lock_guard<std::mutex> lock(m.mu);
@@ -492,6 +625,10 @@ long hostHeapFreeBytes()
 int hostHeapReport(char* out, size_t n)
 {
     Model& m = model();
+#if defined(UISHOT_PLUS)
+    if (m.imx)
+        return imxheap::report(out, n);
+#endif
     if (!m.on)
         return snprintf(out, n, "model=off");
     std::lock_guard<std::mutex> lock(m.mu);
@@ -509,7 +646,7 @@ int hostHeapReport(char* out, size_t n)
 int hostHeapSites(char* out, size_t n)
 {
     Model& m = model();
-    if (!m.on)
+    if (!m.on && !m.imx)
         return snprintf(out, n, "model=off");
     std::lock_guard<std::mutex> lock(m.mu);
     int w = 0;
@@ -526,7 +663,7 @@ int hostHeapSites(char* out, size_t n)
     for (auto& kv : by)
         v.push_back({kv.second.second, kv.first + " n=" + std::to_string(kv.second.first)});
     std::sort(v.rbegin(), v.rend());
-    for (size_t i = 0; i < v.size() && i < 14 && size_t(w) + 200 < n; i++)
+    for (size_t i = 0; i < v.size() && i < (m.imx ? 30 : 14) && size_t(w) + 200 < n; i++)
         w += snprintf(out + w, n - size_t(w), "%zu:%s|", v[i].first, v[i].second.substr(0, 150).c_str());
     }
     t_in = false;

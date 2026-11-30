@@ -22,6 +22,7 @@
 #include <cstring>
 #include <new>
 #include <string>
+#include <type_traits>
 
 namespace polysynth
 {
@@ -32,7 +33,6 @@ namespace
 static_assert(kAudioBufferSize == int(ot::audio::kBlock), "one lib block is one engine block");
 constexpr uint32_t kLayout = PLUG_SYNTH_LAYOUT(sizeof(ot::audio::SynthVoice), sizeof(ot::audio::SynthParams),
                                                sizeof(ot::audio::SynthNote), sizeof(ot::audio::SynthSlotScratch));
-constexpr int kStatesPerSlot = 3;   // one per synth part that plays the engine (kSynthParts)
 
 // What one instrument (part) of the engine shares between its voices: the parameters and the slot scratch of the OpenTracker
 // interface. Keyed by the instrument's patch (the voices of one instrument share it), made at the first voice call of that patch
@@ -53,7 +53,6 @@ struct SlotEngine
     uint32_t gen = 0;   // bumped by every detach: a voice or a type of an earlier engine in this slot plays nothing
     int typeId = -1;
     void* work = nullptr;
-    PartState* states[kStatesPerSlot] = {};
     float tempo = 0.f;
     // PLUG_EXT_CHORD (paraphony): the engine's Chord, Chord Mode and Strum parameters (-1 none) and the last value of its Chord enum
     int8_t chord = -1, mode = -1, strum = -1;
@@ -156,24 +155,60 @@ __attribute__((section(".data.$RAM3"))) PlugVoice* g_voiceList[24];
 PlugVoice* g_voiceList[24];
 #endif
 
+// The part states sit in a static pool, never on the heap: stateFor runs in the audio interrupt (onMidiEvent from the sequencer tick,
+// renderVoiceAudio), where a malloc can cut into one the main loop is inside (newlib nano has no lock) and a failed one spins in the
+// malloc guard. One state per synth part plus one for a patch that still sounds while its part has a new one. A state belongs to a
+// slot, the slot's engine generation and a patch. A new key takes a free state or one that no live voice plays (keyHeld)
+constexpr int kStates = kParts + 1;
+struct StateKey
+{
+    const Patch* patch;
+    uint32_t gen;
+    uint8_t slot;   // slot + 1, 0: free
+};
+struct StatePool
+{
+    StateKey key[kStates];
+    alignas(PartState) unsigned char mem[kStates][sizeof(PartState)];
+    uint32_t refused;   // new keys that found every state held (the voice stays silent), read by a debugger or a Renode row
+};
+static_assert(std::is_trivially_destructible_v<PartState>, "a state is reused in place");
+#if defined(PLATFORM_IMX) && !defined(UI_SHOT_HOST)
+// SRAM_OC, CPU only (zeroed .bss: every key free at boot), 4 x 1,096 B
+__attribute__((section(".bss.$RAM3"))) StatePool g_pool;
+#else
+StatePool g_pool;
+#endif
+
+PartState* statePtr(int i) { return std::launder(reinterpret_cast<PartState*>(g_pool.mem[i])); }
+bool keyHeld(int i);   // a live voice plays the key (after PlugVoice)
+
 PartState* stateFor(SlotEngine& s, const Patch* patch)
 {
-    for (auto* st : s.states)
-        if (st && st->patch == patch) return st;
-    for (auto*& st : s.states)
-        if (!st || !st->patch)
-        {
-            if (!st) st = new (std::nothrow) PartState();
-            if (!st) return nullptr;
-            *st = PartState{};
-            st->patch = patch;
-            st->params.engine = s.typeId;
-            st->params.count = int(std::min<uint32_t>(s.ext->param_count, uint32_t(ot::audio::kSynthParamMax)));
-            for (int i = 0; i < st->params.count; i++) st->params.end[i] = st->params.start[i] = s.ext->params[i].def;
-            if (s.ext->slot_reset) s.ext->slot_reset(&st->scratch);
-            return st;
-        }
-    return s.states[0];   // more instruments than parts: share the first (never on the unit, 3 parts)
+    const uint8_t tag = uint8_t(&s - g_slots + 1);
+    for (int i = 0; i < kStates; i++)
+    {
+        const StateKey& k = g_pool.key[i];
+        if (k.slot == tag && k.gen == s.gen && k.patch == patch) return statePtr(i);
+    }
+    int pick = -1;
+    for (int i = 0; i < kStates && pick < 0; i++)
+        if (!g_pool.key[i].slot) pick = i;
+    for (int i = 0; i < kStates && pick < 0; i++)
+        if (!keyHeld(i)) pick = i;
+    if (pick < 0)
+    {
+        g_pool.refused++;
+        return nullptr;
+    }
+    g_pool.key[pick] = StateKey{ patch, s.gen, tag };
+    PartState* st = new (g_pool.mem[pick]) PartState{};   // placement in the pool, no allocation
+    st->patch = patch;
+    st->params.engine = s.typeId;
+    st->params.count = int(std::min<uint32_t>(s.ext->param_count, uint32_t(ot::audio::kSynthParamMax)));
+    for (int i = 0; i < st->params.count; i++) st->params.end[i] = st->params.start[i] = s.ext->params[i].def;
+    if (s.ext->slot_reset) s.ext->slot_reset(&st->scratch);
+    return st;
 }
 
 class PlugVoice final : public InstrumentVoice
@@ -438,6 +473,8 @@ class PlugVoice final : public InstrumentVoice
     }
 
     bool isActive() override { return on && engine(); }
+    // keyHeld: this voice plays the state of the key (its slot, the slot's generation, its patch)
+    bool holds(const StateKey& k) const { return k.slot == slot + 1 && k.gen == gen && getPatch() == k.patch; }
     // partActive: a voice of the part that is on, a releasing one included (the same test as isActive)
     bool sounds(int p) const { return on && engine() && int(part) == p; }
     bool handlesNote(note_t n) override { return on && v.gate && note == n; }
@@ -540,6 +577,14 @@ class PlugVoice final : public InstrumentVoice
 #if defined(PLUS_SYNTH_HARNESS)
 PlugVoice* PlugVoice::h_voices[32];
 #endif
+
+// The voices are made and destroyed by the lib with audio off (Synth::setVoiceCount), so the audio interrupt may walk the list
+bool keyHeld(int i)
+{
+    for (const PlugVoice* v : g_voiceList)
+        if (v && v->holds(g_pool.key[i])) return true;
+    return false;
+}
 
 void PlugVoice::tapeAdvance(int p)
 {
@@ -807,11 +852,8 @@ void detach(int slot)
     s.last = 0;
     ::operator delete(s.work);
     s.work = nullptr;
-    for (auto*& st : s.states)
-    {
-        delete st;
-        st = nullptr;
-    }
+    for (StateKey& k : g_pool.key)
+        if (k.slot == uint8_t(&s - g_slots + 1)) k = StateKey{};
 }
 
 int slotType(int slot) { return slot >= 0 && slot < kSlots ? g_slots[slot].typeId : -1; }

@@ -22,6 +22,10 @@
 #ifdef FEATURE_SYNTH_OPEN
 #include "mainLoopScratch.h"
 #include <type_traits>
+#elif defined(PLATFORM_IMX)
+#include "../synth/imx_scratch.h" // the SDRAM scratch of the main loop (Tracker+ and Mini)
+#include <memory>
+#include <type_traits>
 #endif
 
 void WorkspaceProjectLoad::update()
@@ -261,6 +265,29 @@ void WorkspaceProjectLoad::loadProjectFileFromWorkspace()
                     sizeof(strProjectFile) <= kMainLoopScratchSize,
                   "the project file image must fit the main-loop scratch");
     strProjectFile* fileManagerProjectBuffer = new (g_mainLoopScratch) strProjectFile;
+#elif defined(PLATFORM_IMX)
+    // Tracker+ and Mini: the 2.3 KB file image in the SDRAM scratch (file region) for this call, not the DTCM heap, where a failed new
+    // spins in the malloc guard. loadFileToMemory and loadProjectFileFormFileStruct take no other scratch use. The heap only if the
+    // region is held, which no main loop path does here
+    static_assert(std::is_trivially_destructible<strProjectFile>::value && sizeof(strProjectFile) <= imxscratch::kFileBytes,
+                  "the project file image must fit the file region");
+    imxscratch::Lease lease(imxscratch::kFile);
+    std::unique_ptr<strProjectFile> heapImage;
+    strProjectFile* fileManagerProjectBuffer = nullptr;
+    if (lease.get())
+    {
+        fileManagerProjectBuffer = new (lease.get()) strProjectFile{};
+    }
+    else
+    {
+        heapImage.reset(new (std::nothrow) strProjectFile{});
+        fileManagerProjectBuffer = heapImage.get();
+    }
+    if (fileManagerProjectBuffer == nullptr)
+    {
+        stopOperationWithError(fmLoadError);
+        return;
+    }
 #else
     // operator new is a plain malloc on the MK66 and returns null on a short heap
     strProjectFile* fileManagerProjectBuffer = new (std::nothrow) strProjectFile{};
@@ -299,7 +326,7 @@ void WorkspaceProjectLoad::loadProjectFileFromWorkspace()
         stopOperationWithError(fmLoadError);
     }
 
-#ifndef FEATURE_SYNTH_OPEN
+#if !defined(FEATURE_SYNTH_OPEN) && !defined(PLATFORM_IMX)
     delete fileManagerProjectBuffer;
 #endif
 }

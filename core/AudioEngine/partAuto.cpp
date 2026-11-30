@@ -28,7 +28,7 @@ inline Full& fullAt(int part, int k)
 {
     return *std::launder(reinterpret_cast<Full*>(s_fullRaw[part][k]));
 }
-uint8_t s_drove[kStoreParts];      // some engine param or macro slot ran last block (an empty Drive lets the synth put the bases back)
+uint8_t s_drove[kStoreParts];      // some engine param or macro slot ran last block or a let-go value settles (an empty Drive puts the bases back)
 // The run state is raw zero bytes in .bss, not a ModState array: ModState has non-zero default member initialisers (rng), so the object
 // would sit in .data and 240 B of it pushed the Mini .data + .dmabuffers end across a 0x800 boundary, which moved .bss up by 2,032 B (the
 // aligned(2048) qh_buffer of the USB driver pins .bss to 0x800). clearSlots builds every state in place (placement new, then modReset
@@ -208,11 +208,12 @@ AUDIO_CORE_RAM void tick(int part, float bpm)
             d.add[i] += state(part, k).out;
         }
     }
+    bool settling = false;
     if (g_drive && (d.nParam || d.macroMask || s_drove[part]))
     {
-        g_drive(part, d);   // an empty Drive after a driving block puts the bases back
+        settling = g_drive(part, d);   // an empty Drive after a driving block puts the bases back
     }
-    s_drove[part] = uint8_t(d.nParam || d.macroMask);
+    s_drove[part] = uint8_t(d.nParam || d.macroMask || settling);
     for (int n = 0; n < kParts; n++)
     {
         if (driven & (1u << n))

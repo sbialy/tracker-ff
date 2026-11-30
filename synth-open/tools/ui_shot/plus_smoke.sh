@@ -65,8 +65,19 @@ if [ "$nso" = 0 ] && grep -q 'polysynth::Synth::createSynth' <<<"$syms" && ! gre
     && ! grep -q 'uishot_plus_block' <<<"$syms"; then ok "stock synth stack: no FEATURE_SYNTH_OPEN in the DEFS, no open stack, host polysynth:: proxy linked"
 else bad "stock synth stack: $nso compile lines with FEATURE_SYNTH_OPEN, or the open stack / host_plussynth.cpp is linked"; fi
 
+# KIT=1 (the default): a run's card that has no /Plugins/Synth gets the release kit's synth plugins (KIT_SYNTH, default the OG emu card's
+# Plugins/Synth, without chip.plg: the IMX image refuses it), so the runs meet the unit's heap with the card engines (host_imxheap.cpp). The
+# Missing part runs (miss*) keep their empty card: engine 7 must stay missing. KIT=0: every card as the step lays it out
+KIT_SYNTH="${KIT_SYNTH:-$HOME/prj/poly/build/emu/current/card/Plugins/Synth}"
+kit_card() {   # kit_card NAME DIR
+    [ "${KIT:-1}" = 1 ] && [ ! -d "$2/Plugins/Synth" ] && [ -s "$KIT_SYNTH/phz.plg" ] || return 0
+    case "$1" in miss*) return 0;; esac
+    mkdir -p "$2/Plugins/Synth" && cp "$KIT_SYNTH"/*.plg "$KIT_SYNTH"/*.plgi "$2/Plugins/Synth/" 2>/dev/null
+    rm -f "$2/Plugins/Synth/chip.plg" "$2/Plugins/Synth/chip.plgi"
+}
 run() {   # run NAME SCRIPT: a fresh card per run
     rm -rf "$WORK/$1"; mkdir -p "$WORK/$1"
+    kit_card "$1" "$WORK/$1"
     (cd "$WORK" && ASAN_OPTIONS=detect_leaks=0 timeout 240 "$BIN" "$WORK/$1" "$2" >"$WORK/$1.log" 2>&1)
 }
 peak() {   # peak WAV: the largest absolute sample (16 bit PCM), stdlib only
@@ -164,7 +175,7 @@ fi
 # 9 round 3: parameters, .patch files and stereo on the closed lib (the stock synth stack over host_plusproxy.cpp since round 5)
 H="$WORK/plus-synth"
 grun() {   # grun NAME CARD SCRIPT: a run with the parts on the closed lib, dump in guest_NAME, poke output in poke_NAME.out
-    rm -rf "$WORK/guest_$1"; mkdir -p "$WORK/guest_$1"
+    rm -rf "$WORK/guest_$1"; mkdir -p "$WORK/guest_$1"; kit_card "$1" "$WORK/$2"
     (cd "$WORK" && UISHOT_POKE="$WORK/poke_$1" UISHOT_PLUS_SYNTH="$H/harness.elf" UISHOT_PLUS_DUMP="$WORK/guest_$1" ASAN_OPTIONS=detect_leaks=0 \
         timeout 240 "$BIN" "$WORK/$2" "$3" >"$WORK/$1.log" 2>&1)
 }

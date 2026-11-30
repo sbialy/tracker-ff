@@ -174,6 +174,22 @@ static void synthVaryShowAmount();
 static void functSynthInitConfirm();
 static void functSynthInitCancel();
 
+#if defined(PLATFORM_IMX)
+#include "cr_section_macros.h"
+// Tracker+ and Mini: the value list of the line on screen in fixed SDRAM, not the heap. On IMX a failed new never returns null (the malloc
+// guard spins), and a list of up to 3.5 KB on every selection cut holes in the DTCM heap the plugin picks need. A list longer than
+// kValueListMax stays on the bar, as a full heap did. false: nothing to show (both pointers null)
+static constexpr int kValueListMax = 128;
+__NOINIT(EXTERNAL_RAM) static char s_valueListText[kValueListMax * cInstrumentEditor::kMaxSynthListStringLen];
+__NOINIT(EXTERNAL_RAM) static char* s_valueListNames[kValueListMax];
+static bool newValueList(char*& text, char**& names, int length, int stringLen)
+{
+    const bool fits = length > 0 && length <= kValueListMax && stringLen <= cInstrumentEditor::kMaxSynthListStringLen;
+    text = fits ? s_valueListText : nullptr;
+    names = fits ? s_valueListNames : nullptr;
+    return fits;
+}
+#else
 // The value list of the parameter or macro line on screen, replaced on every selection. On the MK66 operator new is malloc and returns
 // null on a full heap, so the nothrow form is the one whose result the compiler keeps checking. false: nothing is allocated (both
 // pointers null) and the caller shows the line without the list.
@@ -195,6 +211,7 @@ static bool newValueList(char*& text, char**& names, int length, int stringLen)
     names = nullptr;
     return false;
 }
+#endif
 
 void cInstrumentEditor::cleanPatchEditorResources()
 {
@@ -253,6 +270,10 @@ void cInstrumentEditor::cleanPatchEditorResources()
         sectionParamsIds = nullptr;
     }
 
+#if defined(PLATFORM_IMX)
+    paramValueListTextBuff = nullptr; // fixed storage (newValueList), nothing to free
+    paramValueListNames = nullptr;
+#else
     if (paramValueListTextBuff != nullptr)
     {
         delete[] paramValueListTextBuff;
@@ -264,6 +285,7 @@ void cInstrumentEditor::cleanPatchEditorResources()
         delete[] paramValueListNames;
         paramValueListNames = nullptr;
     }
+#endif
 }
 
 void cInstrumentEditor::setSynthPatchEditorScreenFunct()

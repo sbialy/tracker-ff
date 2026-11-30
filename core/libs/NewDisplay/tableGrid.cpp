@@ -87,9 +87,12 @@ void cTableGrid::glyphs(int x, int y, int font, const char* s, int align)
 {
     if (align == 1) x -= textWidth(font, s) / 2;
     const int h = fonts[font].handle;
+    if (lastHandle != h) { w(BITMAP_HANDLE(h)); lastHandle = h; }   // as string2Bitmaps: bind the font, do not rely on VERTEX2II alone
     for (; *s; s++)
     {
         const uint8_t c = (uint8_t)*s & 127;
+        if (fonts[font].data[c] == 0)
+            continue;   // an empty glyph, as string2Bitmaps skips it
         if (x >= 0 && y >= 0 && x < 512 && y < 512)
         {
             w(VERTEX2II(x, y, h, c));
@@ -109,6 +112,10 @@ void cTableGrid::update()
 {
     lastCell = lastHandle = -1;
     if (d == nullptr) return;
+    // as string2Bitmaps (displayControls.cpp): own graphics context, alpha and blend set here, not inherited from an earlier control
+    w(SAVE_CONTEXT());
+    w(COLOR_A(255));
+    w(BLEND_FUNC(SRC_ALPHA, ONE_MINUS_SRC_ALPHA));
     // background, the selected rows, the playing row, the cursor box
     const Pal pc = pal();
     w(LINE_WIDTH(16));
@@ -169,6 +176,7 @@ void cTableGrid::update()
         glyphs(posX + width / 2, kRowY + 7 * kRowPitch, kFontText, "No table on this instrument: F1 and the encoder bind one", 1);
 #endif
         w(END());
+        w(RESTORE_CONTEXT());
         return;
     }
     char b[4];
@@ -193,6 +201,7 @@ void cTableGrid::update()
     w((4UL << 24) | pc.dim);
     for (int c = 0; c < 4; c++) glyphs(kColX[c], kRowY - 16, kFontSmall, kColName[c], 0);
     w(END());
+    w(RESTORE_CONTEXT());
 }
 
 // Stage 2, the FX picker. Each stage is one coprocessor list, written in one SPI burst into the 4 KB command FIFO (display.cpp step1).
@@ -207,6 +216,9 @@ void cTableGrid::update2()
 // The FX picker over the grid: a panel of columns filled down, the selected entry as a white bar, its long name and a hint under it
 void cTableGrid::pick()
 {
+    w(SAVE_CONTEXT());
+    w(COLOR_A(255));
+    w(BLEND_FUNC(SRC_ALPHA, ONE_MINUS_SRC_ALPHA));
     const Pal pc = pal();
     constexpr int kX0 = 40, kX1 = 760, kY0 = 58, kPitchX = 178, kPitchY = 22, kListY = kY0 + 30;
     const int yEnd = kListY + kTablePickRows * kPitchY;
@@ -236,7 +248,12 @@ void cTableGrid::pick()
     w((4UL << 24) | pc.text);
     glyphs(kX0 + 12, yEnd + 8, kFontText, d->pickLong, 0);
     w((4UL << 24) | pc.dim);
+#ifdef TRACKER_MINI
+    glyphs(kX0 + 12, yEnd + 32, kFontSmall, "Arrows or + - to choose. Release the key to set. Delete: none", 0);
+#else
     glyphs(kX0 + 12, yEnd + 32, kFontSmall, "Arrows, encoder or pad to choose. Release the key to set. Delete: none", 0);
+#endif
     w(END());
+    w(RESTORE_CONTEXT());
 }
 #endif

@@ -89,7 +89,9 @@ struct Drive
     uint8_t macroMask;
     float macroAdd[polysynth::open::kModMacros];
 };
-using DriveFn = void (*)(int part, const Drive& d);   // audio interrupt (Synth_auto_imx.inc), also called with an empty Drive to let go
+// audio interrupt (Synth_auto_imx.inc), also called with an empty Drive to let go. True while a let-go value still settles: the next
+// block calls it again, with an empty Drive when no slot drives the part
+using DriveFn = bool (*)(int part, const Drive& d);
 inline DriveFn g_drive = nullptr;
 void clearSlots();                              // every slot Off, the run states reset
 // a note of the part went out to the stock synth (MidiAdapter): LFOs restart after silence, envelopes start, the last release gates off

@@ -21,6 +21,7 @@
 #include "synth_order.h"
 #else
 #include "../../../synth-open/synth_order.h" // the stock list's order (the IMX core has no synth-open include path)
+#include "../../synth/imx_scratch.h"              // the Model list's order file in the SDRAM scratch (Tracker+ and Mini)
 #include <memory>
 #include <new>
 #endif
@@ -228,8 +229,9 @@ static char* synthModelListNames[synthtypes::kMax];
 
 // Order and visibility (synth-open/synth_order.h, the MK66 rules): the engines the user did not hide in /Plugins/synth-order.txt in its
 // order, the hidden ones a part of the open project uses at the top. Positions in this view are "pos", positions in typeList() "ui".
-// The file is read when the list opens, the view stays (.bss, 1 KB), the parsed file is freed. The edit mode (Shift + F1, P12 round 6, the
-// MK66 keys and rules) holds the parsed file on the heap while it is on and writes every change at once.
+// The file is read when the list opens, the view stays (.bss, 1 KB), the parsed file is let go of. The edit mode (Shift + F1, P12 round 6, the
+// MK66 keys and rules) holds the parsed file while it is on and writes every change at once. The parsed file lives in the list region of
+// the SDRAM scratch (core/synth/imx_scratch.h), never on the heap: a failed heap block freezes the unit on IMX.
 constexpr const char* kSynthOrderPath = "/Plugins/synth-order.txt";
 constexpr int kSynthOrderTextMax = 4096;
 static synthorder::View synthView;
@@ -241,7 +243,8 @@ struct SynthOrderBuf
     char rows[synthtypes::kMax][12]; // the edit mode's row texts (a hidden engine with its "-")
     int cursor;                      // the edit mode's cursor row
 };
-static SynthOrderBuf* synthOrderEdit; // not null: the edit mode of the list is on (heap, synthListEditBegin / End)
+static_assert(sizeof(SynthOrderBuf) <= imxscratch::kListBytes && alignof(SynthOrderBuf) <= 8, "the order file fits the list region");
+static SynthOrderBuf* synthOrderEdit; // not null: the edit mode of the list is on (SDRAM scratch, synthListEditBegin / End)
 
 static int synthOrderNames(const char** names, bool* used)
 {
@@ -280,7 +283,9 @@ static void synthViewBuild()
         synthorder::buildView(synthOrderEdit->order, synthOrderEdit->entryUi, n, used, true, synthView);
         return;
     }
-    std::unique_ptr<SynthOrderBuf> b(new (std::nothrow) SynthOrderBuf);
+    // the list region of the SDRAM scratch (imx_scratch.h), not an 18,696 B heap block on every build of the view
+    imxscratch::Lease lease(imxscratch::kList);
+    SynthOrderBuf* const b = lease.get() ? new (lease.get()) SynthOrderBuf : nullptr;
     if (!b)
     {   // no room for the file: the list order
         synthView.n = 0;
@@ -601,7 +606,7 @@ static bool synthListEditHide(bool hide)
 // Shift + F1, F1, Left, Right or any other column button, Load or Edit Patch to leave). Every engine in the order of the file as a name,
 // a hidden one with a "-". Nothing is picked: Up / Down (round the ends) and the encoder (stops at the ends) move the cursor, Shift + Up /
 // Down move the engine under it, Delete hides it, Insert shows it. Every change is written to /Plugins/synth-order.txt at once. The parsed
-// file is held on the heap while the edit mode is on (synthOrderEdit), nothing in SDRAM or DTCM but its pointer.
+// file is held in the SDRAM scratch while the edit mode is on (synthOrderEdit), nothing in DTCM but its pointer.
 static void synthListReload(int pos)
 {
     IE->modelListData.length = fillSynthModelList();
@@ -636,15 +641,29 @@ static bool synthOrderSave()
     return false;
 }
 
+// The edit mode's file goes (no redraw): synthListEditEnd, or the scratch is needed by a pick or a scan after the screen was left
+static void synthListEditRevoke()
+{
+    if (synthOrderEdit)
+    {
+        synthOrderEdit = nullptr;
+        imxscratch::give(imxscratch::kList);
+    }
+}
+
 static void synthListEditBegin()
 {
     const int part = mtProject.values.lastUsedInstrument - SYNTH_INSTRUMENTS_START_IDX;
-    SynthOrderBuf* b = new (std::nothrow) SynthOrderBuf;
-    if (!b)
+    // held in the list region of the SDRAM scratch while the edit mode is on. A pick or a card scan that needs the bytes ends the edit
+    // mode first (synthListEditRevoke): neither runs on this screen while it is on, only after the screen is left with it on.
+    uint8_t* const mem = imxscratch::take(imxscratch::kList);
+    if (!mem)
     {
         mtPopups.show(0, "No memory for the list");
         return;
     }
+    imxscratch::setRevocable(imxscratch::kList, synthListEditRevoke);
+    SynthOrderBuf* b = new (mem) SynthOrderBuf;
     const char* names[synthtypes::kMax];
     bool used[synthtypes::kMax];
     const int n = synthOrderNames(names, used);
@@ -666,8 +685,7 @@ static void synthListEditEnd(bool redraw = true)
     {
         return;
     }
-    delete synthOrderEdit;
-    synthOrderEdit = nullptr;
+    synthListEditRevoke();
     if (!redraw)
     {
         return;

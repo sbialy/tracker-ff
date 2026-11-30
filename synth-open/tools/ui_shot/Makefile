@@ -317,6 +317,15 @@ $(OBJ)/plat/Keys.o: $(ROOT)/platforms/mk66/3rdparty/Buttons/Keys.cpp $(GEN)/.sta
 	@mkdir -p $(dir $@)
 	$(CXXC) $(CXXFLAGS) -I$(DEVTOOLS_HOST_STUBS) -I$(ROOT)/platforms/mk66/3rdparty/I2C -MMD -MP -c $< -o $@
 $(OBJ)/host/host_heapmodel.o: CXXFLAGS += -I$(ROOT)/platforms/mk66/3rdparty/teensy_core
+# PLATFORM=IMX: the heap model of host_imxheap.cpp takes the size of the image's heap from its linker script (`_HeapSize = 0x...;`), the
+# start comes from a map at run time (UISHOT_IMX_HEAP_MAP) or is 8 aligned. The master insert host's direct malloc / free (plug_host.cpp
+# hostAlloc) go to the same model through imx_heap_shim.h. The original's sim keeps 0 (model off)
+IMX_HEAP_BYTES := $(if $(PLUS_SIM),$(shell awk '/^[ \t]*_HeapSize[ \t]*=/{gsub(/[;[:space:]]/,""); split($$0,a,"="); print a[2]+0; exit}' $(ROOT)/platforms/imx/linker/linkerScript.ld 2>/dev/null),0)
+$(if $(and $(PLUS_SIM),$(filter 0,$(IMX_HEAP_BYTES)$(if $(IMX_HEAP_BYTES),,0))),$(error no _HeapSize in platforms/imx/linker/linkerScript.ld))
+$(OBJ)/host/host_imxheap.o: CXXFLAGS += -DUISHOT_IMX_HEAP_BYTES=$(IMX_HEAP_BYTES)
+ifeq ($(PLUS_SIM),1)
+$(OBJ)/so/plug_host.o: CXXFLAGS += -include $(HERE)/imx_heap_shim.h
+endif
 $(OBJ)/host/%.o: $(HERE)/%.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
 	$(CXXC) $(CXXFLAGS) -MMD -MP -c $< -o $@

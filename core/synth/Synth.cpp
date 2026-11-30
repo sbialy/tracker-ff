@@ -56,6 +56,9 @@ bool safeStart();   // synth-open/plug_host.cpp: safe start (Shift at power on),
 #include <memory>
 #include <new>
 #include <type_traits>
+#if defined(PLATFORM_IMX)
+#include "imx_scratch.h"
+#endif
 #if defined(PLATFORM_IMX) && defined(FEATURE_PLUG_HOST)
 #include "../../synth-open/plug_logo.h" // card logos of the plugin engines on the stock list (IMX port P7)
 #include "display.h"
@@ -588,8 +591,21 @@ struct SlotUse
     int32_t type = -1;
 };
 SlotUse s_slotUse[polysynth::plugimx::kSlots];
-// Bytes of a whole .plg read for a load: the slot (image + bss) plus header, manifest and rebase table
-constexpr uint32_t kPlugFileMax = plug::kImxSynthSlotBytes + 16384;
+// Bytes of a .plg a load reads: header, manifest, image and rebase table (the loader's tableEnd), a logo trailer past them is not needed.
+// An engine that fills the slot (image + bss 36,864 B) at ALCO's rebase density (426 words for a 32,036 B image) needs about 39 KB,
+// the largest one shipped (ALCO) 33,900 B. A larger file is refused by the loader (kRead), the part is Missing.
+constexpr uint32_t kPlugFileMax = imxscratch::kBytes;
+static_assert(kPlugFileMax > plug::kImxSynthSlotBytes + 2048, "room for a full slot, its header and its rebase table");
+// The .plg of a pick is read into this SDRAM buffer, no longer into a 53,248 B block of the heap. The heap (138,752 B of DTCM, shared
+// with the closed lib) is taken up to its limit at boot, and the engines' work memory and the lib's voices of each pick land in its
+// one big free block, so after a few picks of plugin engines no free block was that large any more. The IMX malloc then spins for
+// good (enableMallocCheck): the screen froze with the last "Init patch loaded" up while the Model list was scrolled (Reddit report,
+// Mini beta 3, reproduced on Renode). 40 KiB of the 45,440 B SDRAM left by the 1.4 rounds, sample memory unchanged. Main loop only
+// (attachCardEngine: a pick or a project load), one load at a time.
+// The card scan, the Model list order file and the field 64 slot file share it too (imx_scratch.h), none of them on the heap.
+__NOINIT(EXTERNAL_RAM) __attribute__((aligned(8))) uint8_t s_plugFile[kPlugFileMax];
+uint8_t s_scratchHeld;                                  // imxscratch::Use bits
+void (*s_scratchRevoke[4])();                           // per use bit: the holder lets go
 #endif
 
 // FileSystem for scanIndex (plug_index.h), as plug_host.cpp's ScanFs on the MK66
@@ -614,6 +630,54 @@ struct CardScanFs
 };
 }   // namespace
 
+#if defined(PLATFORM_IMX)
+namespace imxscratch
+{
+namespace
+{
+uint8_t overlaps(Use use)
+{
+    return use == kPick ? uint8_t(kPick | kList | kAuto | kFile) : uint8_t(use | kPick);
+}
+int bit(Use use)
+{
+    return use == kPick ? 0 : use == kList ? 1 : use == kAuto ? 2 : 3;
+}
+}   // namespace
+
+uint8_t* take(Use use)
+{
+    for (Use u : { kPick, kList, kAuto, kFile })
+    {
+        if ((s_scratchHeld & u) && (overlaps(use) & u) && s_scratchRevoke[bit(u)])
+        {
+            s_scratchRevoke[bit(u)](); // the edit mode of the Model list: ended, its file is read again next time
+        }
+    }
+    if (s_scratchHeld & overlaps(use))
+    {
+        return nullptr;
+    }
+    s_scratchHeld |= use;
+    return s_plugFile + (use == kAuto ? kAutoOff : use == kFile ? kFileOff : 0);
+}
+
+void give(Use use)
+{
+    s_scratchHeld &= uint8_t(~use);
+    s_scratchRevoke[bit(use)] = nullptr;
+}
+
+void setRevocable(Use use, void (*revoke)())
+{
+    s_scratchRevoke[bit(use)] = revoke;
+}
+}   // namespace imxscratch
+static_assert(imxscratch::kListBytes <= imxscratch::kAutoOff, "the list and the field 64 regions do not share bytes");
+static_assert(imxscratch::kFileOff + imxscratch::kFileBytes <= imxscratch::kAutoOff, "the file and the field 64 regions do not share bytes");
+static_assert(imxscratch::kAutoBytes >= polysynth::open::kPatchFileMax, "a whole patch file fits the field 64 region");
+#endif
+
 int Synth::scanCardEngines()
 {
     synthtypes::List& list = typeList();
@@ -629,11 +693,22 @@ int Synth::scanCardEngines()
         char names[plug::kScanMax * 40];
         char* nameList[plug::kScanMax];
     };
+#if defined(PLATFORM_IMX)
+    // In the shared SDRAM scratch, not the heap (18,624 B on every visit of the Model list and every project load)
+    static_assert(sizeof(ScanBuf) <= imxscratch::kListBytes && alignof(ScanBuf) <= 8, "the scan fits the list region");
+    imxscratch::Lease lease(imxscratch::kList);
+    if (!lease.get())
+    {
+        return 0;
+    }
+    ScanBuf* const b = new (lease.get()) ScanBuf;
+#else
     std::unique_ptr<ScanBuf> b(new (std::nothrow) ScanBuf);
     if (!b)
     {
         return 0;
     }
+#endif
     CardScanFs fs{ filesystem };
     plug::ScanStats st;
 #if defined(PLATFORM_IMX) && defined(FEATURE_PLUG_HOST)
@@ -723,7 +798,8 @@ bool Synth::attachCardEngine([[maybe_unused]] int part, int stored)
     {
         return false;
     }
-    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[kPlugFileMax]);
+    imxscratch::Lease lease(imxscratch::kPick);
+    uint8_t* const buf = lease.get();
     if (!buf)
     {
         return false;
@@ -735,7 +811,7 @@ bool Synth::attachCardEngine([[maybe_unused]] int part, int stored)
     {
         return false;
     }
-    const int n = int(filesystem->readFile(buf.get(), kPlugFileMax, f));
+    const int n = int(filesystem->readFile(buf, kPlugFileMax, f));
     filesystem->closeFile(f);
     if (n <= 0)
     {
@@ -748,7 +824,7 @@ bool Synth::attachCardEngine([[maybe_unused]] int part, int stored)
     }
     s_slotUse[slot] = SlotUse{};
     DISABLE_AUDIO_INTERRUPTS();
-    const int r = polysynth::plugimx::attachFile(slot, buf.get(), uint32_t(n));
+    const int r = polysynth::plugimx::attachFile(slot, buf, uint32_t(n));
     ENABLE_AUDIO_INTERRUPTS();
     if (r != type)
     {

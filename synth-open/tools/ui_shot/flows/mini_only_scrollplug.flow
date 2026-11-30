@@ -1,0 +1,76 @@
+# Engine-scroll freeze (Reddit report, Mini beta 3 video): the card holds the reporter's /Plugins/synth-order.txt (ACD FAT VAP WTFM PERC DIRT
+# JU6 PHZ FM4, the rest of the engines follow in list order) and every plugin engine of the release kit (replay.ts adds the emu card's
+# /Plugins/Synth). Synth 1 starts on WTFM, Down steps the Model list at the pace of the video (one row per 250 to 500 ms, sequencer
+# stopped): PERC, DIRT, JU6, PHZ, where the unit froze with "Init patch loaded" up. Then the whole list down to the last plugin engine and
+# back up to ACD three times (20 rows: 7 built in and 13 plugins, chip.plg is refused) (each step on IMX picks the engine at once, a plugin engine loads its .plg into a code slot) and back down to PHZ and FM4.
+# On the unit every plugin pick took a 53,248 B block of the DTCM heap and the IMX malloc spun for good once the heap had no block that
+# large (core/synth/Synth.cpp attachCardEngine, now an SDRAM buffer). The IMX sims model that heap (host_imxheap.cpp: the image's newlib 4.1
+# nano over the linker script's _HeapSize, shared with the closed lib), so on a tree with the heap block this flow ends with a FREEZE verdict
+# (exit 86, caller Synth::attachCardEngine) instead of passing. Renode rows of build/poly-engine-scroll-freeze (Round 4) are the unit reference.
+# Replay: plus_flows.sh mini
+title: Engine scroll over the plugin engines in the reporter's order (Mini)
+check: texts
+order: ACD, FAT, VAP, WTFM, PERC, DIRT, JU6, PHZ, FM4
+pause: 80ms
+
+wait 1500ms
+press Instr
+wait 400ms
+tap Up x3
+wait 300ms
+release Instr
+wait 600ms
+press Menu
+wait 400ms
+tap Right
+wait 300ms
+release Menu
+wait 1500ms
+expect text "Synth 1 (WTFM)"
+tap Down
+wait 300ms
+tap Down
+wait 450ms
+tap Down
+wait 300ms
+tap Down
+wait 1200ms
+expect text "Synth 1 (PHZ)"
+expect text "Init patch loaded"
+tap Up x7
+wait 500ms
+expect text "Synth 1 (ACD)"
+tap Down x10
+wait 300ms
+tap Down x9
+wait 500ms
+tap Up x10
+wait 300ms
+tap Up x9
+wait 500ms
+expect text "Synth 1 (ACD)"
+tap Down x10
+wait 300ms
+tap Down x9
+wait 500ms
+tap Up x10
+wait 300ms
+tap Up x9
+wait 500ms
+expect text "Synth 1 (ACD)"
+tap Down x10
+wait 300ms
+tap Down x9
+wait 500ms
+tap Up x10
+wait 300ms
+tap Up x9
+wait 500ms
+expect text "Synth 1 (ACD)"
+tap Down x7
+wait 1500ms
+expect text "Synth 1 (PHZ)"
+tap Down
+wait 1500ms
+expect text "Synth 1 (FM4)"
+expect text "New note"

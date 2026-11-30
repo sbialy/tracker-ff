@@ -21,16 +21,19 @@ using polysynth::open::ModType;
 
 // Per part, audio interrupt side: the params and macros the slots drive, their bases and the bits written last (a value that differs from
 // it was written by someone else and becomes the base)
+// A Drive names at most kModSlots params, and one more entry holds a let-go Note Track while it settles back to its base (one per engine)
+constexpr int kAutoEntries = kModSlots + 1;
+
 struct AutoDriveState
 {
     const polysynth::Patch* patch; // the patch the state belongs to: a load or an engine change replaces it, the state starts over
     uint8_t n;
     uint8_t hold;                  // a save is on: the bases are in the patch, nothing is driven
-    uint8_t macroMask;
-    int16_t id[kModSlots];
-    uint8_t unset[kModSlots];      // the base was the param default (no value): written back as none
-    float base[kModSlots];
-    uint32_t last[kModSlots];
+    uint8_t macroMask;             // driven last block, or let go and still settling to the knob
+    int16_t id[kAutoEntries];
+    uint8_t unset[kAutoEntries];   // the base was the param default (no value): written back as none
+    float base[kAutoEntries];
+    uint32_t last[kAutoEntries];
     uint32_t macroLast[kModMacros]; // the knob value written last
 };
 NOINIT_PLAIN(AutoDriveState);
@@ -81,6 +84,59 @@ inline uint32_t autoBits(float v)
 
 // The lib's macro knob range: unipolar 0..kMaxMacroValue, bipolar -kMaxMacroValue..kMaxMacroValue (the knob's -1..1 of the MK66)
 constexpr float kAutoMacroSpan = polysynth::Patch::kMaxMacroValue;
+
+// The closed lib's VAP and WTFM filters take a Note Track change at once (Cutoff they smooth). A drop in one block that lands the
+// tracked cutoff of a high note on the filter's low floor blows it up for tens of ms (peaks 20 times full scale on note 84, 240 on note
+// 96, S&H shape). The size of the drop alone does not decide it: a 3.0 drop at Cutoff 1280 is clean, a 1.0 drop at Cutoff 320 is not
+// quite. A Note Track of a built-in engine that a slot drives, a driven macro moves or a let-go puts back moves at most this much per
+// block, so a step takes up to 16 blocks (46 ms) over the -2..2 range, up and down alike
+constexpr float kAutoNoteTrackStep = 0.25f;
+
+// Param q of a built-in engine is the Note Track the slew covers (plugin engines are open code with their own clamps)
+inline bool autoSlewed(const Synth* s, int part, const polysynth::Patch::Metadata::Param& q)
+{
+    return !s->plugPart(part) && autoNameIs(q.displayName.c_str(), "Note Track");
+}
+
+inline float autoToward(float now, float v)
+{
+    return std::clamp(v, now - kAutoNoteTrackStep, now + kAutoNoteTrackStep);
+}
+
+// How far macro m moves the Note Track over its knob range, 0 if no modifier of the macro targets it (a user can add one in the macro
+// editor). A knob change of dv moves the Note Track by dv / kAutoMacroSpan times this
+float autoMacroNoteTrack(const Synth* s, int part, const polysynth::Patch::Metadata& md, int m)
+{
+    if (size_t(m) >= md.macros.size() || s->plugPart(part))
+    {
+        return 0.0f;
+    }
+    float span = 0.0f;
+    for (const auto& f : md.macros[size_t(m)].modifiers)
+    {
+        if (f.paramId && *f.paramId >= 0 && size_t(*f.paramId) < md.params.size())
+        {
+            const auto& q = md.params[size_t(*f.paramId)];
+            if (autoNameIs(q.displayName.c_str(), "Note Track"))
+            {
+                span += std::fabs(f.amount) * (float(q.maxValue) - float(q.minValue));
+            }
+        }
+    }
+    return span;
+}
+
+// The macro value to write this block on the way to want: a step that moves the Note Track by at most kAutoNoteTrackStep
+float autoMacroToward(const polysynth::Patch& p, int m, float span, float want)
+{
+    const auto held = p.getMacroValue(m);
+    if (span <= 0.0f || !held)
+    {
+        return want;
+    }
+    const float dv = kAutoNoteTrackStep / span * kAutoMacroSpan;
+    return std::clamp(want, *held - dv, *held + dv);
+}
 
 // Param i of the metadata may be driven: as the MK66 modEligible, a number with a range, never an enum or a switch, and named
 bool autoEligible(const polysynth::Patch::Metadata::Param& q)
@@ -363,13 +419,14 @@ std::string autoPatchPath(const char* folder, const std::string& name)
 }
 } // namespace
 
-// Audio interrupt: one block of the part's engine param and macro slots (partauto::tick)
-AUDIO_CORE_RAM_COLD void Synth::autoDrive(int part, const partauto::Drive& d)
+// Audio interrupt: one block of the part's engine param and macro slots (partauto::tick). True while a let-go Note Track or macro still
+// settles to its base: partauto::tick calls again next block
+AUDIO_CORE_RAM_COLD bool Synth::autoDrive(int part, const partauto::Drive& d)
 {
     Synth* const s = s_autoSynth;
     if (s == nullptr || part < 0 || part >= kSynthParts)
     {
-        return;
+        return false;
     }
     AutoDriveState& st = s_drive[part];
     polysynth::Patch* const p = s->parts[part].missing ? nullptr : s->parts[part].patch.get();
@@ -380,11 +437,12 @@ AUDIO_CORE_RAM_COLD void Synth::autoDrive(int part, const partauto::Drive& d)
     }
     if (p == nullptr || st.hold)
     {
-        return;
+        return false;
     }
+    bool settling = false;
     const auto& md = p->getMetadata();
     const int count = int(md.params.size());
-    // params the slots let go of: the base goes back unless someone else wrote the param meanwhile
+    // params the slots let go of: the base goes back unless someone else wrote the param meanwhile, a Note Track by the same slew
     for (int i = 0; i < st.n;)
     {
         bool still = false;
@@ -398,6 +456,17 @@ AUDIO_CORE_RAM_COLD void Synth::autoDrive(int part, const partauto::Drive& d)
         const auto cur = p->getParamValue(st.id[i]);
         if (cur && autoBits(*cur) == st.last[i])
         {
+            const auto& q = md.params[size_t(st.id[i])];
+            const float want = st.unset[i] ? (q.defaultValue ? float(*q.defaultValue) : float(q.minValue)) : st.base[i];
+            if (autoSlewed(s, part, q) && std::fabs(want - *cur) > kAutoNoteTrackStep)
+            {
+                p->setParamValue(st.id[i], autoToward(*cur, want), polysynth::Patch::ParamChangeSource::kKnob);
+                const auto got = p->getParamValue(st.id[i]);
+                st.last[i] = got ? autoBits(*got) : autoBits(autoToward(*cur, want));
+                settling = true;
+                i++; // kept: the next block goes on from here, or a slot that drives it again finds its base
+                continue;
+            }
             p->setParamValue(st.id[i], st.unset[i] ? polysynth::Patch::optional_paramvalue_t{} : polysynth::Patch::optional_paramvalue_t{ st.base[i] },
                              polysynth::Patch::ParamChangeSource::kKnob);
         }
@@ -422,6 +491,8 @@ AUDIO_CORE_RAM_COLD void Synth::autoDrive(int part, const partauto::Drive& d)
             i++;
         if (i == st.n)
         {
+            if (st.n == kAutoEntries)
+                continue; // cannot happen: kModSlots driven params plus the one settling Note Track
             st.id[i] = int16_t(id);
             st.n++;
             st.base[i] = now;
@@ -432,7 +503,11 @@ AUDIO_CORE_RAM_COLD void Synth::autoDrive(int part, const partauto::Drive& d)
             st.base[i] = now; // written by someone else: the new base
             st.unset[i] = !cur;
         }
-        const float v = std::clamp(st.base[i] + d.add[k] * (hi - lo), lo, hi);
+        float v = std::clamp(st.base[i] + d.add[k] * (hi - lo), lo, hi);
+        if (autoSlewed(s, part, q))
+        {
+            v = autoToward(now, v);
+        }
         if (!cur || autoBits(*cur) != autoBits(v))
         {
             p->setParamValue(id, v, polysynth::Patch::ParamChangeSource::kKnob);
@@ -454,16 +529,26 @@ AUDIO_CORE_RAM_COLD void Synth::autoDrive(int part, const partauto::Drive& d)
         const bool bipolar = size_t(m) < md.macros.size() && md.macros[size_t(m)].bipolar;
         const float cc = float(set.macroValue[m]);
         const float knob = bipolar ? (cc - 63.0f) * (1.0f / 64.0f) : cc * (1.0f / 127.0f);
+        const float nt = (d.macroMask | st.macroMask) & bit ? autoMacroNoteTrack(s, part, md, m) : 0.0f;
         if (!(d.macroMask & bit))
         {
             if (st.macroMask & bit)
             {
-                p->setMacroValue(m, knob * kAutoMacroSpan, std::nullopt); // the knob's own value again
+                // the knob's own value again, a macro that moves a Note Track by the same slew
+                const float want = knob * kAutoMacroSpan;
+                const float v = autoMacroToward(*p, m, nt, want);
+                p->setMacroValue(m, v, std::nullopt);
+                st.macroLast[m] = autoBits(v);
+                if (autoBits(v) != autoBits(want))
+                {
+                    settling = true;
+                    continue; // bit kept: the next block goes on, or a slot that drives it again starts from here
+                }
             }
             st.macroMask = uint8_t(st.macroMask & ~bit);
             continue;
         }
-        const float v = std::clamp(knob + d.macroAdd[m], bipolar ? -1.0f : 0.0f, 1.0f) * kAutoMacroSpan;
+        const float v = autoMacroToward(*p, m, nt, std::clamp(knob + d.macroAdd[m], bipolar ? -1.0f : 0.0f, 1.0f) * kAutoMacroSpan);
         if (!(st.macroMask & bit) || autoBits(v) != st.macroLast[m])
         {
             p->setMacroValue(m, v, std::nullopt);
@@ -471,6 +556,7 @@ AUDIO_CORE_RAM_COLD void Synth::autoDrive(int part, const partauto::Drive& d)
         }
         st.macroMask = uint8_t(st.macroMask | bit);
     }
+    return settling;
 }
 
 // Main thread: while a save of the part's patch runs, the patch holds the bases (the file gets them, never a modulated value)
@@ -688,8 +774,9 @@ bool Synth::autoReadSlots(int part, const std::string& path, ModSlot* out)
     const size_t size = filesystem ? filesystem->getFileSize(path.c_str()) : 0;
     if (size > 0 && size <= polysynth::open::kPatchFileMax)
     {
-        std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[size]);
-        auto [ok, fh] = buf ? filesystem->openFile(path.c_str(), ::FileSystem::kRead) : std::tuple<bool, ::FileSystem::FileHandle>{ false, nullptr };
+        // the field 64 region of the SDRAM scratch, not a heap block of the file's size (every patch load, pick and Patch FX bank slot)
+        imxscratch::Lease buf(imxscratch::kAuto);
+        auto [ok, fh] = buf.get() ? filesystem->openFile(path.c_str(), ::FileSystem::kRead) : std::tuple<bool, ::FileSystem::FileHandle>{ false, nullptr };
         if (ok)
         {
             const int32_t got = filesystem->readFile(buf.get(), size, fh);
@@ -737,8 +824,8 @@ void Synth::autoWriteFile(int part, const std::string& path)
     const size_t size = filesystem ? filesystem->getFileSize(path.c_str()) : 0;
     if (size == 0 || size > polysynth::open::kPatchFileMax)
         return;
-    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[size]);
-    if (!buf)
+    imxscratch::Lease buf(imxscratch::kAuto); // the field 64 region of the SDRAM scratch, not the heap (every patch write)
+    if (!buf.get())
         return;
     {
         auto [ok, fh] = filesystem->openFile(path.c_str(), ::FileSystem::kRead);

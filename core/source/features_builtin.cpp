@@ -264,9 +264,15 @@ void midiRemoteBoot(uint8_t on, const uint8_t* v)
     midiRemoteApply(on, v, 0xFF);
 }
 
+#ifdef TRACKER_MINI
+// the Mini has no encoder: CC 96 and 97 do what the + and - keys do
+#define MIDI_REMOTE_TEXT "On: notes on one MIDI channel press the Tracker's keys and pads, CC 96 and 97 work as the + and - keys."
+#else
+#define MIDI_REMOTE_TEXT "On: notes on one MIDI channel press the Tracker's keys and pads, CC 96 and 97 turn the encoder."
+#endif
 const feat_desc kMidiRemote = {
     sizeof(feat_desc), FEAT_ABI, 1, "midirmt", "MIDI remote",
-    "On: notes on one MIDI channel press the Tracker's keys and pads, CC 96 and 97 turn the encoder.", 0, 2,
+    MIDI_REMOTE_TEXT, 0, 2,
     kMidiRemoteParams, 0, midiRemoteBoot, midiRemoteApply, nullptr, nullptr, nullptr, nullptr,
 };
 #ifdef FEATURE_FEATURES_FULL
