@@ -16,6 +16,7 @@ jobs:
   build-firmware:
     runs-on: ubuntu-22.04
     env:
+      TOOLCHAIN: ${{ github.workspace }}/agt/12.3.rel1/bin/arm-none-eabi-
       # Tracker+ and Tracker Mini (IMX) are built only on a v* tag push and on a manual run (workflow_dispatch, the check before a release).
       # Branch pushes and pull requests build the original (MK66) only.
       IMX_BUILD: ${{ (startsWith(github.ref, 'refs/tags/tracker-ff-v') || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
@@ -35,22 +36,44 @@ jobs:
             exit 1
           fi
 
-      - name: Cache GNU Arm Embedded Toolchain 10.3-2021.10
+      # The one compiler of this workflow: Arm GNU Toolchain 12.3.rel1 (the release compiler). The Makefile takes it from TOOLCHAIN, the stack
+      # ratchet reads stack_baseline_gcc12.txt because of it.
+      - name: Cache Arm GNU Toolchain 12.3.rel1
         id: cache-toolchain
         uses: actions/cache@v4
         with:
-          path: agt/10.3
-          key: arm-none-eabi-10.3-2021.10-linux-x86_64
+          path: agt/12.3.rel1
+          key: arm-gnu-toolchain-12.3.rel1-linux-x86_64
 
-      - name: Install GNU Arm Embedded Toolchain 10.3-2021.10
+      - name: Install Arm GNU Toolchain 12.3.rel1
         if: steps.cache-toolchain.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y wget bzip2 make python3
-          wget -q https://developer.arm.com/-/media/Files/downloads/gnu-rm/10.3-2021.10/gcc-arm-none-eabi-10.3-2021.10-x86_64-linux.tar.bz2
-          mkdir -p agt/10.3
-          tar -xjf gcc-arm-none-eabi-10.3-2021.10-x86_64-linux.tar.bz2 -C agt/10.3 --strip-components=1
-          rm gcc-arm-none-eabi-10.3-2021.10-x86_64-linux.tar.bz2
+          sudo apt-get install -y wget xz-utils make python3
+          base=https://developer.arm.com/-/media/Files/downloads/gnu/12.3.rel1/binrel
+          pkg=arm-gnu-toolchain-12.3.rel1-x86_64-arm-none-eabi.tar.xz
+          wget -q "$base/$pkg"
+          echo "12a2815644318ebcceaf84beabb665d0924b6e79e21048452c5331a56332b309  $pkg" | sha256sum -c -
+          mkdir -p agt/12.3.rel1
+          tar -xJf "$pkg" -C agt/12.3.rel1 --strip-components=1
+          rm "$pkg"
+
+      - name: Check the compiler
+        run: |
+          "${TOOLCHAIN}gcc" --version | head -n 1
+          "${TOOLCHAIN}gcc" --version | grep -q '12\.3\.1'
+
+      # A 12.3 Tracker+ or Tracker Mini image needs the std::span ABI fix of the closed synth library (make plus mini IMX_GCC12=1). Without
+      # that knob in the Makefile the image boots broken, so the IMX build is switched off here and nothing of it reaches the artifacts.
+      - name: Check that the IMX build has the 12.3 knob
+        if: env.IMX_BUILD == 'true'
+        run: |
+          if grep -q 'IMX_GCC12' Makefile; then
+            echo "IMX_GCC12 is in the Makefile, Tracker+ and Tracker Mini are built"
+          else
+            echo "::warning::The Makefile has no IMX_GCC12 knob, Tracker+ and Tracker Mini are not built on 12.3 and not uploaded"
+            echo "IMX_BUILD=false" >> "$GITHUB_ENV"
+          fi
 
       - name: Check version configuration
         run: make version
@@ -78,12 +101,12 @@ jobs:
       - name: Check the plugin modules against the public identity (verify-external)
         run: engines/ci_external.sh
 
-      # Quality gates, release flavour (make original-release: USB_AUDIO=1 and -DFEATURE_EXT_HOOKS, the recipe of the README and of every device round) of the original on the pinned 10.3 compiler. The synth-open objects build with -Werror, so a new
-      # warning there fails this build. The stack ratchet reads the -fstack-usage files against synth-open/tools/stack_baseline_gcc10.txt: a new
+      # Quality gates, release flavour (make original-release: USB_AUDIO=1 and -DFEATURE_EXT_HOOKS, the recipe of the README and of every device round) of the original on the pinned 12.3.rel1 compiler. The synth-open objects build with -Werror, so a new
+      # warning there fails this build. The stack ratchet reads the -fstack-usage files against synth-open/tools/stack_baseline_gcc12.txt: a new
       # frame of 512 B or more, a new VLA, a grown frame or an audio chain frame over the hard cap fails. Changes nothing in the image.
       # OUT_DIR moves only what the gate copies out (its release .ptf, BUILD.txt, the build log), the .su files, map and axf the ratchet reads stay
       # in core/build-* and platforms/mk66/build*. Without it the gate image lands in build/ and the upload of build/*.ptf below ships it
-      # as PolyendTracker_FF_<A.B.C>.ptf, a release-looking name for a gate-only image on the pinned 10.3 compiler.
+      # as PolyendTracker_FF_<A.B.C>.ptf, a release-looking name for a gate-only image.
       - name: Build the release original with -Werror and run the stack ratchet
         run: make stack-ratchet-release OUT_DIR="$PWD/build/gate" BUILD_TAG="$(git rev-parse --short=7 HEAD)"
 
@@ -124,7 +147,7 @@ jobs:
             SHORT_SHA=$(git rev-parse --short=7 HEAD)
             POSTFIX_ARGS=("PLUS_POSTFIX=CE_${SHORT_SHA}" "MINI_POSTFIX=CE_${SHORT_SHA}")
           fi
-          make plus mini "${POSTFIX_ARGS[@]}" 2>&1 | tee -a build_output.log
+          make plus mini IMX_GCC12=1 "${POSTFIX_ARGS[@]}" 2>&1 | tee -a build_output.log
 
       - name: Build reference .ptfx Sample Editor plugins
         run: |
