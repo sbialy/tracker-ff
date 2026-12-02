@@ -151,9 +151,16 @@ table.pattern td.since { padding-top: .75rem; }
 .videos h2 { font-size: var(--t0); margin: 0 0 .6rem; color: var(--dim); }
 .vgrid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
 figure.video { margin: 0; }
-.vplay { width: 100%; aspect-ratio: 16 / 9; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; color: var(--paper); font: 700 var(--t1) var(--mono); cursor: pointer; display: flex; align-items: center; justify-content: center; gap: .8rem; transition: border-color .15s, color .15s; }
-.vplay:hover { border-color: var(--note); color: var(--note); }
-.vtri { border-left: 1.6rem solid currentColor; border-top: 1rem solid transparent; border-bottom: 1rem solid transparent; }
+.vplay { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; transition: border-color .15s; }
+.vplay img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: filter .15s, transform .25s; }
+.vplay::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, rgba(10, 12, 22, .55), rgba(10, 12, 22, .1) 55%); pointer-events: none; }
+.vbadge { position: absolute; z-index: 1; left: 50%; top: 50%; width: 4.2rem; height: 4.2rem; margin: -2.1rem 0 0 -2.1rem; border-radius: 50%; background: rgba(12, 14, 26, .78); border: 2px solid var(--paper); display: flex; align-items: center; justify-content: center; transition: background .15s, border-color .15s; }
+.vtri { margin-left: .3rem; border-left: 1.4rem solid var(--paper); border-top: .9rem solid transparent; border-bottom: .9rem solid transparent; transition: border-left-color .15s; }
+.vplay:hover, .vplay:focus-visible { border-color: var(--note); }
+.vplay:hover .vbadge, .vplay:focus-visible .vbadge { background: var(--note); border-color: var(--note); }
+.vplay:hover .vtri, .vplay:focus-visible .vtri { border-left-color: var(--ink); }
+.vplay:hover img { transform: scale(1.02); }
+@media (max-width: 480px) { .vbadge { width: 3.4rem; height: 3.4rem; margin: -1.7rem 0 0 -1.7rem; } .vtri { border-left-width: 1.1rem; border-top-width: .7rem; border-bottom-width: .7rem; } }
 figure.video iframe { width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 6px; }
 figure.video figcaption { font-size: .85rem; color: var(--dim); margin-top: .35rem; }
 .waiting { columns: 2 16rem; padding-left: 1.2rem; max-width: 44rem; }
