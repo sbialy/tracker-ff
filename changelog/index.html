@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changelog - tracker-ff</title>
+<meta name="description" content="Every tracker-ff release with what is new, changed and fixed.">
+<meta name="color-scheme" content="dark">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <div class="wrap bar-in">
+    <a class="brand" href="../" aria-label="tracker-ff home"><span class="brand-ff">FF</span><span class="brand-name">tracker-ff</span></a>
+    <nav aria-label="Main"><a href="../features/">Features</a><a href="../videos/">Videos</a><a href="../changelog/" aria-current="page">Changelog</a><a href="../install/" class="nav-install">Install</a></nav>
+  </div>
+</header>
+<main id="main">
+<div class="wrap cl"><h1>Changelog</h1><p class="lede">Every release, newest first. The short version is on top and the full list opens under it.</p><nav class="toc" aria-label="Releases"><ul><li><a href="#v2.0.0-beta.4" class="is-pre">2.0.0 beta 4</a></li><li><a href="#v2.0.0-beta.3" class="is-pre">2.0.0 beta 3</a></li><li><a href="#v2.0.0-beta.2" class="is-pre">2.0.0 beta 2</a></li><li><a href="#v2.0.0-beta.1" class="is-pre">2.0.0 beta 1</a></li><li><a href="#v1.4.0-lnfx1" class="is-pre">1.4.0 line-in fix test 1</a></li><li><a href="#v1.4.0" class="is-latest">1.4.0</a></li><li><a href="#v1.3.1" class="">1.3.1</a></li><li><a href="#v1.3.0" class="">1.3.0</a></li><li><a href="#v1.2.0" class="">1.2.0</a></li><li><a href="#v1.1.0" class="">1.1.0</a></li><li><a href="#v1.0.0" class="">1.0.0</a></li></ul></nav><section class="rel" id="v2.0.0-beta.4">
+  <div class="rel-rail"><h2>2.0.0 beta 4</h2><p class="relmeta"><time datetime="2026-11-30">2026-11-30</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-beta.4" rel="noopener">Downloads on GitHub</a></p><ul class="rel-zips" aria-label="Direct downloads"><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-beta.4/PolyendTracker_FF_2.0.0.zip" rel="noopener">Original Tracker<span>PolyendTracker_FF_2.0.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-beta.4/TrackerPlus_FF_2.0.0.zip" rel="noopener">Tracker+<span>TrackerPlus_FF_2.0.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-beta.4/TrackerMini_FF_2.0.0.zip" rel="noopener">Tracker Mini<span>TrackerMini_FF_2.0.0.zip</span></a></li></ul></div>
+  <div class="rel-body"><div class="prose short"><p>2.0.0 is the first tracker-ff release for all three trackers: the original Tracker, the Tracker+ and the Tracker Mini.</p>
+<ul>
+<li>Capture keeps every note you play. Button 3 of the pattern editor writes them into the track on the steps you played them and one Undo takes it back.</li>
+<li>Tables give every sample instrument and synth part 16 rows of transpose, volume and FX.</li>
+<li>Tuning loads Scala files from <code>/Tunings</code> and sets the notes per period, the period size and the base pitch.</li>
+<li>The original Tracker gets stereo track pairs and records stereo takes from Line in, Radio and USB audio.</li>
+<li>Samples play in reverse or as an oscillator and Repitch fits a sample to a set number of steps.</li>
+<li>MIDI gets MPE out, MPE in on the Synth play page, Program Change in and nine more chords for the MIDI Chord FX.</li>
+<li>The Tracker+ and the Tracker Mini get the features of tracker-ff 1.4.0 and the new ones of this release, with the limits listed in the full notes. No fixed image for them has booted on real hardware yet, so back up your card first.</li>
+</ul>
+</div><details class="full" id="v2.0.0-beta.4-full"><summary>All changes in 2.0.0 beta 4</summary><div class="prose"><h3>Before you flash a Tracker+ or a Tracker Mini</h3>
+<ul>
+<li>The beta 1 images for the Tracker+ and the Tracker Mini could hang at 100 % after the update. Beta 2 fixed it and it stays fixed in this beta.</li>
+<li>The images pass every check the project has, including a start up check that flags the beta 1 images and passes the fixed ones and CE.</li>
+<li>No fixed image has booted on real hardware yet. The project has neither a Tracker+ nor a Tracker Mini to test on.</li>
+<li>Copy the whole card to your computer first and keep the CE 1.0.0 image for your model at hand.</li>
+<li>Please open an <a href="https://github.com/sbialy/tracker-ff/issues" rel="noopener">issue</a> either way. A boot that works is as useful as one that does not.</li>
+</ul>
+<h3>Changed since beta 3</h3>
+<p>Most of this is for the Tracker+ and the Tracker Mini.</p>
+<ul>
+<li><strong>Tracker+ and Mini: no freeze in the engine list.</strong> Scrolling through the plugin engines no longer freezes the unit.</li>
+<li><strong>Tracker+ and Mini: no bursts from Synth Automation on Note Track.</strong> A sample and hold LFO or any other slot on Note Track no longer makes the VAP and WTFM engines burst with noise.</li>
+<li><strong>Mini: Table page text.</strong> The text of the Table page could show as solid bars. It is drawn as plain text again. This could not be checked on a Mini.</li>
+<li><strong>Original Tracker: no endless hang on a busy SD card.</strong> A write to a card that stays busy now fails instead of hanging the unit for good.</li>
+<li><strong>Tracker+ and Mini: fixed memory.</strong> Plugin engine parts, the patch editor lists, recording saves and project loads now run from fixed memory.</li>
+</ul>
+<h3>Tracker</h3>
+<ul>
+<li><strong>Tracker+ and Tracker Mini.</strong> Both get the features of tracker-ff 1.4.0 and the new ones of this release, with the limits under Known issues. The original Tracker gets stereo track pairs, the USB audio 8+3 mode and a USB drive mode of its own.</li>
+<li><strong>Capture.</strong> Every note you play is kept. Button 3 of the pattern editor writes what you played into the track you are on, on the steps you played it. One Undo takes it back. It is on by default on all three trackers.</li>
+<li><strong>Tables.</strong> Every sample instrument and synth part gets a Table page of 16 rows with a transpose, a volume and one FX. A note or the new <code>TBL</code> step FX starts a table and an FX picker sets the FX. On the Tracker+ and the Mini a part on a built-in engine takes the transpose up to 2 semitones and not the volume.</li>
+<li><strong>Stereo track pairs and stereo recording.</strong> New on the original Tracker. Linked track pairs play stereo samples as one voice. Line in, Radio and USB audio record stereo takes.</li>
+<li><strong>Reverse, Oscillator and Repitch for samples.</strong> Three new play modes and a <code>Repitch</code> row that fits the sample to a set number of steps.</li>
+<li><strong>MPE out.</strong> The MIDI instruments play through one MPE lower zone with every note on its own member channel.</li>
+<li><strong>MIDI Program Change in.</strong> A Program Change over USB or the MIDI In jack picks the bank slot of a synth part.</li>
+<li><strong>Nine more chords for the MIDI Chord FX.</strong> The table grows from 68 to 77 chords.</li>
+<li><strong>Tuning.</strong> The Project Settings page gets a Tuning group with notes per period, period size, base key and frequency and Scala files (<code>.scl</code>) from <code>/Tunings</code>. The Tracker+ and the Mini tune only synth parts on a plugin engine.</li>
+<li><strong>Shift + FX1 and Shift + FX2 select FX3 and FX4.</strong> With 4 FX Slots on, the two buttons go straight to FX3 or FX4 without the tap flip.</li>
+<li><strong>One Project Settings page.</strong> The nine project rows of Config &gt; Project Settings are on the File screen (F7) now, next to the other project rows.</li>
+<li><strong>Line in crackle at a slow tempo is fixed (original Tracker).</strong> An external synth on the Line in no longer crackles at a slow tempo. Its sound arrives 3 ms later. Reported by avemaria666.</li>
+</ul>
+<h3>Synth</h3>
+<ul>
+<li><strong>Part destinations for Synth Automation.</strong> A slot can drive the pan, gain, reverb send or delay send of its synth part.</li>
+<li><strong>MPE in on the Synth play page.</strong> Any MPE controller plays with a pitch bend and a pressure for each note and the slide on the Mod wheel macro.</li>
+<li><strong>New note action.</strong> A synth part gets a <code>New note</code> setting for what happens to the note a track still holds when the next one starts. It works on the original Tracker and for plugin engines on the Tracker+ and the Mini.</li>
+<li><strong>NNA step FX.</strong> A step FX that sets the New note action for the note on its step only.</li>
+</ul>
+<h3>Known issues</h3>
+<p>All of these are for the Tracker+ and the Tracker Mini. They are open in this beta.</p>
+<ul>
+<li><strong>Linked stereo pairs from the original Tracker.</strong> A project from the original Tracker with linked stereo pairs plays the even track&#39;s own notes.</li>
+<li><strong>Synth order list.</strong> The list holds 64 entries on the Tracker+ and the Tracker Mini and 256 on the original Tracker.</li>
+<li><strong>Mute does not save CPU.</strong> Muting the Delay or the Reverb in the Mixer silences it but the effect keeps running.</li>
+<li><strong>No note check for plugin engines.</strong> The original Tracker holds back a new plugin engine note when the audio load is too high. The Tracker+ and the Tracker Mini do not.</li>
+<li><strong>Built-in engine limits.</strong> A synth part on a built-in engine (ACD, FAT, VAP, WTFM, PERC, DIRT or CHIP) keeps Release for New note, stays in 12 notes, bends 2 semitones, ignores the Tape FX and MPE per note and has no Macro depth row. Plugin engines have those features except the Macro depth row.</li>
+</ul>
+</div></details></div>
+</section><section class="rel" id="v2.0.0-beta.3">
+  <div class="rel-rail"><h2>2.0.0 beta 3</h2><p class="relmeta"><time datetime="2026-11-29">2026-11-29</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-beta.3" rel="noopener">Downloads on GitHub</a></p></div>
+  <div class="rel-body"><div class="prose short"><p>Third beta of 2.0.0, mostly for the Tracker+ and the Tracker Mini.</p>
+<ul>
+<li>Synth Automation on the Tracker+ and the Mini drives any engine parameter, the macros M1 to M6 or a part destination.</li>
+<li>With the sequencer running, Capture writes each note on the step you played it and an empty pattern grows to hold the take.</li>
+<li>The note keyboard of the Mini sets Parts, captures a MIDI Chord and plays the Synth play page.</li>
+<li>Patch FX on the Tracker+ and the Mini switches the macros and automation of the slot too, so a song that relied on the old behaviour can sound different.</li>
+<li>No fixed Tracker+ or Tracker Mini image has booted on real hardware yet.</li>
+</ul>
+</div><details class="full" id="v2.0.0-beta.3-full"><summary>All changes in 2.0.0 beta 3</summary><div class="prose"><h3>Changed since beta 2</h3>
+<p>Most of this is for the Tracker+ and the Tracker Mini.</p>
+<ul>
+<li><strong>Synth Automation takes every target (Tracker+ and Mini).</strong> A slot can drive any engine parameter, the macros M1 to M6 or a part destination and the patch saves it.</li>
+<li><strong>Patch FX switches macros and automation (Tracker+ and Mini).</strong> The <code>O - Patch</code> step FX, a MIDI Program Change and the Synth play page now switch the macros and automation of the slot too. A song that relied on the old behaviour can sound different.</li>
+<li><strong>The Model list keeps the edited patch (Tracker+ and Mini).</strong> Stepping through the Model list keeps your edited patch and brings it back when you return to its engine.</li>
+<li><strong>The Table page follows the theme.</strong> It uses the colours of your theme with legible F key labels.</li>
+<li><strong>Capture writes each note on the step you played it.</strong> With the sequencer running the take lands on the steps you played and an empty pattern grows to hold it.</li>
+<li><strong>Mini: Parts, MIDI Chord and Synth play from the panel.</strong> The note keyboard of the Mini (Shift, Note) sets Parts on the Build page, captures a MIDI Chord from the keys you hold and plays the Synth play page.</li>
+<li><strong>MIDI remote (Tracker+ and Mini).</strong> A key held by a remote note now counts as held. The Mini remote pads moved up by 11 notes, so a controller mapping made for the old pad notes must be changed.</li>
+<li><strong>Mini: the ++ and -- keys and the Oct buttons in a tuning.</strong> They now step one period of the tuning.</li>
+<li><strong>Mini: Automation and Table from the Menu.</strong> The Instrument Parameters box of the Mini Menu now offers every page the Params key reaches.</li>
+<li><strong>Plugin engines stay off in safe start (Tracker+ and Mini).</strong> Shift held at power on now leaves the synth parts with a plugin engine Missing.</li>
+<li><strong>Mono Sample Editor effects (Tracker+ and Mini).</strong> They now run once per channel on a stereo sample.</li>
+</ul>
+<h3>Known issues</h3>
+<p>Both are for the Tracker+ and the Tracker Mini.</p>
+<ul>
+<li><strong>Linked stereo pairs from the original Tracker.</strong> A project from the original Tracker with linked stereo pairs plays the even track&#39;s own notes.</li>
+<li><strong>Synth order list.</strong> The list holds 64 entries on the Tracker+ and the Tracker Mini and 256 on the original Tracker.</li>
+</ul>
+<p>The full 2.0.0 list is under <a href="#v2.0.0-beta.4">beta 4</a>.</p>
+</div></details></div>
+</section><section class="rel" id="v2.0.0-beta.2">
+  <div class="rel-rail"><h2>2.0.0 beta 2</h2><p class="relmeta"><time datetime="2026-11-26">2026-11-26</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-beta.2" rel="noopener">Downloads on GitHub</a></p></div>
+  <div class="rel-body"><div class="prose short"><p>Second beta of 2.0.0, with a fix for the Tracker+ and Tracker Mini images that could hang at 100 % after the update.</p>
+<ul>
+<li>Capture works with the sequencer stopped as well as running.</li>
+<li>The new <code>Q - NNA</code> step FX sets the New note action for the note on its step only.</li>
+<li>Shift + FX1 and Shift + FX2 go straight to FX3 and FX4.</li>
+<li>Plugin synth engines on the Tracker+ and the Mini follow the pitch bend and the project tuning.</li>
+<li>The nine project rows of Config &gt; Project Settings moved to the Project Settings page of the File screen (F7).</li>
+<li>No fixed Tracker+ or Tracker Mini image has booted on real hardware yet.</li>
+</ul>
+</div><details class="full" id="v2.0.0-beta.2-full"><summary>All changes in 2.0.0 beta 2</summary><div class="prose"><h3>Changed since beta 1</h3>
+<ul>
+<li><strong>Capture works while stopped.</strong> Button 3 of the pattern editor writes the notes you played into the track with the sequencer stopped as well as running.</li>
+<li><strong>Stereo pairs show as L and R in the Mixer (original Tracker).</strong> A linked pair is drawn as two strips under one label with a left and a right meter. The pair has one volume and one mute.</li>
+<li><strong>Shift + FX1 and Shift + FX2 select FX3 and FX4.</strong> With 4 FX Slots on, holding Shift and pressing FX1 or FX2 in the pattern editor goes straight to FX3 or FX4 without the tap flip. Asked for in <a href="https://github.com/sbialy/tracker-ff/issues/2" rel="noopener">issue 2</a>.</li>
+<li><strong>NNA step FX.</strong> The new <code>Q - NNA</code> step FX sets the New note action for the note on its step only.</li>
+<li><strong>New note and NNA on the Tracker+ and the Mini.</strong> A part that plays a plugin engine there gets the <code>New note</code> row on the Synth page and the <code>Q - NNA</code> step FX too.</li>
+<li><strong>More for plugin synth engines on the Tracker+ and the Mini.</strong> They follow the pitch bend and the project tuning, play MIDI Chord steps as paraphony in JU6 and ALCO and take the bend and the pressure of each note from an MPE controller.</li>
+<li><strong>One Project Settings page.</strong> The nine project rows of Config &gt; Project Settings now live on the Project Settings page of the File screen (F7). Config keeps an <code>Open the page</code> row and Performance presets moved to Config &gt; General.</li>
+<li><strong>Project Settings value column.</strong> The Stereo pairs row (original Tracker) and the Scale snap row no longer show the tuning text when a Scala file or a tuning is picked.</li>
+<li><strong>Tracker+ and Mini start up after the update.</strong> The beta 1 images could hang at 100 % after the update and only start again from the reset pinhole. The fixed images pass every check the project has, including a new start up check that flags the beta 1 images and passes the fixed ones and CE. No fixed image has booted on real hardware yet.</li>
+</ul>
+<p>The full 2.0.0 list is under <a href="#v2.0.0-beta.4">beta 4</a>.</p>
+</div></details></div>
+</section><section class="rel" id="v2.0.0-beta.1">
+  <div class="rel-rail"><h2>2.0.0 beta 1</h2><p class="relmeta"><time datetime="2026-11-25">2026-11-25</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-beta.1" rel="noopener">Downloads on GitHub</a></p></div>
+  <div class="rel-body"><div class="prose short"><p>First beta of 2.0.0 and the first tracker-ff build for the original Tracker, the Tracker+ and the Tracker Mini.</p>
+<ul>
+<li>Capture keeps every note you play and button 3 of the pattern editor writes them into the track.</li>
+<li>Tables give every sample instrument and synth part 16 rows of transpose, volume and FX.</li>
+<li>Tuning loads Scala files from <code>/Tunings</code>.</li>
+<li>The original Tracker gets stereo track pairs and stereo recording.</li>
+<li>MPE out, MIDI Program Change in and nine more chords for the MIDI Chord FX.</li>
+<li>The Tracker+ and Tracker Mini images of this beta could hang at 100 % after the update. Beta 2 fixed it.</li>
+</ul>
+</div><details class="full" id="v2.0.0-beta.1-full"><summary>All changes in 2.0.0 beta 1</summary><div class="prose"><p>This is the list as beta 1 published it. Later betas changed some items.</p>
+<h3>Tracker</h3>
+<ul>
+<li><strong>Tracker+ and Tracker Mini.</strong> Beta 1 said both support everything of tracker-ff 1.4.0 and the new features of this release. Later betas list the limits. The original Tracker gets the stereo track pairs, the USB audio 8+3 mode and a USB drive mode of its own.</li>
+<li><strong>Capture.</strong> Every note you play is kept. Button 3 of the pattern editor writes what you played into the track you are on, with one Undo. It is on by default on all three trackers.</li>
+<li><strong>Tables.</strong> Every sample instrument and synth part gets a Table page of 16 rows with a transpose, a volume and one FX. A note or the new <code>TBL</code> step FX starts a table and an FX picker sets the FX.</li>
+<li><strong>Stereo track pairs and stereo recording.</strong> New on the original Tracker. Linked track pairs play stereo samples as one voice. Line in, Radio and USB audio record stereo takes.</li>
+<li><strong>Reverse, Oscillator and Repitch for samples.</strong> Three new play modes and a <code>Repitch</code> row that fits the sample to a set number of steps.</li>
+<li><strong>MPE out.</strong> The MIDI instruments play through one MPE lower zone with every note on its own member channel.</li>
+<li><strong>MIDI Program Change in.</strong> A Program Change over USB or the MIDI In jack picks the bank slot of a synth part.</li>
+<li><strong>Nine more chords for the MIDI Chord FX.</strong> The table grows from 68 to 77 chords.</li>
+<li><strong>Tuning.</strong> The Project Settings page gets a Tuning group with notes per period, period size, base key and frequency and Scala files (<code>.scl</code>) from <code>/Tunings</code>.</li>
+<li><strong>Line in crackle at a slow tempo is fixed (original Tracker).</strong> The sound of an external synth on the Line in could crackle or break up at a slow tempo, mostly after Stop then Play. It plays cleanly now. Reported by avemaria666.</li>
+</ul>
+<h3>Synth</h3>
+<ul>
+<li><strong>Part destinations for Synth Automation.</strong> A slot can drive the pan, gain, reverb send or delay send of its synth part.</li>
+<li><strong>MPE in on the Synth play page.</strong> Any MPE controller plays with a pitch bend and a pressure for each note and the slide on the Mod wheel macro.</li>
+<li><strong>New note action (original Tracker).</strong> A synth part gets a <code>New note</code> setting for what happens to the note a track still holds when the next one starts.</li>
+</ul>
+<p>The current 2.0.0 list is under <a href="#v2.0.0-beta.4">beta 4</a>.</p>
+</div></details></div>
+</section><section class="rel" id="v1.4.0-lnfx1">
+  <div class="rel-rail"><h2>1.4.0 line-in fix test 1</h2><p class="relmeta"><time datetime="2026-11-23">2026-11-23</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.4.0-lnfx1" rel="noopener">Downloads on GitHub</a></p></div>
+  <div class="rel-body"><div class="prose short"><p>A test build of 1.4.0 with one fix for Line in audio that breaks up at a slow tempo.</p>
+<ul>
+<li>Try it if you feed a synth into Line in and hear the audio break up at a slow tempo, mostly after Stop then Play.</li>
+<li>Nothing else is changed. To go back, flash 1.4.0 again the same way.</li>
+</ul>
+</div><details class="full" id="v1.4.0-lnfx1-full"><summary>All changes in 1.4.0 line-in fix test 1</summary><div class="prose"><h3>Fixed</h3>
+<ul>
+<li><strong>Line in crunch at a low tempo.</strong> This is the one change against 1.4.0.</li>
+</ul>
+<h3>Testing</h3>
+<ul>
+<li>The zip carries the matching MOD and IT file. Unzip it onto the card before you flash.</li>
+<li>Please report whether the crunch is gone and at what tempo. A short clip helps.</li>
+</ul>
+</div></details></div>
+</section><section class="rel" id="v1.4.0">
+  <div class="rel-rail"><h2>1.4.0</h2><p class="relmeta"><time datetime="2026-11-18">2026-11-18</time> <span class="badge latest">Latest release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.4.0" rel="noopener">Downloads on GitHub</a></p><ul class="rel-zips" aria-label="Direct downloads"><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v1.4.0/PolyendTracker_FF_1.4.0.zip" rel="noopener">Original Tracker<span>PolyendTracker_FF_1.4.0.zip</span></a></li></ul></div>
+  <div class="rel-body"><div class="prose short"><p>1.4.0 brings Parts, two more FX slots on every step and the Synth play page to the original Tracker.</p>
+<ul>
+<li>Parts build a song from source patterns and you hear an edit while a Part plays.</li>
+<li><code>4 FX Slots</code> gives every step two more FX slots, FX3 and FX4.</li>
+<li>New step FX: Chance FX, Snap, Tape and Morph.</li>
+<li>Each track can have its own pattern length and Follow chord plays a track snapped or transposed to the chord track.</li>
+<li>The Synth play page plays a synth part from a keyboard or a DAW. A/B adds a second part on the same keys with a Morph crossfade.</li>
+<li>ALCO is a new synth plugin with two oscillators, a sub and 20 algorithms.</li>
+<li>USB audio sends tracks 1 to 8 and synth parts 1 to 3 as 11 separate inputs and the SD card can show up on the computer as a USB drive.</li>
+</ul>
+</div><details class="full" id="v1.4.0-full"><summary>All changes in 1.4.0</summary><div class="prose"><p>1.4.0 is for the original Tracker. The Tracker+ and the Mini are not part of it.</p>
+<h3>Tracker</h3>
+<ul>
+<li><strong>FX3 and FX4.</strong> <code>4 FX Slots</code> on the Project Settings page gives every pattern step two more FX slots. It is off by default and not CE compatible. The FX buttons flip the pattern editor between the slots 1/2 and 3/4.</li>
+<li><strong>USB audio 8+3.</strong> Audio mode 8+3 mono in Config &gt; USB sends tracks 1 to 8 and synth parts 1 to 3 to the computer as 11 separate inputs.</li>
+<li><strong>USB drive.</strong> With the feature on in Config &gt; Features, Config &gt; USB &gt; Storage shows the SD card on the computer as a USB drive.</li>
+<li><strong>Parts.</strong> The Song screen (Shift + F8) gets a Parts view that builds, plays and edits Parts. A Part is a source pattern for each track plus a length and repeats. An edit is heard while a Part plays.</li>
+<li><strong>Chance FX (<code>K</code>).</strong> A failed condition skips only the other FX of the step. The long pass conditions <code>1/<wbr>8</code> to <code>8/<wbr>8</code> and <code>P01</code> to <code>P16</code> work in Chance and Chance FX.</li>
+<li><strong>Snap FX (<code>N</code>).</strong> It sets the scale snap of a track (Off, Nearest, Down or Up) from its step on. The new <code>Scale snap</code> row of the Project Settings page sets it for each track.</li>
+<li><strong>Tape (<code>W</code> and <code>Z</code>).</strong> It slows a track to a stop (<code>W</code>) or spins a note up from a standstill (<code>Z</code>) on sample and Poly synth tracks.</li>
+<li><strong>Pattern length for each track.</strong> Each track can have its own length. Set it with Shift + the encoder while Length (F2) is held. It shows as <code>3/<wbr>8</code>.</li>
+<li><strong>Follow chord.</strong> Page 3 of the pattern editor (More twice) has Follow (F4) and Chord (F5) to play the notes of a track snapped or transposed to the chord track.</li>
+<li><strong>Random seed.</strong> Set on the Project Settings page, it makes the random parts of the sequencer play the same take on every Play from the same position.</li>
+<li><strong>Send ducking.</strong> A chosen source pulls the delay and reverb returns down while it sounds (Master &gt; Limiter, page F6).</li>
+<li><strong>Project Settings page and <code>project.mtff</code>.</strong> File screen F7 opens one page for the settings of the project. The new file next to <code>project.mt</code> stores those that the <code>.mt</code> has no room for.</li>
+<li><strong>Fixed: Performance overwrote a pattern.</strong> Leaving Performance mode while stopped no longer lets a pattern save write the switched out tracks over the pattern.</li>
+</ul>
+<h3>Synth</h3>
+<ul>
+<li><strong>Synth play page and A/B.</strong> Shift + Perform opens a page that plays one synth part from a keyboard or a DAW on USB or DIN. A/B adds a second part on the same keys with a Morph crossfade and up to 8 voices on each side.</li>
+<li><strong>ALCO 1.1.1.</strong> <code>alco.plg</code> is a new synth plugin with two oscillators and a sub joined by one of 20 algorithms and single cycle waves from <code>/Waves</code>.</li>
+<li><strong>Engine updates.</strong> CHIP 1.1.1 renders faster with the same sound. JU6 1.1.0 gets a Para chord mode with Strum. CS-Type 1.0.1 uses less CPU with the same sound.</li>
+<li><strong>Morph FX (<code>o</code>).</strong> It blends a synth part between its open patch slot and a target slot of the Patch FX bank.</li>
+<li><strong>Vary and Randomize.</strong> F4 on the synth patch editor moves every continuous value of the patch by up to a set percent.</li>
+<li><strong>Strum ramp.</strong> A strummed chord loses level note by note by the depth set in the project. A chord you play as a roll is recorded with a Strum FX.</li>
+<li><strong>ACD, VAP and WTFM.</strong> These built-in engines sound the same as before to the last bit and use less CPU.</li>
+</ul>
+<h3>Known issues</h3>
+<ul>
+<li><strong>FX3 and FX4 on older firmware.</strong> A project that uses them is silent in those two slots on firmware 1.3.x and on stock CE. It loses their content when it is saved there with Save As.</li>
+</ul>
+<h3>Guides</h3>
+<ul>
+<li>The <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v1.4.0/docs/scale_snap.md" rel="noopener">Scale and Snap guide</a> explains the Snap FX and the scale snap of a track.</li>
+<li>The <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v1.4.0/docs/chords_and_macros.md" rel="noopener">chords and macros guide</a> and the <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v1.4.0/docs/synth_order.md" rel="noopener">Synth order guide</a> cover the chord features and the engine list.</li>
+</ul>
+</div></details></div>
+</section><section class="rel" id="v1.3.1">
+  <div class="rel-rail"><h2>1.3.1</h2><p class="relmeta"><time datetime="2026-11-14">2026-11-14</time> </p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.3.1" rel="noopener">Downloads on GitHub</a></p></div>
+  <div class="rel-body"><div class="prose short"><p>A bugfix release on 1.3.0 that changes only the firmware, not the plugins or effects.</p>
+<ul>
+<li>A part on an engine that is not on the card, such as CHIP without <code>chip.plg</code>, can be switched to an installed engine again.</li>
+<li>The Macros and Automation pages of such a part stay closed, so no edit made there gets lost.</li>
+</ul>
+</div><details class="full" id="v1.3.1-full"><summary>All changes in 1.3.1</summary><div class="prose"><h3>Fixed</h3>
+<ul>
+<li><strong>A part on a missing engine can change engine again.</strong> 1.3.0 refused every change in the Model list of such a part with the <code>not installed</code> popup. The part stayed stuck until the plugin was copied or another project was opened.<ul>
+<li>Now the first step puts the list on a row and the engine of that row is picked after the list has rested for 1 s.</li>
+<li>The part keeps its stored engine and its patch files until then.</li>
+<li>The old patch is kept as <code>&lt;P&gt;-b.patch</code>. Copying the plugin back and picking that engine restores it.</li>
+</ul>
+</li>
+<li><strong>Macros and Automation stay closed on a missing engine.</strong> The Params key shows the <code>not installed</code> popup and stays on the Synth page. Before, the pages opened and edits made there were lost.</li>
+</ul>
+<h3>Updating from 1.2.x</h3>
+<ul>
+<li>CHIP is a plugin since 1.3.0, so <code>chip.plg</code> and <code>chip.plgi</code> have to be in <code>/Plugins/<wbr>Synth/</code> on the card. Unzip the whole zip onto the card, then flash.</li>
+</ul>
+</div></details></div>
+</section><section class="rel" id="v1.3.0">
+  <div class="rel-rail"><h2>1.3.0</h2><p class="relmeta"><time datetime="2026-11-13">2026-11-13</time> </p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.3.0" rel="noopener">Downloads on GitHub</a></p></div>
+  <div class="rel-body"><div class="prose short"><p>1.3.0 takes about 30 % less audio CPU than CE on any project CE can play and has USB audio built in.</p>
+<ul>
+<li>USB audio: switched on, the Tracker shows up as an audio input on a computer.</li>
+<li>Glue, a bus compressor, joins the master inserts.</li>
+<li>Play a chord and the Tracker writes it into the step and names it. The new Strum FX starts its notes one after another.</li>
+<li>ACD gets a Para mode that plays a chord step as one voice.</li>
+<li>Shift + F1 on the Model column hides and reorders the engine list.</li>
+<li>CHIP is a plugin now, so <code>chip.plg</code> has to be on the card.</li>
+<li>Installing a synth plugin no longer makes the audio crackle.</li>
+</ul>
+</div><details class="full" id="v1.3.0-full"><summary>All changes in 1.3.0</summary><div class="prose"><p>1.3.0 is for the original Tracker.</p>
+<h3>New</h3>
+<ul>
+<li><strong>USB audio.</strong> It is built in. Switched on, the unit shows up as an audio input on a computer after the next start. Switched off, it presents only the stock USB interfaces.</li>
+<li><strong>Glue master insert.</strong> <code>glue.plg</code> is a bus compressor with Auto makeup and a Character setting: Clean, Glue, Smooth, Punch or Colour.<ul>
+<li>Makeup reads <code>Auto</code> at the bottom step.</li>
+<li>There are eight inserts now.</li>
+<li>Glue and Phaser do not fit the insert memory together. The second of the two shows <code>Full</code>.</li>
+</ul>
+</li>
+<li><strong>Paraphony.</strong> ACD has three new parameters at the end of its Voice section: Chord Mode (Poly or Para), Chord and Strum. They are stored per patch.<ul>
+<li>In Para a MIDI Chord step plays its notes as one voice through one filter and one set of envelopes. That costs less audio CPU than a voice per note.</li>
+<li>Patches from 1.2.x load with Poly and sound as before.</li>
+<li>The patch Chord plays for notes from the pads, a MIDI keyboard and plain steps. A MIDI Chord step FX wins for its own step. The same goes for Strum.</li>
+<li>For plugin authors: a synth plugin can now answer a chord query of the firmware. The extension is optional and leaves older plugins alone. ACD is the one engine of this release that answers it.</li>
+</ul>
+</li>
+<li><strong>Chord capture.</strong> Play MIDI keys together with the cursor on a step in any column and the Tracker writes the chord into the step. Holding pads with the cursor on a MIDI Chord cell does the same.<ul>
+<li>A popup at the cursor shows the chord name and the held notes. A <code>~</code> before the name marks a near match.</li>
+<li>One Undo takes the chord back.</li>
+<li>The title bar and the popup show the chord with its root and bass such as <code>Fmaj7/<wbr>C</code>. The Fill list shows the name without a root such as <code>maj7 inv2</code>.</li>
+<li>MIDI Chord values above 29 (the inversions) play only the bass note on stock firmware, so a project with captured inversions sounds thinner there.</li>
+</ul>
+</li>
+<li><strong>Strum FX.</strong> <code>u - Strum</code> next to a MIDI Chord starts the chord notes one after another, upwards for 1 to 63 and downwards for 65 to 127, 2 ms apart per unit.<ul>
+<li>The notes start on audio blocks, so <code>+10</code> is about 20 ms.</li>
+<li>A Para ACD patch strums inside its voice.</li>
+</ul>
+</li>
+<li><strong>Record join.</strong> Notes you play together while recording are written as one step with a MIDI Chord. With several tracks armed the chord joins onto the track under the cursor.</li>
+<li><strong>Synth order.</strong> Shift + F1 on the Model column of the Synth screen opens an edit mode for the engine list.<ul>
+<li>Shift + Up and Down move an engine, Delete hides it and Insert shows it again.</li>
+<li>The order is saved in <code>/Plugins/<wbr>synth-order.txt</code>.</li>
+<li>Projects and <code>.patch</code> files are not affected. An engine that the open project plays still shows at the top even when hidden.</li>
+</ul>
+</li>
+<li><strong>Macro depth Scale.</strong> A new patch scales a macro amount to the room between the parameter value and its end, so an Amount of 1.00 reaches the maximum and -1.00 the minimum.<ul>
+<li>The Amount is shown from -2.00 to 2.00 and 1.00 is 100 %.</li>
+<li>Patches from 1.2.x keep the old rule. The mode is stored per patch.</li>
+<li>The unit has no row to switch it yet.</li>
+</ul>
+</li>
+<li><strong>Features page.</strong> Config &gt; Features lists the options that need a restart or a switch of their own.<ul>
+<li>Each one has a State row and a page with its settings, kept in <code>/Features/</code> on the card.</li>
+<li>A feature that needs a restart offers Restart now.</li>
+<li>The page lists USB audio and Chord names.</li>
+<li>Reset config clears the folder.</li>
+</ul>
+</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li><strong>CHIP is an installable engine.</strong> CHIP is <code>chip.plg</code> in <code>/Plugins/<wbr>Synth/</code>, one of the thirteen plugin engines.<ul>
+<li>The sound, the parameters and the numbers are unchanged, so old projects and <code>.patch</code> files open on it as before.</li>
+<li>It frees about 15 KB of flash.</li>
+<li>A CHIP part shows <code>Missing: CHIP</code> on a card without the plugin and keeps its settings.</li>
+</ul>
+</li>
+<li><strong>Patch FX applies macros and automation.</strong> <code>O - Patch</code> now applies the macros and the automation of the slot it switches to, together with its values. An LFO or envelope that sits on the same slot type in both patches keeps running. One that changes type starts new.</li>
+<li><strong>The Model list rests before it loads.</strong> Every step onto another engine in the Model list waits 1 s on the engine before it is loaded, built-in engines included. Scrolling does not pick every engine on the way.</li>
+<li><strong>A busy audio block delays a note and never drops it.</strong> A synth note whose estimated cost would push the audio block over its time budget starts at the start of the next block. It is at most one block late. A voice that a new note takes over fades out in the block of the note.</li>
+<li><strong>Short delay mode switch.</strong> Switching between mono and ping pong with echoes ringing crossfades over about 90 ms and carries the echoes over. Before, it cut to unrelated echoes with a click.</li>
+<li><strong>Master insert 2 runs from internal memory.</strong> Both inserts run from one 8 KB slot of internal memory, so insert 2 no longer writes to the Tracker&#39;s flash.<ul>
+<li>A plugin that fits alone but not beside the other shows <code>Full:&lt;name&gt;</code> and loads when the other leaves room.</li>
+<li>The synth plugin bank takes the two freed sectors.</li>
+</ul>
+</li>
+</ul>
+<h3>Lower audio CPU</h3>
+<ul>
+<li>Even if you skip every new feature, 1.3.0 takes about 30 % less audio CPU than CE on any project CE can play.</li>
+<li>The short delay runs only the lines of the mode that is on.</li>
+<li>The reverb loop runs at half rate with the same room size, damping and decay time. It lives in internal memory now, so its 32 KB buffer in external memory is gone.</li>
+<li>The limiter, the sample voice loops and the sequencer clock are cheaper.</li>
+<li>All of these give the same output bit for bit, except the short delay mode switch.</li>
+<li>An unused sample input chain costs less audio CPU. The USB input stream of the original Tracker sends no data and a gate whose mixer inputs are silenced builds no output block. The output is unchanged.</li>
+</ul>
+<h3>Sample Editor effects</h3>
+<ul>
+<li>Transient Shaper has new envelope times and its Sustain gain is held back while a hit is rising.</li>
+<li>There are fourteen <code>.ptfx</code> effects in all, in <code>/Effects/</code>. The unzip replaces your old ones.</li>
+</ul>
+<h3>Workflow</h3>
+<ul>
+<li><strong>Add to Empty Slot.</strong> With files selected in the Sample Loader, Shift with the add button adds the selection and does not jump to the first empty slot. After a jump the instrument list and the memory bar refresh.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li>Installing a synth plugin no longer makes the audio crackle. The audio output renders ahead into a deeper buffer while the flash erases and the erase works in short slices.</li>
+<li>The delay feedback and the reverb damping start the same way a project load sets them.</li>
+<li>The master inserts of a project load wait like the synth engines do, so a project with inserts opens without a stall.</li>
+<li>A part whose engine is not on the card (for example CHIP without <code>chip.plg</code>) keeps that engine. Its Model list shows the <code>not installed</code> popup and changes nothing. Before, one encoder click turned the part into ACD.</li>
+</ul>
+<h3>Known issues</h3>
+<ul>
+<li>A patch saved by 1.3.0 with a macro amount in Scale mode plays with the old Add rule on 1.2.x, so that macro sounds different there.</li>
+<li>Macro depth mode cannot be switched on the unit yet.</li>
+<li>Glue and Phaser do not fit together. The second of the two insert slots shows <code>Full</code> and passes the audio.</li>
+<li>A part whose engine is missing (for example CHIP without <code>chip.plg</code>) still opens its Macros and Automation pages. Edits there are not kept.</li>
+<li>1.2.0 keeps at most 768 bytes of patch data it does not know. A patch saved by 1.3.0 with more than 765 bytes of such data does not load on 1.2.0. Normal patches carry 8 to 52 bytes.</li>
+<li>The first time you pick a plugin engine, the Tracker copies it into its internal flash. In a busy project this can still cause a short audio gap, much shorter than in 1.2.0. Switching to an engine that is already loaded is silent.</li>
+<li>Shift + Power screenshots can occasionally freeze the Tracker. Hold the power button to switch it off and on again.</li>
+</ul>
+<h3>Guides</h3>
+<ul>
+<li>The <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v1.3.0/docs/chords_and_macros.md" rel="noopener">chords and macros guide</a> explains macro depth, paraphony, chord capture, record join and Strum.</li>
+<li>The <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v1.3.0/docs/synth_order.md" rel="noopener">Synth order guide</a> explains how to hide and reorder engines.</li>
+<li>Updating from 1.1.0 or 1.2.0? Read the <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v1.3.0/UPGRADING.md" rel="noopener">upgrade guide</a> first. From 1.2.0, unzip the whole zip onto the card and then flash, because CHIP needs <code>chip.plg</code>.</li>
+</ul>
+<h3>Credits</h3>
+<p>1.3.0 builds on 1.2.0 and includes work from several people. Thank you to:</p>
+<ul>
+<li><strong>Jordan Duncan</strong> for Add to Empty Slot (<a href="https://github.com/polyend/tracker-ce/pull/58" rel="noopener">tracker-ce PR 58</a>).</li>
+<li><strong>Scott Lepore</strong> for per-track MIDI-in (<a href="https://github.com/polyend/tracker-ce/pull/51" rel="noopener">tracker-ce PR 51</a>).</li>
+<li><strong>Emanuele Lapponi</strong> for Transient Shaper (<a href="https://github.com/polyend/tracker-ce/pull/48" rel="noopener">tracker-ce PR 48</a>).</li>
+<li><strong>Marcin Spoczynski</strong> for <a href="https://github.com/opentracker-fw/opentracker-fx" rel="noopener">opentracker-fx</a> (MIT) and <a href="https://github.com/opentracker-fw/opentracker-synths" rel="noopener">opentracker-synths</a> (MIT). The Tape, Lo-Fi, Dirt, BBD and Phaser inserts and several sample effects are ports of its modules. The BBD chorus DSP and the Lo-Fi ladder weights come from <a href="https://github.com/sandlbn/polyend-tracker-re" rel="noopener">OpenTracker</a> 3.x by sandlbn (Apache-2.0).</li>
+<li><strong>Emilie Gillet</strong> of Mutable Instruments for the reverb in the Reverb sample effect (MIT), adapted for Polyend&#39;s Polyverb by Wojciech Jakóbczyk.</li>
+<li><strong>Polyend</strong> and the tracker-ce contributors for everything underneath.</li>
+</ul>
+<p>Console, Tube and Glue are original designs of this project.</p>
+<p>ACD, FAT, VAP, WTFM, PERC and PHZ are the names Polyend gives its own synth engines. They are used here only to say which engine a slot is modelled on. The engines in this firmware are not Polyend&#39;s code.</p>
+</div></details></div>
+</section><section class="rel" id="v1.2.0">
+  <div class="rel-rail"><h2>1.2.0</h2><p class="relmeta"><time datetime="2026-11-09">2026-11-09</time> </p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.2.0" rel="noopener">Downloads on GitHub</a></p></div>
+  <div class="rel-body"><div class="prose short"><p>1.2.0 moves most synth engines and a new set of master effects onto the SD card as plugins.</p>
+<ul>
+<li>Two master insert slots with seven inserts: Dirt, Tape, Lo-Fi, Console, Tube, BBD and Phaser.</li>
+<li>Twelve synth engines load from the card, among them the new Hand-Type and PLK, a plucked-string engine.</li>
+<li>Synth Automation gives every patch four slots, each an LFO or an envelope.</li>
+<li>Seven new Sample Editor effects, from Transient Shaper to Dub Echo.</li>
+<li>Most engines need up to about 15 percent less audio CPU than in 1.1.0.</li>
+<li>Add to Empty Slot, a MIDI in channel for each track and RAM or streaming for each sample.</li>
+<li>Re-issued on 2026-11-09 so that power off always switches the Tracker off. If you flashed 1.2.0 before that, flash it again.</li>
+</ul>
+</div><details class="full" id="v1.2.0-full"><summary>All changes in 1.2.0</summary><div class="prose"><p>1.2.0 is for the original Tracker.</p>
+<h3>Re-issue of 2026-11-09</h3>
+<ul>
+<li>The first 1.2.0 build could hang at the end of power off, with the screen on and every key dead. This build switches off every time.</li>
+<li>If you flashed 1.2.0 before the re-issue, flash <code>PolyendTracker_FF_1.2.0.ptf</code> again.</li>
+<li>The checksum of the first build starts with <code>02be31c5</code>. The checksum of this one starts with <code>a165597f</code>.</li>
+</ul>
+<h3>New</h3>
+<ul>
+<li><strong>Master insert plugins.</strong> Two insert slots process the master bus after the track mixers and before the limiter.<ul>
+<li>Seven inserts ship with the release: Dirt, Tape, Lo-Fi, Console, Tube, BBD and Phaser. Copy the <code>.plg</code> files to <code>/Plugins/<wbr>Master/</code> on the SD card.</li>
+<li>The Master button cycles Master, Track Mixer, Global Mixer and the new Inserts page. The page appears as soon as a plugin is on the card. Shift + Saturation on the Master screen opens it directly.</li>
+<li>Columns 2 and 3 pick the plugin for insert 1 and insert 2. Delete empties a slot. Columns 4 to 7 are the parameters of the focused insert, four at a time.</li>
+<li>The page lists up to 272 inserts and rescans the folder only when its contents changed.</li>
+<li>A project names its inserts by id and name and not by list position, so adding or removing plugin files never changes which insert a project uses.</li>
+<li>The settings are saved with the project in a small <code>plugins.txt</code> next to it.</li>
+</ul>
+</li>
+<li><strong>Mixer stage and Soft Knee.</strong> The first column of the Inserts page picks the stage that the track mixers run through before the inserts: Hard Clip, Soft Clip or the new Soft Knee.<ul>
+<li>Soft Knee leaves everything below -3 dBFS untouched and rounds off the peaks above it.</li>
+<li>Soft Knee is also a new entry in the Saturation list.</li>
+<li>A project that uses it opens on older firmware with Hard Clip.</li>
+</ul>
+</li>
+<li><strong>Dirt is now a plugin.</strong> The five built-in Dirt entries of 1.1.0 are gone from the Saturation list.<ul>
+<li>Dirt is <code>dirt.plg</code> with Type, Drive, Bits, Rate, Tone and Mix.</li>
+<li>A project saved with a 1.1.0 Dirt entry opens with Dirt in insert 1 at the same values when <code>dirt.plg</code> is on the card.</li>
+</ul>
+</li>
+<li><strong>Synth engines as plugins.</strong> Six engines are built in: ACD, FAT, VAP, WTFM, PERC and CHIP. The other twelve are plugins in <code>/Plugins/<wbr>Synth/</code>: JU6, PHZ, FM4, D-Type, CS-Type, A-Type, T-Type, 8-Type, Hand-Type, B-Type, Arc-Type and PLK.<ul>
+<li>They show up in the synth model list like any other engine, with their card logos.</li>
+<li>When the list rests on a plugin engine for half a second, the Tracker installs it and shows the popup <code>Loading &lt;NAME&gt;</code>. A project load installs the engines it needs.</li>
+<li>The synth library takes as many plugins as the card holds, up to 249 engines.</li>
+<li>Engine numbers, patch files and slots are the same as in 1.1.0, so old projects and patches find their engines.</li>
+<li>A part whose engine file is not on the card shows <code>Missing: &lt;NAME&gt;</code> and keeps its settings.</li>
+<li>Hand-Type and PLK are new in this release.</li>
+<li>PLK is a plucked-string engine (Karplus-Strong). Besides the string settings it has Vel Bright and Body. Vel Bright makes louder notes brighter. Body adds the resonances of a guitar body. Both start at 0, which is the plain string sound.</li>
+</ul>
+</li>
+<li><strong>Synth Automation.</strong> The Params button now cycles three Synth pages: Synth Parameters, Synth Macros and Synth Automation.<ul>
+<li>Each patch has four automation slots. A slot is Off, an LFO or an envelope and it drives one engine parameter or one macro.</li>
+<li>Pick the slot in column 1 and the destination in column 2.</li>
+<li>An envelope has Attack, Decay, Sustain, Release and Amount. An LFO has Shape, Speed and Amount.</li>
+<li>The automation is saved in the <code>.patch</code> file of the open slot, so each of the 16 patch slots has its own.</li>
+<li>Patches without automation save exactly as before.</li>
+<li>Older tracker-ff firmware still loads a patch with automation, plays its sound without the automation and keeps the automation data when it saves the patch.</li>
+</ul>
+</li>
+<li><strong>Safe plugin loading.</strong> Before a plugin starts, the Tracker leaves a marker on the card.<ul>
+<li>If a plugin ever crashes the Tracker, the next start loads no plugin by itself and the Inserts page names the one that crashed.</li>
+<li>Holding Shift during the first 4 seconds after power on does the same.</li>
+<li>Picking a plugin by hand still works.</li>
+</ul>
+</li>
+</ul>
+<h3>Lower audio CPU</h3>
+<ul>
+<li>The synth engines are compiled for speed and use faster floating point maths.</li>
+<li>Most engines need up to about 15 percent less audio CPU than in 1.1.0, which leaves more room for voices, inserts and automation.</li>
+<li>The synth engines and all twelve plugins are built for the faster maths, so use the plugin files from the zip with this image.</li>
+</ul>
+<h3>Sample Editor effects</h3>
+<p>Copy <code>.ptfx</code> files to <code>/Effects/</code> on the SD card and they appear in the Sample Editor effect list. They run when you press Preview or Apply and cost no firmware space.</p>
+<ul>
+<li><strong>Transient Shaper</strong> with Attack and Sustain from -12 to +12 dB. At 0 and 0 the sample is left bit for bit as it was.</li>
+<li><strong>Tape Saturation</strong> with Drive, Wow, Flutter and Mix.</li>
+<li><strong>Lo-Fi Chip</strong> with Bits, Rate, Ladder, Speaker and Mix.</li>
+<li><strong>Dirt Drive</strong> with Type, Drive, Bits, Rate, Tone and Mix.</li>
+<li><strong>BBD Chorus</strong> with Mode, Tone, Mix and Tail.</li>
+<li><strong>Dub Echo</strong> with Time, Fdbk, LowCut, Tone, Duck and Tail.</li>
+<li><strong>Reverb</strong> with Size, Damp, Predly, Diffus, Mix and Tail.</li>
+<li>Tape Saturation, Lo-Fi Chip, Dirt Drive, BBD Chorus, Dub Echo and Reverb are OpenTracker effects.</li>
+<li>Dub Echo, BBD Chorus and Reverb have a Tail option. Ring Out lets the echo or reverb die away past the end of the sample and Cut Off stops at the sample end.</li>
+</ul>
+<h3>Workflow</h3>
+<ul>
+<li><strong>Add to Empty Slot.</strong> In the Sample Loader hold Shift over a file and the Add button turns into Add to Empty Slot. Press it and the sample goes into the first free instrument slot and the cursor moves there.<ul>
+<li>With all 48 slots in use a popup says so and nothing is added.</li>
+<li>Without Shift, on folders and with a multi-selection nothing changes.</li>
+</ul>
+</li>
+<li><strong>Per-track MIDI-in.</strong> Config &gt; MIDI has eight new items, Track 1 to Track 8 in channel, each Off or CH1 to CH16.<ul>
+<li>In the pattern editor, notes on that channel play on the track&#39;s voice with the instrument last used on that track (instrument N for track N if there is none).</li>
+<li>Put several tracks on one channel for polyphony.</li>
+<li>Notes on a channel no track listens on behave as before.</li>
+<li>Existing settings are kept and the new items start Off.</li>
+</ul>
+</li>
+<li><strong>Sample Loader memory modes.</strong> Samples now load into RAM by default. A Mode button in the Sample Loader switches a sample between RAM and streaming from the card. The import page has an Import Stream button.</li>
+<li><strong>After a project load</strong> the Tracker switches to the pattern editor instead of staying on the File screen. Load errors still stay on the File screen.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li>Power off always switches the Tracker off. Before, it could hang at the end with the screen on and every key dead.</li>
+<li>The main loop and the display use less stack. A deep synth plugin together with an insert can no longer run past the end of the stack.</li>
+<li>8-Type and T-Type keep their working buffers out of the audio interrupt stack. Before, 8-Type playing while the Tracker wrote to the card could in the worst case run past the end of the stack. Their sound is unchanged.</li>
+<li>Dirt returns silence for silent input at low bit depths and no longer pushes a DC step when it switches to Asym.</li>
+<li>Project settings of the plugins survive a failed card write or a power cut during a save. A save that cannot write them now reports an error.</li>
+<li>Wavetable and granular position modulation clamps at 0 instead of jumping to the end of the sample.</li>
+<li>Performance mode end point changes follow sequencer mode 2.</li>
+<li>An unreadable folder on the card no longer breaks the firmware and sample file lists.</li>
+<li>The folder list of the Sample Loader no longer overruns its list when a folder cannot be read. The folder shows as empty with <code>/..</code>.</li>
+<li>A corrupt <code>.it</code> module file can no longer overflow the stack on import.</li>
+<li>An out of range audio connection index is rejected instead of writing one element past the input queue.</li>
+<li>The playhead stays inside backward, ping-pong and granular loops that are shorter than one pitch step. Before, the note turned into noise.</li>
+<li>Song blocks smaller than 32 steps copy and paste correctly.</li>
+<li>Synth FX performance control works from MIDI CC.</li>
+<li>The m/V and FX1/FX2 views of the pattern editor are easier to tell apart.</li>
+<li>A volume and tune bug and a redundant FX reset in the audio sequencer are fixed.</li>
+<li>The display, LED and file transfer code is faster.</li>
+<li>The CHIP engine no longer overloads the audio interrupt with many voices.</li>
+<li>Low memory no longer leads to a bad write. Big synth blocks come from the external memory, so changing the engine of a synth part works when the main memory is full. Project load, recording save, folder lists and the synth editor value lists check that they got their memory.</li>
+<li>The synth patch editor refuses a parameter or macro index outside the patch.</li>
+<li>Taking a screenshot with Shift + Power after visiting the Synth Parameters page could crash the Tracker.</li>
+<li>Changing the synth engine of a part repeatedly could crash the Tracker.</li>
+</ul>
+<h3>Known issues</h3>
+<ul>
+<li>The first time you pick a plugin engine, the Tracker copies it into its internal flash. In a busy project this can cause a short audio crack. Switching to an engine that is already loaded is silent.</li>
+<li>Shift + Power screenshots can occasionally freeze the Tracker. Hold the power button to switch it off and on again.</li>
+<li>The <code>O - Patch</code> step FX switches a part to the sound of another patch slot but keeps the macros and the automation of the slot that is open on the Synth screen. To hear a slot with its own macros and automation, select it on the Synth screen.</li>
+</ul>
+<h3>Credits</h3>
+<p>1.2.0 includes work from several people. Thank you to:</p>
+<ul>
+<li><strong>Jordan Duncan</strong> for Add to Empty Slot (<a href="https://github.com/polyend/tracker-ce/pull/58" rel="noopener">tracker-ce PR 58</a>).</li>
+<li><strong>Scott Lepore</strong> for per-track MIDI-in (<a href="https://github.com/polyend/tracker-ce/pull/51" rel="noopener">tracker-ce PR 51</a>).</li>
+<li><strong>Emanuele Lapponi</strong> for Transient Shaper (<a href="https://github.com/polyend/tracker-ce/pull/48" rel="noopener">tracker-ce PR 48</a>).</li>
+<li><strong>Marcin Spoczynski</strong> for <a href="https://github.com/opentracker-fw/opentracker-fx" rel="noopener">opentracker-fx</a> (MIT). The Tape, Lo-Fi, Dirt, BBD and Phaser inserts and the Tape Saturation, Lo-Fi Chip, Dirt Drive, Dub Echo and BBD Chorus sample effects are ports of its modules. The BBD chorus DSP and the Lo-Fi ladder weights come from <a href="https://github.com/sandlbn/polyend-tracker-re" rel="noopener">OpenTracker</a> 3.x by sandlbn (Apache-2.0) and the Phaser uses two math routines from its <code>va_dsp.h</code> (Apache-2.0).</li>
+<li><strong>Emilie Gillet</strong> of Mutable Instruments for the reverb in the Reverb sample effect (MIT), adapted for Polyend&#39;s Polyverb by Wojciech Jakóbczyk.</li>
+<li><strong>Polyend</strong> and the tracker-ce contributors for everything underneath, including the changes from upstream in this release by Sandroid, Łukasz Langa and FatRodzianko.</li>
+</ul>
+<p>The ports are rewritten in C for the Tracker and marked as modified in their source headers. Console and Tube are original designs of this project. Transient Shaper, Add to Empty Slot and per-track MIDI-in come from tracker-ce forks and keep the Polyend Tracker Community Edition license.</p>
+</div></details></div>
+</section><section class="rel" id="v1.1.0">
+  <div class="rel-rail"><h2>1.1.0</h2><p class="relmeta"><time datetime="2026-11-05">2026-11-05</time> </p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.1.0" rel="noopener">Downloads on GitHub</a></p></div>
+  <div class="rel-body"><div class="prose short"><p>1.1.0 gives every synth part on the original Tracker 16 patches and a pattern can switch between them on any step.</p>
+<ul>
+<li>The <code>O - Patch</code> step FX switches a synth part to another patch slot at a step, so one instrument changes its sound mid-pattern.</li>
+<li>16 synth engines, each instrument with up to 4 voices from a shared pool.</li>
+<li>Slot names survive a slot change and a project reload.</li>
+<li>Patch saves go through a backup copy, so the old patch loads if the card fails or the power drops halfway.</li>
+<li>Dirt runs live on the master bus with drive, fold and bitcrush in five fixed presets.</li>
+</ul>
+</div><details class="full" id="v1.1.0-full"><summary>All changes in 1.1.0</summary><div class="prose"><p>Polyend&#39;s synths run only on the Tracker+ and the Mini. 1.1.0 gives the original Tracker 16 engines of its own, made for its hardware and its memory. It is for the original Tracker and nothing else. On the Tracker+ and the Mini use upstream <a href="https://github.com/polyend/tracker-ce" rel="noopener">tracker-ce</a>.</p>
+<h3>Patch slots and the Patch FX</h3>
+<ul>
+<li>Every synth part keeps a bank of 16 patches in the project.</li>
+<li>The <code>O - Patch</code> step FX switches the part to one of them at a step, so a pattern can change the sound of an instrument.</li>
+<li>The slot selector is on the Synth screen.</li>
+<li>Slot 0 is the usual <code>&lt;N&gt;.patch</code>. Stock firmware opens the song with that sound and ignores the other slot files.</li>
+<li>Saving a project never deletes slot files from it, so a slot you clear comes back the next time you open the project.</li>
+<li><strong>Slot names.</strong> Each slot keeps its name when you move to another slot and back and after saving and reloading the project. The names live in a small <code>&lt;N&gt;.names</code> text file next to the slot files.</li>
+<li><strong>Engine changes keep your sound.</strong> Switch a synth part to another engine and back and the slot 0 patch and its name come back. Slots 1 to 15 keep their names.</li>
+<li><strong>Safe patch saves.</strong> A slot file is replaced through a backup copy. If the card fails or the power drops halfway, the old patch loads next time. A save that fails shows an error.</li>
+</ul>
+<h3>Synth engines</h3>
+<ul>
+<li>16 engines play as synth instruments in any project: ACD, FAT, VAP, WTFM, PERC, CHIP, JU6, PHZ, FM4, D-Type, CS-Type, A-Type, T-Type, 8-Type, B-Type and Arc-Type.</li>
+<li>Each synth instrument has up to 4 voices from a shared voice pool.</li>
+<li>A governor drops voices when the audio load gets too high, so the Tracker never stalls.</li>
+<li>Idle audio CPU stays low.</li>
+<li><code>.patch</code> files load and save from <code>Patches/<wbr>&lt;ENGINE&gt;/</code> on the SD card.</li>
+<li>Pitch bend works from MIDI and from the Micro-tune FX.</li>
+</ul>
+<h3>Dirt on the master</h3>
+<ul>
+<li>Dirt (drive, fold, bitcrush) runs live on the master bus before the limiter.</li>
+<li>Pick <code>Dirt Soft</code>, <code>Dirt Hard</code>, <code>Dirt Fold</code>, <code>Dirt Asym</code> or <code>Dirt Crush</code> in the Saturation entry of the master screen.</li>
+<li>The presets are fixed, so there are no parameters to edit. Drive is 15 on Crush and 35 on the other four.</li>
+<li>It costs about 1.6 to 2.6 points of the audio block and nothing in silence.</li>
+</ul>
+<h3>Credits</h3>
+<ul>
+<li>ACD, FAT, VAP, WTFM and PERC are clean-room engines from <a href="https://github.com/sandlbn/polyend-tracker-re" rel="noopener">OpenTracker</a> (Apache-2.0).</li>
+<li>JU6, FM4, D-Type, CS-Type, A-Type, T-Type, 8-Type, B-Type and Arc-Type come from <a href="https://github.com/opentracker-fw/opentracker-synths" rel="noopener">opentracker-synths</a> by Marcin Spoczynski (MIT).</li>
+<li>CHIP is Polyend&#39;s own open Chiptune voice from tracker-ce.</li>
+<li>PHZ is a phase distortion engine written for this project from Polyend&#39;s public Synth manual.</li>
+<li>Dirt is based on <a href="https://github.com/opentracker-fw/opentracker-fx" rel="noopener">opentracker-fx</a> by Marcin Spoczynski (MIT).</li>
+</ul>
+</div></details></div>
+</section><section class="rel" id="v1.0.0">
+  <div class="rel-rail"><h2>1.0.0</h2><p class="relmeta"><time datetime="2026-11-04">2026-11-04</time> </p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.0.0" rel="noopener">Downloads on GitHub</a></p></div>
+  <div class="rel-body"><div class="prose short"><p>The first tracker-ff release adds 17 synth engines to the original Tracker, which upstream firmware has only on the Tracker+ and the Mini.</p>
+<ul>
+<li>17 engines in one image: ACD, FAT, VAP, WTFM, PERC, CHIP, JU6, PHZ, FM4, D-Type, CS-Type, A-Type, T-Type, 8-Type, Hand-Type, B-Type and Arc-Type.</li>
+<li>Each synth instrument plays up to 4 voices from a shared pool and a governor drops voices when the audio load gets too high.</li>
+<li><code>.patch</code> files load and save from <code>Patches/<wbr>&lt;ENGINE&gt;/</code> on the SD card.</li>
+<li>Pitch bend works from MIDI and from the Micro-tune FX.</li>
+<li>Idle audio CPU is lower.</li>
+</ul>
+</div><details class="full" id="v1.0.0-full"><summary>All changes in 1.0.0</summary><div class="prose"><p>1.0.0 is for the original Tracker only. It is not built or tested for the Tracker+ or the Mini. For those use upstream <a href="https://github.com/polyend/tracker-ce" rel="noopener">tracker-ce</a>, the open source firmware from Polyend that tracker-ff is a fork of.</p>
+<h3>Synth engines</h3>
+<ul>
+<li>17 engines in one image: ACD, FAT, VAP, WTFM, PERC, CHIP, JU6, PHZ, FM4, D-Type, CS-Type, A-Type, T-Type, 8-Type, Hand-Type, B-Type and Arc-Type.</li>
+<li>Most come from OpenTracker and opentracker-synths.</li>
+<li>CHIP is Polyend&#39;s own open Chiptune voice.</li>
+<li>PHZ is a phase distortion engine written for this project from the public manual.</li>
+</ul>
+<h3>Voices</h3>
+<ul>
+<li>Up to 4 voices per synth instrument.</li>
+<li>A shared voice pool, 4 voices by default and at most 8.</li>
+<li>A governor drops voices when the audio load gets too high.</li>
+</ul>
+<h3>Patches and pitch bend</h3>
+<ul>
+<li><code>.patch</code> files load and save from <code>Patches/<wbr>&lt;ENGINE&gt;/</code> on the SD card.</li>
+<li>Pitch bend works from MIDI and from the Micro-tune FX.</li>
+</ul>
+<h3>Lower idle audio CPU</h3>
+<ul>
+<li>Synth parts with nothing sounding are skipped.</li>
+<li>The reverb and the short delay sleep when silent.</li>
+<li>One reverb buffer lives in internal memory.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li>Three out of bounds writes in the UI are fixed.</li>
+</ul>
+<h3>Not included</h3>
+<ul>
+<li>Polyend&#39;s DIRT and Shaping engines, because they exist only in Polyend&#39;s closed library.</li>
+<li>A project that uses an engine missing from the build gets that part reset to defaults on load.</li>
+</ul>
+</div></details></div>
+</section></div>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-beta.4/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-beta.4/NOTICE.md">NOTICE.md</a>.</p>
+    <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
+    <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
+  </div>
+</footer>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>

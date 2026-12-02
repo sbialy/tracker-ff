@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tape Stop and Start - tracker-ff</title>
+<meta name="description" content="Slow a track to a halt or spin a note up from a standstill with one step FX.">
+<meta name="color-scheme" content="dark">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body class="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <div class="wrap bar-in">
+    <a class="brand" href="../../" aria-label="tracker-ff home"><span class="brand-ff">FF</span><span class="brand-name">tracker-ff</span></a>
+    <nav aria-label="Main"><a href="../../features/" aria-current="page">Features</a><a href="../../videos/">Videos</a><a href="../../changelog/">Changelog</a><a href="../../install/" class="nav-install">Install</a></nav>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap fpage">
+  <p class="crumb"><a href="../../features/">Features</a> / <a href="../../features/#sequencing">Sequencing</a></p>
+  <h1>Tape Stop and Start</h1>
+  <p class="lede">Slow a track to a halt or spin a note up from a standstill with one step FX.</p>
+  <dl class="facts">
+    <div><dt>Since</dt><dd><a href="../../changelog/#v1.4.0">1.4.0</a></dd></div>
+    <div><dt>Runs on</dt><dd><span class="plat plat-og" title="Original Tracker">Original</span> <span class="plat plat-plus" title="Tracker+">Tracker+</span> <span class="plat plat-mini" title="Tracker Mini">Mini</span></dd></div>
+  </dl>
+  
+  
+  <div class="prose"><p>The Tape step FX works on sample tracks and Poly synth tracks.</p>
+<ul>
+<li>Values 1 to 64 are a <strong>Stop</strong> (<code>W</code>). The track slows to a crawl while the level fades out.</li>
+<li>Values 65 to 128 are a <strong>Start</strong> (<code>Z</code>). A note spins up from a standstill.</li>
+</ul>
+<p>The run lasts 1 to 64 quarters of a step (4 is one step). For a Start the length is the value minus 64.</p>
+<p>On the Tracker+ and the Mini a synth part on a stock engine ignores the Tape FX.</p>
+</div>
+  <p class="soon">Video coming with the 2.0.0 release.</p>
+  <p class="getit"><a class="btn" href="../../install/">Install tracker-ff</a> <a href="../../changelog/#v1.4.0">What else came in 1.4.0</a></p>
+  <section class="related"><h2>More in Sequencing</h2><ul><li><a href="../../features/parts/">Parts</a></li><li><a href="../../features/pattern-tools/">Pattern tools</a></li><li><a href="../../features/chords-and-strum/">Chords, Strum and Follow chord</a></li><li><a href="../../features/tables/">Tables</a></li><li><a href="../../features/step-fx/">Chance FX, Snap FX and Random seed</a></li></ul></section>
+</div>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-beta.4/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-beta.4/NOTICE.md">NOTICE.md</a>.</p>
+    <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
+    <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
+  </div>
+</footer>
+<script src="../../assets/site.js" defer></script>
+</body>
+</html>
