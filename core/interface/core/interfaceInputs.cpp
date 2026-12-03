@@ -1,3 +1,4 @@
+#include "CrashReport.h"
 #include "core/interface.h"
 #include "core/interfacePopups.h"
 
@@ -26,6 +27,11 @@ void Interface::potChange(uint8_t n, int16_t value)
 //=======================================================================
 void Interface::buttonChange(uint8_t n, uint8_t value)
 {
+    if (value == buttonPress && crashreport::dismissOnKey())
+    {
+        mtPopups.hide(); // the crash report notice: any key closes it and the key is not used
+        return;
+    }
 #ifdef FEATURE_SKIPBACK
     // Skip-back on: Shift + Sample Rec saves the last seconds of the master output on every page
     if (skipback::uiButton(n, value))

@@ -3,8 +3,8 @@
 # closed libPolySynth of the plus or mini sim. PRODUCT: plus (default) or mini. PLG_DIR: the .plg files (alco.plg). BIN: a ui_shot to run instead
 # of building one (a mutant build). OGBIN: the original Tracker ui_shot (build/ui-shot/ui_shot) for the project file rows, built when missing.
 # DEVTOOLS_DIR: the console checkout the plus and mini sims build with.
-#   N1  ALCO (plugin) part: Right x6 reaches the New note place, four Ups step Release, Continue, Cut, Fade and stay on Fade, four Downs back to Release
-#   N2  ACD (a stock engine): the row is not drawn (no ink in its area), Right x7 stops on the Delay column (the screen equals Right x5), Up leaves the part's New note alone
+#   N1  ALCO (plugin) part: Right x7 reaches the New note place, four Ups step Release, Continue, Cut, Fade and stay on Fade, four Downs back to Release
+#   N2  ACD (a stock engine): the row is not drawn (no ink in its area), Right x8 stops on the slot place (the screen equals Right x6), Up leaves the part's New note alone
 #   N3  the row follows the engine: ALCO then ACD on one part shows the page of a part that was always ACD (row gone), ACD then ALCO brings it back
 #   N7  a plugin part shows the block when the page is entered again (the project open case), not only after the pick
 #   N4  the stored value is the original Tracker's: the pair the page writes (raw bytes) == the OG sim's, a project saved here opens as that mode in
@@ -64,18 +64,18 @@ run() {
 pokes() { grep "^nna 0 " "$W/poke_$1.out" | awk '{printf "%s%s", (NR > 1 ? " " : ""), $4}'; }
 
 # ---- N1: the row on a plugin part
-run n1 ALCO "tap Right 6; wait 300; shot $W/n1_place.png; poke nna 0; tap Up; wait 200; poke nna 0; tap Up; wait 200; poke nna 0; tap Up; wait 200; poke nna 0; tap Up; wait 200; poke nna 0; tap Down; tap Down; tap Down; tap Down; wait 200; poke nna 0" &
+run n1 ALCO "tap Right 7; wait 300; shot $W/n1_place.png; poke nna 0; tap Up; wait 200; poke nna 0; tap Up; wait 200; poke nna 0; tap Up; wait 200; poke nna 0; tap Up; wait 200; poke nna 0; tap Down; tap Down; tap Down; tap Down; wait 200; poke nna 0" &
 # ---- N2 / N3: a stock engine, and the row following the engine
-run n2a ACD "tap Right 7; wait 300; shot $W/n2_r7.png; tap Up; wait 200; poke nna 0" &
-run n2b ACD "tap Right 5; wait 300; shot $W/n2_r5.png" &
-run n3a ALCO "pickmodel ACD; wait 400; tap Right 6; wait 300; shot $W/n3_acd.png; poke nna 0" &
-run n3b ACD "tap Right 6; wait 300; shot $W/n3_ref.png" &
-run n7 ALCO "tap Pattern; wait 400; tap Params; wait 1500; tap Right 6; wait 300; shot $W/n7.png" &
+run n2a ACD "tap Right 8; wait 300; shot $W/n2_r8.png; tap Up; wait 200; poke nna 0" &
+run n2b ACD "tap Right 7; wait 300; shot $W/n2_r6.png" &
+run n3a ALCO "pickmodel ACD; wait 400; tap Right 7; wait 300; shot $W/n3_acd.png; poke nna 0" &
+run n3b ACD "tap Right 7; wait 300; shot $W/n3_ref.png" &
+run n7 ALCO "tap Pattern; wait 400; tap Params; wait 1500; tap Right 7; wait 300; shot $W/n7.png" &
 wait
-run n3c ACD "pickmodel ALCO; wait 400; tap Right 6; wait 300; shot $W/n3_alco.png" &
-run n3d ALCO "tap Right 6; wait 300; shot $W/n3_alco_ref.png" &
+run n3c ACD "pickmodel ALCO; wait 400; tap Right 7; wait 300; shot $W/n3_alco.png" &
+run n3d ALCO "tap Right 7; wait 300; shot $W/n3_alco_ref.png" &
 wait
-[ "$(pokes n1)" = "0 1 2 3 3 0" ] && [ -s "$W/n1_place.png" ]; row "N1 $PRODUCT alco: Right x6 reaches New note, Up walks Release Continue Cut Fade and stops on Fade, Downs back (got '$(pokes n1)')" $?
+[ "$(pokes n1)" = "0 1 2 3 3 0" ] && [ -s "$W/n1_place.png" ]; row "N1 $PRODUCT alco: Right x7 reaches New note, Up walks Release Continue Cut Fade and stops on Fade, Downs back (got '$(pokes n1)')" $?
 # the New note block is drawn at x 625..795, y 243..273: its text is the brightest thing there (max channel value, the background is dark)
 ink() { "$PY" -I - "$W/$1" <<'PYEOF'
 import sys, zlib, struct
@@ -102,8 +102,8 @@ PYEOF
 # ink > 60: the block is drawn, < 60: it is not (checked first, the row message must not reset $?)
 I_N7=$(ink n7.png); I_ALCO=$(ink n1_place.png); I_ACD=$(ink n3_ref.png); I_A2D=$(ink n3_acd.png); I_D2A=$(ink n3_alco.png); I_ALCO2=$(ink n3_alco_ref.png)
 N1V=$(pokes n1); N2V=$(pokes n2a)
-[ "$N1V" = "0 1 2 3 3 0" ] && [ "${I_ALCO:-0}" -gt 60 ]; row "N1 $PRODUCT alco: the block is drawn (ink $I_ALCO), Right x6 reaches it, four Ups step Release Continue Cut Fade and stay on Fade, Downs back (got '$N1V')" $?
-same n2_r7.png n2_r5.png && [ "$N2V" = "0" ] && [ "${I_ACD:-255}" -lt 60 ]; row "N2 $PRODUCT acd: the block is not drawn (ink $I_ACD), Right x7 stays on the Delay column (== Right x5), Up leaves nna at Release (got '$N2V')" $?
+[ "$N1V" = "0 1 2 3 3 0" ] && [ "${I_ALCO:-0}" -gt 60 ]; row "N1 $PRODUCT alco: the block is drawn (ink $I_ALCO), Right x7 reaches it, four Ups step Release Continue Cut Fade and stay on Fade, Downs back (got '$N1V')" $?
+same n2_r8.png n2_r6.png && [ "$N2V" = "0" ] && [ "${I_ACD:-255}" -lt 60 ]; row "N2 $PRODUCT acd: the block is not drawn (ink $I_ACD), Right x8 stays on the slot place (== Right x6), Up leaves nna at Release (got '$N2V')" $?
 same n3_acd.png n3_ref.png && same n3_alco.png n3_alco_ref.png && [ "${I_A2D:-255}" -lt 60 ] && [ "${I_D2A:-0}" -gt 60 ] && [ "${I_ALCO2:-0}" -gt 60 ]
 row "N3 $PRODUCT the block follows the engine: ALCO then ACD loses it (ink $I_A2D), ACD then ALCO gets it (ink $I_D2A), both equal a part that was picked once" $?
 
@@ -111,7 +111,7 @@ row "N3 $PRODUCT the block follows the engine: ALCO then ACD loses it (ink $I_A2
 
 # ---- N4: the saved file is the OG's
 rm -rf "$W/p_plus" "$W/p_og"; mkdir -p "$W/p_plus" "$W/p_og"; cp -R "$W/card/Plugins" "$W/p_plus/"; cp -R "$W/card/Plugins" "$W/p_og/"
-(cd "$W" && UISHOT_POKE="$W/poke_s1" timeout 120 "$BIN" "$W/p_plus" "wait 500; instr 64; tap Params; wait 1500; pickmodel ALCO; wait 300; tap Right 6; tap Up; tap Up; wait 200; poke nna 0; saveproj nnaP" > "$W/s1.log" 2>&1)
+(cd "$W" && UISHOT_POKE="$W/poke_s1" timeout 120 "$BIN" "$W/p_plus" "wait 500; instr 64; tap Params; wait 1500; pickmodel ALCO; wait 300; tap Right 7; tap Up; tap Up; wait 200; poke nna 0; saveproj nnaP" > "$W/s1.log" 2>&1)
 (cd "$W" && UISHOT_POKE="$W/poke_s2" timeout 120 "$OGBIN" "$W/p_og" "wait 500; instr 64; poke nna 0 2; poke nna 0; saveproj nnaP" > "$W/s2.log" 2>&1)
 RAW_PLUS=$(grep '^nna 0 ' "$W/poke_s1.out" | tail -1 | cut -d' ' -f3-); RAW_OG=$(grep '^nna 0 ' "$W/poke_s2.out" | tail -1 | cut -d' ' -f3-)
 # the OG opens the project saved here, this sim opens the one the OG saved (each starts on another mode first)
@@ -130,7 +130,7 @@ TWO="setstep 0 0 60 64 0 0 0 0; setstep 0 4 64 64 0 0 0 0"
 run2() {   # run2 NAME "PAGE KEYS" "PRE" "STEPS": the keys run on the Synth page, then the pattern, the steps, 1.2 s of play
   run "$1" ALCO "$2; tap Pattern; wait 300; $3; wait 300; $4; audio 1; wav $W/$1.wav; tap Play; wait 1200; tap Play; wait 400; wav off"
 }
-UP() { local k=""; for ((i = 0; i < $1; i++)); do k="$k; tap Up"; done; echo "tap Right 6$k; wait 200"; }
+UP() { local k=""; for ((i = 0; i < $1; i++)); do k="$k; tap Up"; done; echo "tap Right 7$k; wait 200"; }
 run2 r_alone "wait 100" "$V4" "setstep 0 4 64 64 0 0 0 0" &
 run2 r_rel "wait 100" "$V4" "$TWO" &
 run2 r_cut_ui "$(UP 2)" "$V4" "$TWO" &

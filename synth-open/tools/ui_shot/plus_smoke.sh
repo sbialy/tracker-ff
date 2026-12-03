@@ -298,9 +298,50 @@ if [ -s "$H/harness.elf" ]; then
     if grep -q '^slotfill part 1 slot 3 t 80 select 2 saved 1 back 1$' "$WORK/poke_pfx.out" && [[ "$r0" == *" slot 0 applied -1 filled 9 "* ]] \
         && [[ "$r1" == *" slot 0 applied 3 filled 9 "* ]] && [ "${r0##* }" != "${r1##* }" ] && [ "${np:-0}" -gt "${np0:-0}" ] \
         && [[ "$r5" == *" applied -1 "* ]] && [ "${r5##* }" = "${r0##* }" ] && [ -s "$WORK/card_pfx/Workspace/1-3.patch" ] && replay_eq pfx 1 acd && replay_eq pfx0 1 acd; then
-        ok "Patch FX: slot 3 (80 %) played by FX 3 ($np par lines on the guest, bit identical to run.py --events), FX 5 (no file) ignored ($np0 par lines), rawvals '${r1:0:60}...'"
+        ok "Patch FX: slot 3 (80 %) played by FX 3 ($np par lines on the guest, bit identical to run.py --events), FX 5 (no file) plays slot 0 ($np0 par lines), rawvals '${r1:0:60}...'"
     else bad "Patch FX: slotfill $(grep '^slotfill' "$WORK/poke_pfx.out" 2>/dev/null) r0 '${r0:0:60}' r1 '${r1:0:60}' r5 '${r5:0:60}' par $np/$np0 ($WORK/pfx.log, $WORK/guest_pfx)"; fi
 else bad "step 15 Patch FX: no harness (step 6)"; fi
+
+# 15d poly-patch-delete: delete a slot (Synth::deletePatchSlot, the call of the Delete confirm, Shift + Delete on this keyboard) on the real bank.
+#   Part 1 (ACD), slots 3 5 7 filled (poke slotfill), slot 3 deleted, slot 0 refused. The bank has slots 0 5 7 (slotstate), the Workspace has no
+#   1-3.patch. A step with Patch 3 now plays slot 0 (rawvals applied -1, slot 0's values), a step with Patch 5 plays slot 5 (applied 5). The guest
+#   stream is bit identical to run.py --events
+# 15e poly-patch-random-filled: the Random FX next to a Patch FX rolls among the FILLED slots (seqPatchRoll.h, Synth::patchFilledMask). Same bank
+#   (0 5 7, slot 3 deleted), 4 steps with Patch 5 + Random 255, 60 polls of rawvals while it plays: only slot 0 (applied -1), 5 and 7 are played, never
+#   the deleted slot 3 or an empty one, and at least two of them
+if [ -s "$H/harness.elf" ]; then
+    rm -rf "$WORK/card_pdel"; mkdir -p "$WORK/card_pdel"
+    grun pdel card_pdel "wait 500; instr 65; tap Params; wait 1500; poke slotfill 1 3 80; poke slotfill 1 5 40; poke slotfill 1 7 60; poke slotstate 1; poke rawvals 1; poke slotdel 1 3; poke slotdel 1 0; poke slotstate 1; tap Pattern; wait 300; setstep 0 0 60 65 46 3 0 0; audio 1; tap Play; wait 800; tap Play; wait 300; poke rawvals 1; setstep 0 0 60 65 46 5 0 0; tap Play; wait 800; tap Play; wait 300; poke rawvals 1"
+    d0=$(grep '^rawvals part 1' "$WORK/poke_pdel.out" 2>/dev/null | sed -n 1p); d3=$(grep '^rawvals part 1' "$WORK/poke_pdel.out" 2>/dev/null | sed -n 2p); d5=$(grep '^rawvals part 1' "$WORK/poke_pdel.out" 2>/dev/null | sed -n 3p)
+    ss=$(grep '^slotstate part 1' "$WORK/poke_pdel.out" 2>/dev/null | sed -E 's/.* has ([01]{16}).*/\1/' | tr '\n' ' ')
+    if [ "$ss" = "1001010100000000 1000010100000000 " ] && grep -q '^slotdel part 1 slot 3 rc 1 open 0 ' "$WORK/poke_pdel.out" && grep -q '^slotdel part 1 slot 0 rc 0 ' "$WORK/poke_pdel.out" \
+        && [ ! -e "$WORK/card_pdel/Workspace/1-3.patch" ] && [ -s "$WORK/card_pdel/Workspace/1-5.patch" ] && [ -s "$WORK/card_pdel/Workspace/1-7.patch" ] \
+        && [[ "$d3" == *" applied -1 "* ]] && [ "${d3##* }" = "${d0##* }" ] && [[ "$d5" == *" applied 5 "* ]] && [ "${d5##* }" != "${d0##* }" ] && replay_eq pdel 1 acd; then
+        ok "slot delete: slot 3 gone (bank $ss, Workspace file removed, slot 0 refused), Patch FX 3 plays slot 0's values, Patch FX 5 plays slot 5, bit identical to run.py --events"
+    else bad "slot delete: slotstate '$ss' d0 '${d0:0:60}' d3 '${d3:0:60}' d5 '${d5:0:60}' ($WORK/pdel.log, $WORK/poke_pdel.out)"; fi
+    rm -rf "$WORK/card_prf"; mkdir -p "$WORK/card_prf"
+    prf_steps=""; for st in 0 1 2 3; do prf_steps="$prf_steps setstep 0 $st 60 65 46 5 16 255;"; done
+    prf_poll=""; for _ in $(seq 1 60); do prf_poll="$prf_poll poke rawvals 1; wait 115;"; done
+    grun prf card_prf "wait 500; instr 65; tap Params; wait 1500; poke slotfill 1 3 80; poke slotfill 1 5 40; poke slotfill 1 7 60; poke slotdel 1 3; tap Pattern; wait 300; patlen 4; seed 3;$prf_steps audio 1; tap Play; wait 60;$prf_poll tap Play; wait 300"
+    pa=$(grep '^rawvals part 1' "$WORK/poke_prf.out" 2>/dev/null | sed -E 's/.* applied (-?[0-9]+) .*/\1/' | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}')
+    pk=$(grep '^rawvals part 1' "$WORK/poke_prf.out" 2>/dev/null | sed -E 's/.* applied (-?[0-9]+) .*/\1/' | sort -u | tr '\n' ' ')
+    if [ "$pk" = "-1 5 7 " ] || [ "$pk" = "-1 5 " ] || [ "$pk" = "-1 7 " ] || [ "$pk" = "5 7 " ]; then
+        ok "Random FX over the filled slots: Patch 5 + Random 255 plays only slot 0 / 5 / 7 (applied counts: $pa), never the deleted slot 3"
+    else bad "Random FX over the filled slots: applied values '$pk' counts '$pa' ($WORK/poke_prf.out)"; fi
+else bad "step 15d/15e slot delete and Random over the filled slots: no harness (step 6)"; fi
+
+# 15f t-tplus-align: the Delete KEY on the slot place (the 7th place of the Synth screen, as on the original Tracker) and Shift + Delete from any
+#   place, through the real keys and the confirm popup (F8 Delete). Part 1 (ACD), slots 1 and 2 filled, Right x6 to the slot place, Up x2 opens slot 2,
+#   Delete + F8 deletes it (slot 0 opens, 1-2.patch gone from the Workspace, slot 1 stays). Then slot 1 is opened with Shift + Up and deleted with
+#   Shift + Delete from place 0 + F8
+if [ -s "$H/harness.elf" ]; then
+    rm -rf "$WORK/card_dkey"; mkdir -p "$WORK/card_dkey"
+    grun dkey card_dkey "wait 500; instr 65; tap Params; wait 1500; poke slotfill 1 1 20; poke slotfill 1 2 50; tap Right 6; wait 300; tap Up 2; wait 400; poke heading; poke slotstate 1; tap Delete; wait 500; tap F8; wait 800; poke slotstate 1; tap Left 6; wait 300; hold Shift; tap Up; wait 300; unhold Shift; wait 300; poke slotstate 1; hold Shift; tap Delete; unhold Shift; wait 500; tap F8; wait 800; poke slotstate 1"
+    dk=$(grep '^slotstate part 1' "$WORK/poke_dkey.out" 2>/dev/null | sed -E 's/^slotstate part 1 open ([0-9]+) has ([01]{16}).*/\1:\2/' | tr '\n' ' ')
+    if [ "$dk" = "2:1110000000000000 0:1100000000000000 1:1100000000000000 0:1000000000000000 " ] && [ ! -e "$WORK/card_dkey/Workspace/1-2.patch" ] && [ ! -e "$WORK/card_dkey/Workspace/1-1.patch" ]; then
+        ok "slot delete keys: Delete on the slot place + F8 removes the open slot 2, Shift + Delete from place 0 + F8 removes slot 1 (bank $dk)"
+    else bad "slot delete keys: slotstate '$dk' ($WORK/dkey.log, $WORK/poke_dkey.out)"; fi
+else bad "step 15f slot delete keys: no harness (step 6)"; fi
 
 # 16 P12 step 3 (ref/ff-imx-port-plan.md): the Morph step FX (id 49) over the same bank. Part 1 (ACD), slot 3 filled as in step 15. A step
 #   with Patch 3 + Morph 50 blends slot 0 and slot 3 (Patch next to Morph only names the target): rawvals applied 16 (the blend), every value
@@ -335,7 +376,7 @@ else bad "step 16 Morph FX: no harness or no step 15 run"; fi
 
 # 17 P12 round 4 (ref/ff-imx-port-plan.md): the Morph target and the slot names (<P>.names, the MK66 format of synth-open/open_slotnames.h) and
 #   the MK66 rounding rule. Run pnm, part 1 (ACD): slot 3 filled at 80 %, opened (slotsel), saved to the library as P12SLOT3 (its name now),
-#   slot 0 again, then Shift + Right twice on the Synth screen: Morph target 3, the heading "Slot 0  Morph 3:". Save As P12NAMES (fmsave).
+#   slot 0 again, then Right x6 to the slot place and Shift + encoder twice (as on the original Tracker): Morph target 3, the heading "Slot 0  Morph 3:". Save As P12NAMES (fmsave).
 #   The Workspace/1.names is then removed by hand and run pnm2 boots the same card: target back to the default 1 until fmopen P12NAMES brings
 #   the project's 1.names back (copyWorkspacePatches): target 3, slot 3 named P12SLOT3. A Morph 50 step without a Patch FX next to it then
 #   blends to slot 3: the values equal step 16's Patch 3 + Morph 50 and the guest stream is bit identical to run.py --events.
@@ -348,7 +389,7 @@ else bad "step 16 Morph FX: no harness or no step 15 run"; fi
 #   Morph 50 alone. pkr: Patch 3 + Morph 50 twice. pkr1: Patch 3, then Patch 3 + Morph 100
 if [ -s "$H/harness.elf" ] && [ -s "$WORK/poke_pmo.out" ]; then
     rm -rf "$WORK/card_pnm"; mkdir -p "$WORK/card_pnm"
-    grun pnm card_pnm "wait 500; instr 65; tap Params; wait 1500; poke slotfill 1 3 80; poke slotsel 1 3; poke synthlib save 1 P12SLOT3; poke slotsel 1 0; wait 300; hold Shift; tap Right; wait 300; tap Right; wait 300; unhold Shift; wait 500; poke heading; poke slotnames 1; poke fmsave - P12NAMES; wait 4000; poke slotnames 1"
+    grun pnm card_pnm "wait 500; instr 65; tap Params; wait 1500; poke slotfill 1 3 80; poke slotsel 1 3; poke synthlib save 1 P12SLOT3; poke slotsel 1 0; wait 300; tap Right 6; wait 300; hold Shift; enc 1; wait 300; enc 1; wait 300; unhold Shift; wait 500; poke heading; poke slotnames 1; poke fmsave - P12NAMES; wait 4000; poke slotnames 1"
     ws_names="$(cat "$WORK/card_pnm/Workspace/1.names" 2>/dev/null | tr '\n' '/')"; pj_names="$(find "$WORK/card_pnm" -path '*P12NAMES*' -name 1.names | head -1)"
     rm -f "$WORK/card_pnm/Workspace/1.names"
     grun pnm2 card_pnm "wait 500; instr 65; tap Params; wait 1500; poke slotnames 1; poke fmopen - P12NAMES; wait 4000; tap Pattern; wait 300; instr 65; tap Params; wait 1500; poke slotnames 1; poke heading; tap Pattern; wait 300; setstep 0 0 60 65 46 3 0 0; audio 1; tap Play; wait 800; tap Play; wait 300; setstep 0 0 60 65 49 50 0 0; tap Play; wait 800; tap Play; wait 300; poke rawvals 1"
@@ -359,7 +400,7 @@ if [ -s "$H/harness.elf" ] && [ -s "$WORK/poke_pmo.out" ]; then
     if [[ "$s1" == "slotnames part 1 target 3 open 0 names 3=P12SLOT3" ]] && [[ "$h1" == "heading label Slot 0  Morph 3:"* ]] && [ "$ws_names" = "tffnames 1/3=P12SLOT3/m=3/" ] \
         && [ -s "$pj_names" ] && [[ "$s2a" == "slotnames part 1 target 1 open 0 names -" ]] && [[ "$s2b" == "slotnames part 1 target 3 open 0 names 3=P12SLOT3" ]] \
         && [[ "$h2" == "heading label Slot 0  Morph 3:"* ]] && [[ "$rn" == *" applied 16 "* ]] && [ "${rn##* }" = "${rm50##* }" ] && replay_eq pnm2 1 acd; then
-        ok "Morph target and slot names: Shift + Right x2 -> target 3 ('$h1'), Workspace 1.names '$ws_names', project copy restored by fmopen ('$s2b'), Morph 50 alone blends to slot 3 = step 16's values, bit identical to run.py --events"
+        ok "Morph target and slot names: Shift + encoder x2 on the slot place -> target 3 ('$h1'), Workspace 1.names '$ws_names', project copy restored by fmopen ('$s2b'), Morph 50 alone blends to slot 3 = step 16's values, bit identical to run.py --events"
     else bad "Morph target / names: s1 '$s1' h1 '$h1' ws '$ws_names' proj '$pj_names' s2 '$s2a' / '$s2b' h2 '$h2' rn '${rn:0:60}' ($WORK/pnm.log, $WORK/pnm2.log)"; fi
     rm -rf "$WORK/card_pkr"; mkdir -p "$WORK/card_pkr"
     grun pkr card_pkr "wait 500; instr 65; tap Params; wait 600; pickmodel VAP; wait 300; poke slotfill 1 3 30; poke rawvals 1; poke morphkinds 1; tap Pattern; wait 300; setstep 0 0 60 65 46 3 49 50; audio 1; tap Play; wait 800; tap Play; wait 300; setstep 0 0 60 65 46 3 49 50; tap Play; wait 800; tap Play; wait 300; poke rawvals 1"

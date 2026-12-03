@@ -29,6 +29,7 @@
 #include "core_cm7.h"
 #include "fsl_dmamux.h"
 #include "fsl_edma.h"
+#include "HwHealth.h"
 #include "fsl_sai.h"
 #include "memcpy_audio.h"
 #include "peripherals.h"
@@ -42,6 +43,18 @@ AT_QUICKACCESS_SECTION_DATA_ALIGN(static edma_tcd_t s_emdaTcd, 32);
 
 void EDMA_TX_Callback(edma_handle_t*, void*, bool, uint32_t)
 {
+    // transmit FIFO flags for the /.develop page (HwHealth.h): FEF = underrun (cleared with a write of 1), FWF = FIFO empty now
+    const uint32_t flags = SAI_TxGetStatusFlag(SAI1);
+    if (flags & (kSAI_FIFOErrorFlag | kSAI_FIFOWarningFlag))
+    {
+        HwHealth& h = hwHealth();
+        if (flags & kSAI_FIFOWarningFlag) h.i2sFwf = h.i2sFwf + 1;
+        if (flags & kSAI_FIFOErrorFlag)
+        {
+            h.i2sFef = h.i2sFef + 1;
+            SAI_TxClearStatusFlags(SAI1, kSAI_FIFOErrorFlag);
+        }
+    }
     AudioOutputI2S::isr();
 }
 
@@ -79,8 +92,15 @@ void AudioOutputI2S::begin(void (*updateBuffersFunc)(void* left, void* right))
     SAI_TxSetChannelFIFOMask(SAI1, 1U << 0);
 }
 
+// the audio interrupt watchdog (FaultRestart.cpp ffImxAudioStuck, checked by SysTick): the ms the interrupt was entered | 1, 0 while it is
+// not running. Zero initialised, so it sits in .bss and costs no .data
+extern volatile uint32_t msTicks; // TimeControl.cpp
+extern "C" volatile uint32_t ff_audio_isr_ms;
+volatile uint32_t ff_audio_isr_ms = 0;
+
 void AudioOutputI2S::isr(void)
 {
+    ff_audio_isr_ms = msTicks | 1u;
     int16_t* dest;
     uint32_t offset;
     static bool firstHalf = false;
@@ -110,6 +130,26 @@ void AudioOutputI2S::isr(void)
     }
 
     memcpy_tointerleaveLR(dest, buffer_left + offset, buffer_right + offset);
+    ff_audio_isr_ms = 0;
+}
+
+// ffImxFault (FaultRestart.cpp, Tracker+ and Mini): the CPU is gone and nobody renders blocks any more, so the DMA would replay the two
+// blocks of the ring for ever, a buzz. Zero the ring, let the DMA move the zeros into the TX FIFO (a busy wait on the cycle counter, the
+// fault handler cannot rely on a timer interrupt), then stop the DMA channel and the SAI. Runs inside the fault handler: nothing here
+// allocates, locks or calls into a library other than the register level fsl calls.
+extern "C" void ff_audio_fault_mute(void)
+{
+    for (uint32_t i = 0; i < kAudioBlockSamples * 2; i++)
+    {
+        i2s_tx_buffer[i] = 0;
+    }
+    __DSB();
+    const uint32_t start = DWT->CYCCNT;
+    while (DWT->CYCCNT - start < 6000000u) // 10 ms at 600 MHz, more than the 5.8 ms of the whole ring
+    {
+    }
+    EDMA_StopTransfer(&SAI1_TX_Handle);
+    SAI_TxEnable(SAI1, false);
 }
 
 void AudioOutputI2S::config_i2s(void)

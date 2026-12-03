@@ -1,0 +1,215 @@
+diff --git a/core/interface/instrumentEditor/sh_repro.cpp b/core/interface/instrumentEditor/sh_repro.cpp
+new file mode 100644
+index 00000000..7ec0ce62
+--- /dev/null
++++ b/core/interface/instrumentEditor/sh_repro.cpp
+@@ -0,0 +1,179 @@
++// REPRO ONLY (poly-imx-sh-artifacts round 2, never on a release branch): a Renode row arms g_shRepro from the monitor, the main loop
++// sets up three synth parts (FAT, ACD, VAP) with held chords and Synth Automation slots through the firmware's own calls, and the audio
++// interrupt records every block's Profiler time into s_shBlk (SDRAM) once the sequencer plays. The resc dumps s_shBlk at the end.
++#if defined(PLATFORM_IMX)
++#include "Profiler.h"
++#include "instrumentEditor.h"
++#include "mtAudioEngine.h"
++#include "mtSequencer.h"
++#include "mtStructs.h"
++#include "partAuto.h"
++#include "Synth.h"
++
++#include <cr_section_macros.h>
++#include <ctype.h>
++#include <string.h>
++#include "interruptsControl.h"
++
++// [0] arm: 0xA5 = set up now, the main loop writes 0x5A when done (0xEE: a part has no Cutoff)
++// [1] shape 0 RevSaw 1 Saw 2 Triangle 3 Square 4 S&H, 0xFF = automation Off (control row)
++// [2] speed index (open_modrun.h kModRate) [3] Cutoff amount % (int8) [4..6] voices FAT ACD VAP [7] notes FAT [8] notes ACD [9] notes VAP
++// [10] pitch slot amount % (int8, 0 = no pitch slot) [11] restrike every n steps (0 = step 0 only) [12] found mask (out)
++// [13..15] Cutoff param id per part (out) [16..18] pitch param id per part (out, 0xFF none) [19] second slot names: 0 Tune/Pitch, 1 Note Track
++// round 5 (high chord rows): [20] note A, [21] note B (0 = the built-in chord), tracks alternate A, B. [22] Cutoff base in Hz (0 = leave the default).
++// [25] != 0: FAT macro mode, part 0 slot 0 = LFO on macro (byte - 1), M3 Motion = 3 (the FAT M3 row of poly-rel200-final-merge).
++// [26] the knob (stored CC 0..127) of the macro of [25], 0 = leave. The FAT M3 row uses 0x40 (50 %).
++// [27] != 0: FAT amp sustain (17) and 13 to 1 (the FAT M3 row).
++// [23] Note Track base: 0 = leave, else (byte - 128) / 10 (0x80 = 0.0). [3] = 0 leaves the Cutoff slot empty. [24] != 0: engine of part 2 (3 = WTFM).
++extern "C" __attribute__((used)) volatile uint8_t g_shRepro[32] = { 0 };
++extern "C" __attribute__((used)) volatile uint32_t g_shBlkN = 0;
++__NOINIT(EXTERNAL_RAM) __attribute__((used)) uint16_t s_shBlk[256]; // 512 B (only 704 B of SDRAM free on the 2.0.0 Mini): the base Mini has 4,480 B SDRAM free
++
++namespace
++{
++bool nameHas(const char* n, const char* key)
++{
++    const size_t kl = strlen(key);
++    for (const char* p = n; *p; p++)
++    {
++        size_t i = 0;
++        while (i < kl && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)key[i]))
++            i++;
++        if (i == kl)
++            return true;
++    }
++    return false;
++}
++
++int findParam(Synth* s, int part, const char* const* keys, int nKeys)
++{
++    const auto& md = s->getPatch(part).getMetadata();
++    for (int k = 0; k < nKeys; k++)
++        for (size_t i = 0; i < md.params.size(); i++)
++        {
++            const auto& q = md.params[i];
++            if (!q.isEnum && float(q.minValue) != float(q.maxValue) && !q.displayName.empty() && nameHas(q.displayName.c_str(), keys[k]))
++                return int(i);
++        }
++    return -1;
++}
++
++void setSlot(Synth* s, int part, int k, int id, uint8_t shape, uint8_t speed, int8_t amount)
++{
++    polysynth::open::ModSlot m;
++    if (id >= 0 && shape != 0xFF)
++    {
++        const auto& md = s->getPatch(part).getMetadata();
++        m.type = polysynth::open::ModType::kLfo;
++        m.kind = polysynth::open::ModKind::kParam;
++        m.shape = shape;
++        m.speed = speed;
++        m.amount = amount;
++        m.index = int16_t(id);
++        strncpy(m.name, md.params[size_t(id)].displayName.c_str(), polysynth::open::kModNameMax);
++        m.name[polysynth::open::kModNameMax] = 0;
++        s->autoResolve(part, m);
++    }
++    partauto::setFull(part, k, m);
++}
++
++// round FAT M3: slot k drives macro m (kModPickMacro + m) with an LFO
++void setMacroSlot(Synth* s, int part, int k, int m, uint8_t shape, uint8_t speed, int8_t amount)
++{
++    polysynth::open::ModSlot sl;
++    sl.type = polysynth::open::ModType::kLfo;
++    sl.shape = shape;
++    sl.speed = speed;
++    sl.amount = amount;
++    s->autoSetDest(part, sl, polysynth::open::kModPickMacro + m);
++    partauto::setFull(part, k, sl);
++}
++} // namespace
++
++void shReproTick()
++{
++    if (g_shRepro[0] != 0xA5)
++        return;
++    Synth* const s = instrumentEditor.getSynth();
++    static const int kStored[3] = { 1, 0, 2 }; // FAT, ACD, VAP (registry.cpp stored numbers)
++    static const char* const kCut[] = { "Cutoff" };
++    static const char* const kPitch[] = { "Tune", "Pitch", "Detune", "Fine" };
++    static const char* const kNote[] = { "Note" };
++    static const int8_t kChord[8] = { 48, 52, 55, 59, 62, 64, 67, 71 };
++    uint8_t found = 0;
++    int track = 0;
++    Sequencer::strPattern* pat = sequencer.getPatternToUI();
++    for (int t = 0; t < 8; t++)
++        sequencer.clearSingleTrack(&pat->track[t]);
++    const int len = pat->track[0].length + 1;
++    for (int p = 0; p < 3; p++)
++    {
++        SynthPartSettings& set = mtProject.values.synthPart[p];
++        const int eng = (p == 2 && g_shRepro[24]) ? int(g_shRepro[24]) : kStored[p];
++        set.synthType = eng;
++        s->setPartEngine(p, eng);
++        if (g_shRepro[25] && p == 0 && g_shRepro[26])
++            set.macroValue[int(g_shRepro[25]) - 1] = g_shRepro[26] == 0xFF ? 0 : g_shRepro[26]; // [26]: the knob CC of the driven macro (0xFF = 0)
++        set.voiceCount = std::min<int>(g_shRepro[4 + p], s->getMaxVoiceCount(p));
++        s->setVoiceCount(p, set.voiceCount);
++        engine.refreshSynthInstrumentParams(set, p);
++        const int cut = findParam(s, p, kCut, 1);
++        const int pit = int8_t(g_shRepro[10]) == 0 ? -1 : (g_shRepro[19] == 1 ? findParam(s, p, kNote, 1) : findParam(s, p, kPitch, 4));
++        g_shRepro[13 + p] = uint8_t(cut);
++        g_shRepro[16 + p] = uint8_t(pit);
++        if (cut >= 0)
++            found = uint8_t(found | (1u << p));
++        if (g_shRepro[22] && cut >= 0)
++        {
++            DISABLE_AUDIO_INTERRUPTS();
++            s->getPatch(p).setParamValue(cut, float(g_shRepro[22]), polysynth::Patch::ParamChangeSource::kKnob);
++            ENABLE_AUDIO_INTERRUPTS();
++        }
++        if (g_shRepro[23] && g_shRepro[19] == 1 && pit >= 0)
++        {
++            DISABLE_AUDIO_INTERRUPTS();
++            s->getPatch(p).setParamValue(pit, float(int(g_shRepro[23]) - 128) / 10.0f, polysynth::Patch::ParamChangeSource::kKnob);
++            ENABLE_AUDIO_INTERRUPTS();
++        }
++        if (g_shRepro[27] && p == 0)
++        {
++            // FAT M3 row (the Unicorn repro of the beta 4 report): amp sustain 17 and filter env sustain 13 to 1 so the note holds
++            DISABLE_AUDIO_INTERRUPTS();
++            s->getPatch(p).setParamValue(17, 1.0f, polysynth::Patch::ParamChangeSource::kKnob);
++            s->getPatch(p).setParamValue(13, 1.0f, polysynth::Patch::ParamChangeSource::kKnob);
++            ENABLE_AUDIO_INTERRUPTS();
++        }
++        setSlot(s, p, 0, cut, g_shRepro[3] == 0 ? uint8_t(0xFF) : g_shRepro[1], g_shRepro[2], int8_t(g_shRepro[3]));
++        setSlot(s, p, 1, pit, g_shRepro[1], g_shRepro[2], int8_t(g_shRepro[10]));
++        if (g_shRepro[25] && p == 0)
++        {
++            // FAT macro mode: slot 0 = LFO on macro (byte 25 - 1), the pitch slot stays as set
++            setMacroSlot(s, p, 0, int(g_shRepro[25]) - 1, g_shRepro[1], g_shRepro[2], int8_t(g_shRepro[3]));
++        }
++        for (int k = 2; k < partauto::kSlots; k++)
++            setSlot(s, p, k, -1, 0xFF, 0, 0);
++        for (int n = 0; n < g_shRepro[7 + p] && track < 8; n++, track++)
++        {
++            const int every = g_shRepro[11] ? g_shRepro[11] : len;
++            for (int st = 0; st < len; st += every)
++            {
++                pat->track[track].step[st].note = g_shRepro[20] ? int8_t(g_shRepro[(track & 1) ? 21 : 20]) : kChord[(track + p) & 7];
++                pat->track[track].step[st].instrument = uint8_t(SYNTH_INSTRUMENTS_START_IDX + p);
++            }
++        }
++    }
++    mtProject.values.lastUsedInstrument = SYNTH_INSTRUMENTS_START_IDX;
++    g_shRepro[12] = found;
++    g_shRepro[0] = found == 7 ? 0x5A : 0xEE;
++}
++
++// audio interrupt, after stopMeasuringAudio: the block's time in us while the sequencer plays
++void shReproBlock()
++{
++    if (!sequencer.isPlay() || g_shBlkN >= sizeof(s_shBlk) / sizeof(s_shBlk[0]))
++        return;
++    const int us = reinterpret_cast<const int*>(Profiler::getInstance())[1]; // lastSampleUs (+4, no vtable)
++    s_shBlk[g_shBlkN] = uint16_t(us < 0 ? 0 : (us > 65535 ? 65535 : us));
++    g_shBlkN = g_shBlkN + 1;
++}
++#endif
+diff --git a/core/source/Tracker.cpp b/core/source/Tracker.cpp
+index b116a1d4..15b707b6 100644
+--- a/core/source/Tracker.cpp
++++ b/core/source/Tracker.cpp
+@@ -233,8 +233,15 @@ void TrackerImpl::init(Platform* platform)
+ #endif
+ }
+ 
++#if defined(PLATFORM_IMX)
++void shReproTick();
++void shReproBlock();
++#endif
+ void TrackerImpl::update()
+ {
++#if defined(PLATFORM_IMX)
++    shReproTick();
++#endif
+     if (lowPower.getLowPowerState() == shutdownStateSleep)
+     {
+         return;
+@@ -293,6 +300,9 @@ void TrackerImpl::updateAudioBuffers(void* left, void* right, int length)
+     engine.updateAudioBuffers(left, right, length);
+     ffHookAudioBlockOut(left, right, length);
+     Profiler::getInstance()->stopMeasuringAudio();
++#if defined(PLATFORM_IMX)
++    shReproBlock();
++#endif
+ }
+ 
+ void TrackerImpl::updateInputAudioBuffers(void* dataI2s, void* dataUsb, int length)

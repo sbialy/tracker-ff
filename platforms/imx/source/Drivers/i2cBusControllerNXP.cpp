@@ -1,10 +1,42 @@
 #include "i2cBusControllerNXP.h"
+#include "HwHealth.h"
+#include "I2cBusRecovery.h"
 #include "TimeControl.h"
 #include "fsl_gpio.h"
 #include "fsl_iomuxc.h"
 #include "fsl_lpi2c.h"
 #include "math.h"
 #include "peripherals.h"
+
+namespace
+{
+// Bus recovery (I2cBusRecovery.h) on a GPIO pair: pins to GPIO, output register 0, the direction bit pulls low or lets go, the pad
+// pull up and a stretching slave decide the high level. The caller gives the pins back to the controller afterwards.
+struct GpioBusIo
+{
+    GPIO_Type* gpio;
+    uint32_t sclMask;
+    uint32_t sdaMask;
+    void sclLow() { gpio->GDIR |= sclMask; }
+    void sclRelease() { gpio->GDIR &= ~sclMask; }
+    void sdaLow() { gpio->GDIR |= sdaMask; }
+    void sdaRelease() { gpio->GDIR &= ~sdaMask; }
+    bool sclRead() { return (gpio->PSR & sclMask) != 0; }
+    bool sdaRead() { return (gpio->PSR & sdaMask) != 0; }
+    void delayHalf() { timeControl.delayMicroseconds(5); }
+};
+
+void recoverGpioPair(GPIO_Type* gpio, uint32_t sclPin, uint32_t sdaPin)
+{
+    GpioBusIo io = { gpio, 1u << sclPin, 1u << sdaPin };
+    gpio->DR &= ~(io.sclMask | io.sdaMask);
+    gpio->GDIR &= ~(io.sclMask | io.sdaMask);
+    const I2cRecoveryResult r = i2cBusRecover(io);
+    HwHealth& h = hwHealth();
+    h.i2cUnblock = h.i2cUnblock + 1;
+    if (!r.sdaReleased) h.i2cStuck = h.i2cStuck + 1;
+}
+} // namespace
 
 void I2cBusControllerImplBase::setTimeout(uint32_t timeoutUs)
 {
@@ -84,23 +116,11 @@ void I2cBusControllerImpl4::init()
 
 void I2cBusControllerImpl4::unblockBus()
 {
-    int kForcedEdgesCount = 16;
-
-    gpio_pin_config_t gpio_config;
-    gpio_config.direction = kGPIO_DigitalOutput;
-    gpio_config.outputLogic = 0;
-
-    IOMUXC_SetPinMux(IOMUXC_GPIO_AD_B0_12_GPIO1_IO12, 0U);
-
-    GPIO_PinInit(GPIO1, 12, &gpio_config);
-
-    int kHalfPeriodDelayUs = ceilf(((1.0f / LPI2C4_masterConfig.baudRate_Hz) * 1000000.0f));
-
-    for (int bit = 0; bit < kForcedEdgesCount; bit++)
-    {
-        timeControl.delayMicroseconds(kHalfPeriodDelayUs);
-        GPIO_PinWrite(GPIO1, 12, bit & 1);
-    }
+    IOMUXC_SetPinMux(IOMUXC_GPIO_AD_B0_12_GPIO1_IO12, 1U);
+    IOMUXC_SetPinMux(IOMUXC_GPIO_AD_B0_13_GPIO1_IO13, 1U);
+    recoverGpioPair(GPIO1, 12, 13);
+    IOMUXC_SetPinMux(IOMUXC_GPIO_AD_B0_12_LPI2C4_SCL, 1U);
+    IOMUXC_SetPinMux(IOMUXC_GPIO_AD_B0_13_LPI2C4_SDA, 1U);
 }
 
 void I2cBusControllerImpl2::init()
@@ -121,23 +141,11 @@ void I2cBusControllerImpl2::init()
 
 void I2cBusControllerImpl2::unblockBus()
 {
-    int kForcedEdgesCount = 16;
-
-    gpio_pin_config_t gpio_config;
-    gpio_config.direction = kGPIO_DigitalOutput;
-    gpio_config.outputLogic = 0;
-
-    IOMUXC_SetPinMux(IOMUXC_GPIO_B0_04_GPIO2_IO04, 0U);
-
-    GPIO_PinInit(GPIO2, 4, &gpio_config);
-
-    int kHalfPeriodDelayUs = ceilf(((1.0f / LPI2C2_masterConfig.baudRate_Hz) * 1000000.0f));
-
-    for (int bit = 0; bit < kForcedEdgesCount; bit++)
-    {
-        timeControl.delayMicroseconds(kHalfPeriodDelayUs);
-        GPIO_PinWrite(GPIO2, 4, bit & 1);
-    }
+    IOMUXC_SetPinMux(IOMUXC_GPIO_B0_04_GPIO2_IO04, 1U);
+    IOMUXC_SetPinMux(IOMUXC_GPIO_B0_05_GPIO2_IO05, 1U);
+    recoverGpioPair(GPIO2, 4, 5);
+    IOMUXC_SetPinMux(IOMUXC_GPIO_B0_04_LPI2C2_SCL, 1U);
+    IOMUXC_SetPinMux(IOMUXC_GPIO_B0_05_LPI2C2_SDA, 1U);
 }
 
 I2cBusControllerImpl4 i2cBusControllerNXP4;

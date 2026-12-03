@@ -7,6 +7,7 @@
 #include "PolySynth/Synth.h"
 #include "Synth.h"
 #include "config.h"
+#include "lib_span_abi.h"
 #include <span>
 #ifdef FEATURE_SYNTH_OPEN
 #include "open_load.h"
@@ -143,7 +144,7 @@ AUDIO_CORE_RAM void PolySynth::update(void)
 
         trackerSynth->synth->renderAudioBuffer(
           { tempBufSendsCommonLeft, tempBufSendsCommonRight },
-          std::span<polysynth::AudioBufferRef>(tempSendsBufArray),
+          std::span<polysynth::AudioBufferRef>(POLYSYNTH_LIBSPAN(tempSendsBufArray)), // GCC 10.3 lib ABI, lib_span_abi.h
           partIdx);
 
 #ifdef FEATURE_SYNTH_OPEN

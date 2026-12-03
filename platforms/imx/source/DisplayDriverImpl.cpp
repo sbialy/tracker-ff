@@ -1,5 +1,6 @@
 #include "DisplayDriverImpl.h"
 #include "FT812.h"
+#include "HwHealth.h"
 #include "pin_mux.h"
 
 uint8_t DisplayDriverImpl::streamUpdateStep = 0;
@@ -9,7 +10,7 @@ void dataTransferComplite();
 void DisplayDriverImpl::init(SpiBus* spi)
 {
     this->spi = spi;
-    FT812_Init(BOARD_INITPINS_DISPLAY_PD_GPIO,
+    const int ftErr = FT812_Init(BOARD_INITPINS_DISPLAY_PD_GPIO,
                BOARD_INITPINS_DISPLAY_PD_GPIO_PIN,
                BOARD_INITPINS_DISPLAY_CS_GPIO,
                BOARD_INITPINS_DISPLAY_CS_GPIO_PIN,
@@ -18,6 +19,11 @@ void DisplayDriverImpl::init(SpiBus* spi)
                spi,
                &kConfig800_480,
                false);
+    // the IMX init already bounds both waits (1 s each, return 1 / 2), the result went nowhere: count it for the /.develop page
+    HwHealth& health = hwHealth();
+    health.ftTries = 1;
+    health.ftFailed = ftErr != 0 ? 1 : 0;
+    health.ftLastErr = ftErr;
     FT812_setCMDOffsetPtr(&cmdOffset);
 }
 

@@ -31,6 +31,7 @@ class cSynthPlay : public ModuleBase
     void panic();
     void padNote(uint8_t pad, bool down);
 #ifdef TRACKER_MINI
+    void openKeyboard();             // the Mini note keyboard (Shift + Note) opens, the column labels are blanked so they do not show through its keys
     void closeKeyboard();            // the Mini note keyboard (Shift + Note) closes, the F-row is the columns again
 #endif
     void confirmStop();
@@ -56,6 +57,7 @@ class cSynthPlay : public ModuleBase
     void showConfirm();
     int voiceCap(int part) const;
     int columnItem(int column) const;
+    bool bankScrolls() const;
     bool stepBank(int item, int delta);
     void changeSend(int item, int delta);
     int effectiveVoices() const;

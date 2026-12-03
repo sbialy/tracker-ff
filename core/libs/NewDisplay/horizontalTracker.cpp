@@ -3,6 +3,7 @@
 #include "display.h"
 #include "horizotnalTrackerControl.h"
 
+#include <algorithm>
 #include <cstring>
 
 static void Number2Bitmaps(int16_t x, int16_t y, uint8_t font_x, uint8_t font_y, int16_t number);
@@ -274,6 +275,8 @@ void cHorizontalTracker::update5()
     {
         fxes2();
     }
+
+    marks();
 
     tracksNames();
 
@@ -1039,6 +1042,81 @@ void cHorizontalTracker::fxes2()
     API_END();
     API_RESTORE_CONTEXT();
 }
+//===============================================================================================================================
+// The V / m / other FX bank marks of a step cell, the same three marks as cTracker::marks() turned to the time running to the right:
+// a bar along the lower edge whose length is the step volume V (0..100), a tick on the upper edge whose place is the micro-move m (the
+// later the further right) and a small + at the lower right corner when the FX bank that is not on screen holds an FX in the step.
+// The marks show whatever the "4 FX" project switch says, as in the vertical view (the + needs the switch, it never shows with it off)
+void cHorizontalTracker::marks()
+{
+    bool any = false;
+    for (uint16_t j = 0; j < visibleTracksCount && !any; j++)
+    {
+        const auto& t = tracks->track[tracks->colTrack(j)];
+        for (uint16_t i = 0; i < visibleStepsCount; i++)
+        {
+            const auto& row = t.row[i + stepsDataStructOffset];
+            if (row.vol >= 0 || row.mm >= 0 || row.hidden)
+            {
+                any = true;
+                break;
+            }
+        }
+    }
+    if (!any)
+    {
+        return;
+    }
+
+    API_SAVE_CONTEXT();
+    API_LINE_WIDTH(8);
+    API_BEGIN(RECTS);
+
+    for (uint16_t j = 0; j < visibleTracksCount; j++)
+    {
+        const uint8_t track = tracks->colTrack(j);
+        const int16_t y0 = posY + stepsNumbersHight + j * trackHight;
+        for (uint16_t i = 0; i < visibleStepsCount; i++)
+        {
+            const uint16_t r = i + stepsDataStructOffset;
+            const auto& row = tracks->track[track].row[r];
+            if (row.note[0] == 0 || (row.vol < 0 && row.mm < 0 && !row.hidden))
+            {
+                continue;
+            }
+            const bool dim = tracks->inactive[track] || tracks->isBeyondLength(track, r);
+            const int16_t x0 = trackHeadWidth + i * stepWidth;
+
+            if (row.vol >= 0)
+            {
+                const int16_t w = std::max<int16_t>(2, std::min<int16_t>(row.vol, 100) * (stepWidth - 16) / 100);
+                API_COLOR(dim ? colors[12] : colors[3]);
+                API_VERTEX2F(x0 + 4, y0 + trackHight - 5);
+                API_VERTEX2F(x0 + 4 + w, y0 + trackHight - 4);
+            }
+            if (row.mm >= 0)
+            {
+                const int16_t x = x0 + 3 + std::min<int16_t>(row.mm, 100) * (stepWidth - 12) / 100;
+                API_COLOR(dim ? colors[12] : colors[5]);
+                API_VERTEX2F(x, y0 + 2);
+                API_VERTEX2F(x + 2, y0 + 5);
+            }
+            if (row.hidden)
+            {
+                const int16_t x = x0 + stepWidth - 10;
+                const int16_t y = y0 + trackHight - 9;
+                API_COLOR(dim ? colors[12] : (tracks->fxBank34 ? colors[4] : colors[17]));
+                API_VERTEX2F(x, y + 3);
+                API_VERTEX2F(x + 5, y + 4);
+                API_VERTEX2F(x + 2, y + 1);
+                API_VERTEX2F(x + 3, y + 6);
+            }
+        }
+    }
+    API_END();
+    API_RESTORE_CONTEXT();
+}
+
 //===============================================================================================================================
 //===============================================================================================================================
 //===============================================================================================================================

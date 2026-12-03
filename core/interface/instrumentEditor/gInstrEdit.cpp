@@ -35,14 +35,14 @@ static const uint16_t framesPlacesCC[2][4] = {
     { (800 / 8) * 4 + 1, 80, (800 / 8) * 3 - 3, 342 },
 };
 
-#ifdef FEATURE_SYNTH_OPEN
-// the patch panel on the right of the Synth screen (Slot / patch name), the 7th place
+#if defined(FEATURE_SYNTH_OPEN) || defined(SE_NNA_IMX)
+// the patch panel on the right of the Synth screen (Slot / patch name), the 7th place (Tracker, Tracker+ and Mini)
 static const uint16_t framesPlacesSynthSlot[1][4] = {
     { (800 / 8) * 6 + 1, 31, (800 / 8) * 2 - 3, 195 },
 };
 #endif
 #if defined(FEATURE_SYNTH_OPEN) || defined(SE_NNA_IMX)
-// the "New note" block below it, the 8th place on the original Tracker, the 7th on Tracker+ and Mini (New Note Action of the part)
+// the "New note" block below it, the 8th place (New Note Action of the part, a plugin part only on Tracker+ and Mini)
 static const uint16_t framesPlacesSynthNna[1][4] = {
     { (800 / 8) * 6 + 1, 229, (800 / 8) * 2 - 3, 193 },
 };
@@ -430,14 +430,14 @@ void cInstrumentEditor::showTitleBar()
         case mtInstEditModeSynthMacros: label = "Synth Macros 2/" PAGE_COUNT_SYNTH; break;
         case mtInstEditModeSynthAutomation:
         {
-            // the automation belongs to the open slot's file: its number and name are in the title
+            // the automation belongs to the open slot's file: its number is in the title (S0 is slot 0). The title label is 270 px (26 characters): with
+            // the patch name behind the number the title was cut off at "- Slo"
             int syntPartIdx = mtProject.values.lastUsedInstrument - SYNTH_INSTRUMENTS_START_IDX;
             assert(syntPartIdx >= 0 && syntPartIdx < kSynthInstrumentsCount);
             snprintf(synthPatchNameText,
                      sizeof(synthPatchNameText),
-                     "Synth Automation 3/" PAGE_COUNT_SYNTH " - Slot %d %s",
-                     synth->getPatchSlot(syntPartIdx),
-                     synth->getPatchName(syntPartIdx).c_str());
+                     "Synth Automation 3/" PAGE_COUNT_SYNTH " - S%d",
+                     synth->getPatchSlot(syntPartIdx));
             label = synthPatchNameText;
             break;
         }
@@ -1918,10 +1918,8 @@ void cInstrumentEditor::refreshFramePosition()
         }
         case mtInstEditModeSynth:
         {
-#ifdef FEATURE_SYNTH_OPEN
-            frameData.placesCount = 8;
-#elif defined(SE_NNA_IMX)
-            frameData.placesCount = 7; // the 7th, New note, only for a part that plays a plugin engine (functSynthRight)
+#if defined(FEATURE_SYNTH_OPEN) || defined(SE_NNA_IMX)
+            frameData.placesCount = 8; // Tracker+ and Mini: the 8th, New note, only for a part that plays a plugin engine (ffSeLastPlace)
 #else
             frameData.placesCount = 6;
 #endif
@@ -1932,11 +1930,9 @@ void cInstrumentEditor::refreshFramePosition()
             frameData.places[3] = &framesPlaces[3][0];
             frameData.places[4] = &framesPlaces[4][0];
             frameData.places[5] = &framesPlaces[5][0];
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || defined(SE_NNA_IMX)
             frameData.places[6] = &framesPlacesSynthSlot[0][0];
             frameData.places[7] = &framesPlacesSynthNna[0][0];
-#elif defined(SE_NNA_IMX)
-            frameData.places[6] = &framesPlacesSynthNna[0][0];
 #endif
             break;
         }

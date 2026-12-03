@@ -123,6 +123,21 @@ expect "V3 (screenshot only) the V / m columns layout renders, 3 tracks" "" "$(g
 out=$(run v_bank "$V; fx34on 1; setfx 0 0 3 31 50; setfx 0 0 2 19 40; setfx 0 1 3 14 3; tap Fx; tap Fx; $(shot fx34-bank34); title")
 expect "V4 bank 3/4 title names the slot" "title FX4: G - Glide" "$(line "$out" title 1)"
 
+echo "-- H: the horizontal pattern view draws the V / m / other FX bank marks (V / m whatever the switch says, the + with the switch on)"
+HV="instr 48; setstep 0 0 48 48 0 0 0 0; setstep 0 1 50 48 0 0 0 0; setstep 0 2 52 48 18 70 0 0; setstep 1 1 55 48 0 0 0 0; setmm 0 0 30; setmm 1 1 60; tap Rec; tap Note; tap Fx; pad 24; tap Up; tap Note; tap Note"
+# a step with V 51 and m 30 (FX3 in the same step), a step with FX4 only, a step with m 60 on track 2. arrange 2 = Config > General > Pattern arrangement: horizontal
+out=$(run h_marks "$HV; arrange 2; fx34on 1; setfx 0 0 3 31 50; setfx 0 1 2 19 40; wait 200; $(shot fx34-hview-on); fx34on 0; wait 200; $(shot fx34-hview-off)")
+expect "H1 (screenshots) the horizontal view renders with the switch on and off" "" "$(grep -c FAIL <<<"$out" | sed 's/^0$//')"
+if [ -f "$SHOTS/fx34-hview-on.png" ] && [ -f "$SHOTS/fx34-hview-off.png" ] && cmp -s "$SHOTS/fx34-hview-on.png" "$SHOTS/fx34-hview-off.png"; then same=same; else same=differ; fi
+expect "H2 the + marks of the FX3 / FX4 steps are there with the switch on and gone with it off (the two pictures differ)" "differ" "$same"
+out=$(run h_off "$HV; arrange 2; fx34on 0; wait 200; $(shot fx34-hview-off-vm)")
+expect "H4 (screenshot) the horizontal view with the switch off and V / m data draws the V bar and the m tick" "" "$(grep -c FAIL <<<"$out" | sed 's/^0$//')"
+out=$(run h_plain "instr 48; setstep 0 0 48 48 0 0 0 0; setstep 0 1 50 48 0 0 0 0; setstep 1 1 55 48 0 0 0 0; tap Rec; arrange 2; fx34on 0; wait 200; $(shot fx34-hview-off-plain)")
+if [ -f "$SHOTS/fx34-hview-off-vm.png" ] && [ -f "$SHOTS/fx34-hview-off-plain.png" ] && cmp -s "$SHOTS/fx34-hview-off-vm.png" "$SHOTS/fx34-hview-off-plain.png"; then same=same; else same=differ; fi
+expect "H5 switch off: the steps with V / m data differ from the same steps without (the marks show without the switch)" "differ" "$same"
+out=$(run h_8 "$HV; arrange 2 1 2; fx34on 1; setfx 0 0 3 31 50; wait 200; $(shot fx34-hview-8trk)")
+expect "H3 (screenshot) the 8 track horizontal view (Note + Instr values only) carries the marks too" "" "$(grep -c FAIL <<<"$out" | sed 's/^0$//')"
+
 echo "-- D: the manual V/m FX to fields action"
 out=$(run d_move "instr 48; setstep 0 0 48 48 18 80 2 12; setstep 0 1 -1 0 18 60 0 0; setstep 0 2 52 48 18 40 16 5; setstep 0 3 53 48 2 9 0 0; tap Rec; tap F8; tap F8; tap F6; wait 200; step 0 0; stepv 0 0; step 0 1; stepv 0 1; step 0 2; stepv 0 2; step 0 3; stepv 0 3; $(shot fx34-move-vm)")
 expect "D1 a note step: V and m FX go to the fields, the FX are cleared" "step 0 0 note 48 instr 48 fx0 0:0 fx1 0:0|stepv 0 0 vol 80 move 12" "$(line "$out" step 1)|$(line "$out" stepv 1)"
@@ -132,7 +147,7 @@ expect "D4 an m FX alone: moved" "step 0 3 note 53 instr 48 fx0 0:0 fx1 0:0|step
 
 echo "-- G: goldens (goldens/fx34, byte equal)"
 mkdir -p "$GOLD"
-for g in fx34-marks fx34-vm-columns fx34-bank34 fx34-cap-popup fx34-move-vm; do
+for g in fx34-marks fx34-vm-columns fx34-bank34 fx34-cap-popup fx34-move-vm fx34-hview-on fx34-hview-off fx34-hview-off-vm fx34-hview-8trk; do
     [ -n "$PNG_DIR" ] && cp "$SHOTS/$g.png" "$PNG_DIR/" 2>/dev/null
     if [ "${UPDATE:-}" = 1 ]; then cp "$SHOTS/$g.png" "$GOLD/$g.png"; echo "wrote $g.png"; continue; fi
     checks=$((checks+1))

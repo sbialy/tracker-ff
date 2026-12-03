@@ -20,7 +20,7 @@ constexpr uint32_t kTimeoutMs = 3000;
 // RAM word that survives a reset (not a power cycle): written right before the guard resets the MCU, read and cleared at the next boot
 constexpr uint32_t kOffMarker = 0x0FF5A7E1u;
 // same RAM word, written instead when the restart mode (RestartMode.h) is on: the next boot starts the UI. Taken once at boot, and only
-// the guard of a power-off sequence writes it, so a fault or reset early in a start can never come back into it.
+// the guard of a power-off sequence writes it, and the fault handler once per boot window (PlatformImpl.cpp ffFaultRestart, a second fault within 60 s of that boot stays halted).
 constexpr uint32_t kRestartMarker = 0x5EB007EDu;
 
 class Guard

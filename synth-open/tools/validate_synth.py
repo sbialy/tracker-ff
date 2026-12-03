@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Acceptance test of the synth engine plugins against the firmware's own validator.
 
-    TOOLCHAIN=.../agt/10.3/bin/arm-none-eabi- $PY -I synth-open/tools/validate_synth.py DIR_OR_PLG...
+    TOOLCHAIN=.../agt/12.3.rel1/bin/arm-none-eabi- $PY -I synth-open/tools/validate_synth.py DIR_OR_PLG...
 
 Cuts checkSynth (and in, fn, kLayout, kSynthSectionMax) out of synth-open/plug_synth.cpp as it is, cross-compiles it for the
 MK66 with the agt toolchain into a flat binary (chk.bin, kept next to the outputs with --keep DIR), loads every .plg the way the
@@ -41,7 +41,7 @@ WORK = {}   # plugin file -> work memory block the host would give it (work_byte
 def toolchain():
     if os.environ.get("TOOLCHAIN"):
         return os.environ["TOOLCHAIN"]
-    c = os.path.join(ROOT, "agt", "10.3", "bin", "arm-none-eabi-")
+    c = os.path.join(ROOT, "agt", "12.3.rel1", "bin", "arm-none-eabi-")
     return c if os.path.exists(c + "gcc") else "arm-none-eabi-"
 
 

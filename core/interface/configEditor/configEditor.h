@@ -164,6 +164,7 @@ class cConfigEditor : public ModuleBase
     hControl audioPerformanceLabelControl = -1;
     hControl memoryUsageLabelControl = -1;
     hControl usbStreamLabelControl = -1; // dev mode: USB audio mode and whether the computer records it now
+    hControl hwHealthLabelControl = -1;  // dev mode: HwHealth.h counters (display init, I2C recovery, codec writes, I2S FIFO)
 
     hControl configBasemenuListControl;
     hControl configSubmenuListControl;
@@ -209,6 +210,8 @@ class cConfigEditor : public ModuleBase
     char audioPerformanceText2[30];
     char usbStreamText[24];   // also the line in counters (showDiagnosticInfo)
     char usbStreamText2[24];
+    char hwHealthText[24];
+    char hwHealthText2[24];
     char heapUsageText[30];
     char stackUsageText[30];
     //----------------------------------

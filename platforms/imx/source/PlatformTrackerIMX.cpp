@@ -10,6 +10,7 @@
 #include "peripherals.h"
 #include "pin_mux.h"
 
+#include "CrashReport.h"
 #include "PlatformImpl.h"
 #include "Tracker.h"
 
@@ -63,6 +64,9 @@ extern "C" void updateUsbOutputBuffers(void* left, void* right, int count);
 extern "C" void updateUsbInputBuffers(void* data, int count);
 
 extern void* _malloc_r(struct _reent* r, size_t sz);
+
+extern "C" void ffWdogStart(); // FaultRestart.cpp
+extern "C" void ffWdogKick();  // FaultRestart.cpp
 
 bool enableMallocCheck = false;
 
@@ -193,11 +197,16 @@ int main(void)
 
     platform.init();
     trackerInstance->init(&platform);
+    // a fault restart left a record: Crash/crash-<n>.txt on the card, once, and a notice on screen (the original does this in
+    // TrackerImpl::init, the shared core file stays untouched here so a Tracker+ and Mini only change keeps its test selection)
+    crashreport::bootReport(&platform);
     enableMallocCheck = true;
     DevConsole_Init(&platform);
+    ffWdogStart(); // FaultRestart.cpp: from here a main loop that stops coming round for 10 s restarts the unit
 
     while (1)
     {
+        ffWdogKick();
         usb->update();
         DevConsole_Update();
 #ifdef BLINK_LED_ENABLED

@@ -25,6 +25,7 @@
 #include "mtSequencer.h"
 #include "performanceMode/performanceMode.h"
 #include "mtStructs.h"
+#include "mtNoteName.h"   // the degree names of an active tuning, the same helper as the pattern editor
 #ifdef FEATURE_SYNTH_OPEN
 #include "open_load.h"
 #else
@@ -188,11 +189,42 @@ bool isSend(int item)
 struct Texts
 {
     char col[kColumns][14];
+    char bank[2][36];             // the full "N name" of the Bank A and B columns (a name takes up to 31 characters, the column shows kBankWindow of them)
     char title[20];               // "Synth Play 16 vc" (A/B mode)
     char counts[24];              // the first line of the voice line in A/B mode: "A 3/8  B 3/8"
-    char notes[sp::kCells * 5];   // the voice line: "C4 E4 g4", a lower case note is held by the pedal
+    char notes[sp::kCells * 5 + 1];   // the voice line: "C4 E4 g4" or the degree names of a tuning "10.5", a lower case note is held by the pedal, 5 per cell and the end
 };
 __NOINIT(EXTERNAL_RAM) Texts s_t;
+// A Bank column holds 13 characters (100 px): a longer "N name" scrolls (to the end and back, a pause at both ends), as the Load Patch browser row does
+constexpr int kBankWindow = 13;
+constexpr uint32_t kBankScrollMs = 300;
+constexpr uint32_t kBankScrollHold = 4;   // steps the text rests at each end
+uint32_t s_bankTick;                      // scroll steps since the text last changed
+uint32_t s_bankTickMs;
+
+// The first character shown of a text of len characters after tick steps
+uint32_t bankOffset(size_t len, uint32_t tick)
+{
+    if (len <= size_t(kBankWindow))
+    {
+        return 0;
+    }
+    const uint32_t span = uint32_t(len) - kBankWindow;
+    const uint32_t phase = tick % (2 * (kBankScrollHold + span));
+    if (phase < kBankScrollHold)
+    {
+        return 0;
+    }
+    if (phase < kBankScrollHold + span)
+    {
+        return phase - kBankScrollHold;
+    }
+    if (phase < 2 * kBankScrollHold + span)
+    {
+        return span;
+    }
+    return 2 * (kBankScrollHold + span) - phase;
+}
 
 const uint16_t kFramePlaces[kColumns][4] = {
     { 1, 95, 97, 327 },   { 101, 95, 97, 327 }, { 201, 95, 97, 327 }, { 301, 95, 97, 327 },
@@ -479,6 +511,20 @@ void cSynthPlay::stop()
     mtPopups.hideInfoPopup();
 }
 
+// True when a Bank column shows a name wider than its window (B off: its text is "-" and the kept name is cleared)
+bool cSynthPlay::bankScrolls() const
+{
+    for (int i = 0; i < kColumns; i++)
+    {
+        const int item = columnItem(i);
+        if ((item == sp::kBankA || item == sp::kBankB) && strlen(s_t.bank[item == sp::kBankA ? 0 : 1]) > size_t(kBankWindow))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void cSynthPlay::update()
 {
     if (confirming)
@@ -515,6 +561,20 @@ void cSynthPlay::update()
     if (s_programChanged != s_shownProgram)   // a Program Change set a Bank slot (programIn runs in the audio IRQ, the display is drawn here)
     {
         s_shownProgram = s_programChanged;
+        for (int i = 0; i < kColumns; i++)
+        {
+            const int item = columnItem(i);
+            if (item == sp::kBankA || item == sp::kBankB)
+            {
+                showColumn(i);
+            }
+        }
+        display.synchronizeRefresh();
+    }
+    if (bankScrolls() && platform->getTimer()->millis() - s_bankTickMs >= kBankScrollMs)   // a long slot name runs on in its column
+    {
+        s_bankTickMs = platform->getTimer()->millis();
+        s_bankTick++;
         for (int i = 0; i < kColumns; i++)
         {
             const int item = columnItem(i);
@@ -838,8 +898,20 @@ void cSynthPlay::showVoices()
         if (c[i].state != sp::kFree)
         {
             char* start = end;
-            end = noteName(c[i].out, end);
-            if (c[i].state != sp::kHeld)
+            if (tuning::tunedNames())
+            {
+                // the pattern editor's degree name (mtNoteName.h), up to 4 characters, copied at once (its buffer is reused by the 4th call after)
+                const char* const nn = noteName(c[i].out);
+                for (int k = 0; k < 4 && nn[k]; k++)
+                {
+                    *end++ = nn[k];
+                }
+            }
+            else
+            {
+                end = noteName(c[i].out, end);
+            }
+            if (c[i].state != sp::kHeld && *start >= 'A' && *start <= 'Z')
             {
                 *start |= 0x20;
             }
@@ -909,10 +981,21 @@ void cSynthPlay::showColumn(int i)
         if (part < 0)
         {
             snprintf(s_t.col[i], sizeof(s_t.col[0]), "-");
+            s_t.bank[item == sp::kBankA ? 0 : 1][0] = 0;
         }
         else
         {
-            snprintf(s_t.col[i], sizeof(s_t.col[0]), "%d %s", v + 1, synth->getSlotName(part, v));
+            const int side = item == sp::kBankA ? 0 : 1;
+            char full[sizeof(s_t.bank[0])];
+            snprintf(full, sizeof(full), "%d %s", v + 1, synth->getSlotName(part, v));
+            if (strcmp(full, s_t.bank[side]) != 0)
+            {
+                memcpy(s_t.bank[side], full, sizeof(full));   // a new text starts at its beginning
+                s_bankTick = 0;
+                s_bankTickMs = platform->getTimer()->millis();
+            }
+            const size_t len = strlen(full);
+            snprintf(s_t.col[i], sizeof(s_t.col[0]), "%.*s", kBankWindow, full + bankOffset(len, s_bankTick));
         }
     }
     else
@@ -1569,6 +1652,18 @@ static void functMiniNote(uint8_t state)
     }
 }
 
+// The keyboard takes the F-row (the column buttons): the labels still held their text and showed through the keys, so they are blanked
+void cSynthPlay::openKeyboard()
+{
+    mtPopups.toggleNoteKeyboardPopup();
+    for (uint8_t i = 0; i < kColumns; i++)
+    {
+        display.setControlText(label[i], "");
+        display.setControlText2(label[i], "");
+        display.refreshControl(label[i]);
+    }
+}
+
 // The keyboard takes the F-row (the column buttons), a note still down when it closes is let go of
 void cSynthPlay::closeKeyboard()
 {
@@ -1593,7 +1688,7 @@ static void functMiniKeys(uint8_t state)
     if (mtPopups.isNoteKeyboardPopupActive())
         SPL->closeKeyboard();
     else
-        mtPopups.toggleNoteKeyboardPopup();
+        SPL->openKeyboard();
 }
 
 static void functMiniShift(uint8_t state)

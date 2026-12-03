@@ -2,25 +2,24 @@
 
 This page gets you a `.ptf` you can flash from a source checkout, step by step, for the original Tracker, the Tracker+ and the Tracker Mini. It works for any tracker-ff tag, only the version in the file names changes. The commands below use `tracker-ff-v2.0.0`, replace it with the tag you want.
 
-The original Tracker and the two IMX trackers use two different compilers:
+Every tracker builds with the same compiler:
 
 | tracker | image | compiler |
 |---|---|---|
 | original Tracker | `PolyendTracker_FF_2.0.0.ptf` | **Arm GNU Toolchain 12.3.rel1 (gcc 12.3.1)** |
-| Tracker+ | `TrackerPlus_FF_2.0.0.ptf` | Arm GNU Toolchain 10.3-2021.10 (gcc 10.3.1) |
-| Tracker Mini | `TrackerMini_FF_2.0.0.ptf` | Arm GNU Toolchain 10.3-2021.10 (gcc 10.3.1) |
+| Tracker+ | `TrackerPlus_FF_2.0.0.ptf` | same (with `IMX_GCC12`, see below) |
+| Tracker Mini | `TrackerMini_FF_2.0.0.ptf` | same (with `IMX_GCC12`, see below) |
 
-The compiler matters. The image of the original is built and tested on a unit only with 12.3.1. Any other compiler links a different image that nobody has run on a unit. It still builds without a warning and it can hang at the boot logo (that is what [issue 3](https://github.com/sbialy/tracker-ff/issues/3) was). The Tracker+ and the Tracker Mini link a prebuilt library from Polyend that needs gcc 10.3. These do **not** give a working release image:
+The compiler matters. The image of the original is built and tested on a unit only with 12.3.1. Any other compiler links a different image that nobody has run on a unit. It still builds without a warning and it can hang at the boot logo (that is what [issue 3](https://github.com/sbialy/tracker-ff/issues/3) was). The Tracker+ and the Tracker Mini build with the same 12.3.rel1 and the `IMX_GCC12` switch, which the Makefile turns on by itself for a GCC 11 or newer compiler (it swaps the `std::span` fields at the boundary to Polyend's prebuilt library, which was built with an older compiler). These do **not** give a working release image:
 
-- `arm-none-eabi-gcc` from your package manager (`apt install gcc-arm-none-eabi` is gcc 10.3 on Ubuntu 22.04 and gcc 12.2 on Debian 12)
-- the other one of the two compilers above (10.3 for the original, 12.3 for the Tracker+ and the Mini)
+- `arm-none-eabi-gcc` from your package manager (`apt install gcc-arm-none-eabi` is another version than 12.3.1 on most systems)
 - Arm GNU Toolchain 13 and newer (the tree does not compile with them)
 
-Always pass `TOOLCHAIN=` yourself, as in the commands below. Without it the Makefile uses `./agt/10.3/` if that folder exists. If there is none, `make original` and `make original-release` use `./agt/12.3.rel1/` and then whatever `arm-none-eabi-gcc` comes first on your PATH, while `make plus`, `make mini` and `make all` skip `./agt/12.3.rel1/`. `make original-release` stops on any compiler that is not 12.3.1 and says which one it found.
+Always pass `TOOLCHAIN=` yourself, as in the commands below. Without it the Makefile uses `./agt/12.3.rel1/` if that folder exists, else whatever `arm-none-eabi-gcc` comes first on your PATH, for every goal (`make original`, `make original-release`, `make plus`, `make mini`, `make all`). `make original-release` stops on any compiler that is not 12.3.1 and says which one it found.
 
 ## What you need
 
-- `git`, `make`, `python3` (3.8 or newer), `curl` and `xz` (to unpack the 12.3 toolchain) or `bzip2` (for the 10.3 one)
+- `git`, `make`, `python3` (3.8 or newer), `curl` and `xz` (to unpack the 12.3 toolchain)
 - about 1.5 GB of free disk for each tracker
 - a Linux or macOS machine for the original Tracker. The Tracker+ and the Tracker Mini are built on a Linux x86_64 machine (the release images are built in an Ubuntu 22.04 x86_64 container)
 
@@ -78,24 +77,17 @@ For an Intel Mac replace `darwin-arm64` with `darwin-x86_64` in the four lines t
 
 ## The Tracker+ and the Tracker Mini
 
-Use a Linux x86_64 machine and the Arm GNU Toolchain 10.3-2021.10 archive `gcc-arm-none-eabi-10.3-2021.10-x86_64-linux.tar.bz2`. The commands below build both images. Use `make plus` or `make mini` alone for one of them. Build in a clone of its own, because the original needs another compiler (see below).
+Use the same Arm GNU Toolchain 12.3.rel1 as for the original, unpacked into `./agt/12.3.rel1/` as above. `make plus` and `make mini` build the two images, `IMX_GCC12=1` is the default for this compiler.
 
 ```bash
-sudo apt-get install -y git make python3 curl bzip2 ca-certificates
-mkdir -p "$HOME/tracker-build/gcc-10.3" && cd "$HOME/tracker-build"
-curl -fLO https://developer.arm.com/-/media/Files/downloads/gnu-rm/10.3-2021.10/gcc-arm-none-eabi-10.3-2021.10-x86_64-linux.tar.bz2
-tar -xjf gcc-arm-none-eabi-10.3-2021.10-x86_64-linux.tar.bz2 -C gcc-10.3 --strip-components=1
-"$HOME/tracker-build/gcc-10.3/bin/arm-none-eabi-gcc" --version
-git clone --branch tracker-ff-v2.0.0 https://github.com/sbialy/tracker-ff.git tracker-ff-imx
-cd tracker-ff-imx
-make plus mini TOOLCHAIN="$HOME/tracker-build/gcc-10.3/bin/arm-none-eabi-"
+make plus mini TOOLCHAIN="$HOME/tracker-build/arm-gnu-toolchain-12.3.rel1-darwin-arm64-arm-none-eabi/bin/arm-none-eabi-"
 ```
 
-The `--version` line must print `10.3.1`.
+The two IMX images are checked in a simulator and in Renode, they have no unit test round yet. Tell the issue tracker what you see on yours.
 
 ## Always build from a fresh clone
 
-`make` does not notice that the compiler changed, so objects left from an earlier build with another compiler get linked into the new image. If you ever built this folder with another compiler, delete it and clone again (or run `make clean` at the top level). Do not reuse a `build/` folder between compilers, and build the original and the IMX trackers in two clones.
+`make` does not notice that the compiler changed, so objects left from an earlier build with another compiler get linked into the new image. If you ever built this folder with another compiler, delete it and clone again (or run `make clean` at the top level). Do not reuse a `build/` folder between compilers or between the original and the IMX trackers.
 
 ## Where the result lands
 

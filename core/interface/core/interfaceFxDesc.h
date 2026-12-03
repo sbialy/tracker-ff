@@ -321,12 +321,12 @@ const char* const fxDescriptions[FX_COUNT] = {
     "\n"
     "1 to 63: up, the lowest note first. 65 to 127: down, the highest first. Each unit is 2 ms between two notes"
     " (+10: 20 ms). 0 and 64: off.",
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
     // Sequencer::strFxConsts::enFxType::FX_TYPE_PATCH_CHANGE,
     "Destination: Synth \n\nSwitches the Synth instrument to another patch slot of the project."
     "\n"
     "\n"
-    "The value is the slot number from 0 to 15, as in the slot selector of the Synth screen. Slot 0 is the patch of the song."
+    "The value is the slot number from 0 to 15, as in the slot place of the Synth screen. Slot 0 is the patch of the song."
     " A slot with no patch of this engine is ignored.",
     // Sequencer::strFxConsts::enFxType::FX_TYPE_PATCH_MORPH,
     "Destination: Synth \n\nBlends the open patch slot with another slot of the project, from this step on."
@@ -334,21 +334,7 @@ const char* const fxDescriptions[FX_COUNT] = {
     "\n"
     "0: the open slot, 100: the other slot, in between a mix. Number settings glide, switches and lists"
     " change at 50. The other slot is the Patch FX in the other FX column, else the Morph target"
-    " (Synth screen, Shift + encoder on the slot).",
-#elif defined(FEATURE_SYNTH_PATCHFX)
-    // Sequencer::strFxConsts::enFxType::FX_TYPE_PATCH_CHANGE,
-    "Destination: Synth \n\nSwitches the Synth instrument to another patch slot of the project."
-    "\n"
-    "\n"
-    "The value is the slot number from 0 to 15 (Synth screen, Shift + Up or Down). Slot 0 is the patch of the song."
-    " A slot with no patch of this engine is ignored.",
-    // Sequencer::strFxConsts::enFxType::FX_TYPE_PATCH_MORPH,
-    "Destination: Synth \n\nBlends the open patch slot with another slot of the project, from this step on."
-    "\n"
-    "\n"
-    "0: the open slot, 100: the other slot, in between a mix. Number settings glide, switches and lists"
-    " change at 50. The other slot is the Patch FX in the other FX column, else the Morph target"
-    " (Synth screen, Shift + Left or Right, slot 1 until set).",
+    " (Synth screen, Shift + encoder on the slot place, on the Mini Shift + Left or Right).",
 #endif
     // Sequencer::strFxConsts::enFxType::FX_TYPE_COND,
     "Destination: Sample, Synth, MIDI \n\nA condition for the other FX of the step. When it fails the note still plays, only the"

@@ -117,6 +117,11 @@ bool Synth::applyPatchBankSlot(int part, int slot)
     return part >= 0 && part < kSynthParts && polysynth::open::patchBankApply(part, slot);
 }
 
+uint16_t Synth::patchFilledMask(int part) const
+{
+    return part >= 0 && part < kSynthParts ? polysynth::open::patchBankMask(part) : uint16_t(0);
+}
+
 bool Synth::applyPatchMorph(int part, int slot, int amount)
 {
     return part >= 0 && part < kSynthParts && polysynth::open::patchBankMorph(part, slot, amount);
@@ -171,6 +176,35 @@ polysynth::open::SlotSelect Synth::selectPatchSlot(int part, int slot)
         persistSlotNames(part);
     }
     return result;
+}
+
+bool Synth::deletePatchSlot(int part, int slot)
+{
+    using polysynth::open::SlotSelect;
+    if (part < 0 || part >= kSynthParts || slot < 1 || slot >= kPatchSlots || !parts[part].patch || !patchStoreWorkspace)
+    {
+        return false;
+    }
+    if (slot == getPatchSlot(part))
+    {
+        // the open slot goes to slot 0 first, its edits are discarded with it (not written to a file that is deleted next)
+        const bool wasDirty = parts[part].patchDirty;
+        parts[part].patchDirty = false;
+        const SlotSelect result = selectPatchSlot(part, 0);
+        if (result != SlotSelect::kLoaded && result != SlotSelect::kCopied)
+        {
+            parts[part].patchDirty = wasDirty;
+            return false;
+        }
+    }
+    if (!polysynth::open::patchBankDelete(part, slot, *parts[part].patch, *patchStoreWorkspace))
+    {
+        return false; // the card did not remove the file: the slot stays (and keeps its name)
+    }
+    parts[part].slotNames[slot].clear();
+    deletedSlots[part] = uint16_t(deletedSlots[part] | (1u << slot));
+    persistSlotNames(part); // a failed write is tried again by the next project save (saveDirtyWorkspacePatches)
+    return true;
 }
 
 void Synth::setModSlot(int part, int slot, const polysynth::open::ModSlot& value)

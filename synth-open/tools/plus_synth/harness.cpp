@@ -33,7 +33,15 @@ uint32_t degMc[kMaxN];
 namespace
 {
 // GCC 10.3 layout of std::span<T> (dynamic extent): size first. Built as a 12.3 span whose fields hold the swapped values
+#if __GNUC__ >= 11
 template <class T> std::span<T> span10(T* p, size_t n) { return std::span<T>(reinterpret_cast<T*>(n), reinterpret_cast<size_t>(p)); }
+template <class T> T* lib_ptr(std::span<T> s) { return reinterpret_cast<T*>(s.size()); }
+template <class T> size_t lib_len(std::span<T> s) { return reinterpret_cast<size_t>(s.data()); }
+#else // a GCC 10 build of the harness (the 10.3 reference of build/poly-imx-gcc12-study): same layout as the lib, no swap
+template <class T> std::span<T> span10(T* p, size_t n) { return std::span<T>(p, n); }
+template <class T> T* lib_ptr(std::span<T> s) { return s.data(); }
+template <class T> size_t lib_len(std::span<T> s) { return s.size(); }
+#endif
 
 class NoFs : public polysynth::FileSystem
 {
@@ -314,8 +322,8 @@ class HostFs : public polysynth::FileSystem
     void close(FileHandle f) override { fsCall(2, id, int(intptr_t(f)), 0); }
     bool write(FileHandle f, std::span<const uint8_t> d) override
     {
-        const uint8_t* p = reinterpret_cast<const uint8_t*>(d.size());
-        size_t n = reinterpret_cast<size_t>(d.data());
+        const uint8_t* p = lib_ptr(d);
+        size_t n = lib_len(d);
         while (n)
         {
             const size_t k = n < sizeof h2_fsbuf ? n : sizeof h2_fsbuf;
@@ -328,8 +336,8 @@ class HostFs : public polysynth::FileSystem
     }
     int32_t read(FileHandle f, std::span<uint8_t> b) override
     {
-        uint8_t* p = reinterpret_cast<uint8_t*>(b.size());
-        const size_t n = reinterpret_cast<size_t>(b.data());
+        uint8_t* p = lib_ptr(b);
+        const size_t n = lib_len(b);
         size_t got = 0;
         while (got < n)
         {

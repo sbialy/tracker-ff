@@ -84,7 +84,8 @@ void operatorNewArenaStats(uint32_t * o)
   o[8] = s_newArena.freeBytes();
 }
 
-static void * newBlock(size_t size)
+// The heap, then the arena: null when neither has room (the nothrow forms below return it)
+static void * tryNewBlock(size_t size)
 {
   void * p = nullptr;
   s_newAllocs++;
@@ -106,6 +107,12 @@ static void * newBlock(size_t size)
       s_newSmallFallbacks++;
     }
   }
+  return p;
+}
+
+static void * newBlock(size_t size)
+{
+  void * p = tryNewBlock(size);
   if (p == nullptr) {
     __builtin_trap();
   }
@@ -129,6 +136,7 @@ void operatorNewArenaInit() {}
 void operatorNewArenaStats(uint32_t * o) { for (int i = 0; i < 9; i++) o[i] = 0; }
 #endif
 static inline void * newBlock(size_t size) { return malloc(size); }
+static inline void * tryNewBlock(size_t size) { return malloc(size); }
 static inline void deleteBlock(void * ptr) { free(ptr); }
 #endif
 
@@ -140,6 +148,29 @@ void * operator new(size_t size)
 void * operator new[](size_t size)
 {
   return newBlock(size);
+}
+
+// new (std::nothrow): null when there is no room, never the trap of the plain forms. Without these the toolchain's libstdc++ versions
+// branch straight to the plain operator new above, so every `new (std::nothrow)` null check of the firmware was dead code and a failed
+// allocation there stopped the unit in fault_isr (a freeze) instead of taking the caller's fallback.
+void * operator new(size_t size, const std::nothrow_t &) noexcept
+{
+  return tryNewBlock(size);
+}
+
+void * operator new[](size_t size, const std::nothrow_t &) noexcept
+{
+  return tryNewBlock(size);
+}
+
+void operator delete(void * ptr, const std::nothrow_t &) noexcept
+{
+  deleteBlock(ptr);
+}
+
+void operator delete[](void * ptr, const std::nothrow_t &) noexcept
+{
+  deleteBlock(ptr);
 }
 
 void operator delete(void * ptr) noexcept

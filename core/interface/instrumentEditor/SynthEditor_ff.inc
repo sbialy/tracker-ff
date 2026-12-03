@@ -19,10 +19,11 @@ FF_SE_HOOK bool ffSeShiftSlot(cInstrumentEditor* ed, int16_t dir)
     return false;
 }
 
-// Tracker+ and Mini: Shift + Left / Right, the Morph target one slot down / up. True: the key is used
+// Mini only (no encoder): Shift + Left / Right, the Morph target one slot down / up. True: the key is used. The original Tracker and Tracker+
+// move the cursor with Shift + Left / Right and set the Morph target with Shift + encoder on the slot place (changeSynthParamValue)
 FF_SE_HOOK bool ffSeShiftMorph(cInstrumentEditor* ed, int16_t dir)
 {
-#if !defined(FEATURE_SYNTH_OPEN) && defined(FEATURE_SYNTH_PATCHFX)
+#if !defined(FEATURE_SYNTH_OPEN) && defined(FEATURE_SYNTH_PATCHFX) && defined(TRACKER_MINI)
     if (ed->buttons->isButtonPressed(interfaceButtonShift))
     {
         ed->changeSynthMorphTarget(dir);

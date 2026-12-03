@@ -15,6 +15,7 @@ extern void updateHardware();
 Tracker* trackerInstance;
 PlatformImpl platform;
 
+extern "C" void ffWdogKick(); // PlatformImpl.cpp
 extern "C" void resetToOffState();    // PlatformImpl.cpp
 extern "C" void resetAfterPowerOff(); // PlatformImpl.cpp: the off state, or a start in the restart mode
 
@@ -78,6 +79,12 @@ void setup()
 //=======================================================================
 void loop()
 {
+    // the software watchdog (PlatformImpl.cpp ffWdogTick): a pass of the loop is the sign of life, not while the unit is off or in
+    // the power-off sequence (that has its own guard and sleeps without coming round)
+    if (platform.getPowerMode() && !platform.powerOffGuardArmed())
+    {
+        ffWdogKick();
+    }
     updateHardware();
 
     platform.update();

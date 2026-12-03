@@ -23,8 +23,8 @@ class I2cBusController
     virtual OperationResult request(uint8_t address, size_t size) = 0;
     virtual uint8_t read() = 0;
     virtual bool isDataToReceive() = 0;
-    // switch to gpio mode and force several clock cycles
-    virtual void unblockBus() = 0;
+    // switch to gpio mode, up to 9 clocks until SDA is free, STOP (I2cBusRecovery.h), pins back to the controller
+    virtual bool unblockBus() = 0; // true when SDA read high after the recovery (HwHealth counts the rest)
 };
 
 #endif /* SOURCE_I2CBUSCONTROLLER_H_ */

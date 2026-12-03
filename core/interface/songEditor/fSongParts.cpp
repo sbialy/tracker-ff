@@ -73,6 +73,8 @@ struct Ui
     uint32_t flashMs;         // snapshot tint start
     char title[32];
     char patt[8][12];         // Build F-row second lines
+    uint8_t confirm;          // Shift + Delete asked "Delete Part N?" and waits for F7 (Cancel) or F8 (Yes)
+    char confirmLine[24];     // the question, the popup keeps the pointer
 #ifdef TRACKER_MINI
     uint8_t kbd;              // Mini: the note keyboard is open on the Build page (1), with Shift down (2): its keys are the pads
     char kbLab[8][8];         // Mini: the labels of its 8 keys
@@ -728,14 +730,78 @@ void fInsert()
     }
 }
 
+#ifdef TRACKER_MINI
+void closeKeyboard();
+#endif
+
+// Deleting Parts asks first (the same pattern as the Init Patch confirm of the patch editor): the info popup names the Parts, F7 Cancel and F8 Yes
+// are the only keys, the other labels are blank while it is up
+void closeDeleteConfirm()
+{
+    if (!s_ui.confirm) return;
+    s_ui.confirm = 0;
+    SE->ip->unblockAllInputs();
+    mtPopups.hideInfoPopup();
+    for (int i = 6; i < 8; i++) display.setRemoveControlStyle(SE->label[i], controlStyleBackground);
+    SE->lastPartsLabels = 0xFF;
+    SE->partsBind();
+    SE->partsRefresh();
+}
+
+void fDeleteCancel()
+{
+    closeDeleteConfirm();
+}
+
+void fDeleteYes()
+{
+    if (!s_ui.confirm) return;
+    closeDeleteConfirm();
+    if (!selectionValid()) return;
+    deleteParts();
+    SE->partsReadList();
+    edited();
+}
+
+void openDeleteConfirm()
+{
+#ifdef TRACKER_MINI
+    closeKeyboard();   // its keys are the F-row
+#endif
+    s_ui.confirm = 1;
+    if (rangeRows() == 1)
+        snprintf(s_ui.confirmLine, sizeof(s_ui.confirmLine), "Delete Part %d?", s_ui.sel + 1);
+    else
+        snprintf(s_ui.confirmLine, sizeof(s_ui.confirmLine), "Delete Parts %d-%d?", s_ui.sel + 1, s_ui.sel + rangeRows());
+    for (int i = 0; i < 8; i++)
+    {
+        display.setControlText(SE->label[i], i == 6 ? "Cancel" : i == 7 ? "Yes" : "");
+        display.setControlText2(SE->label[i], "");
+        if (i >= 6)
+        {
+            display.setControlColors(SE->label[i], display.getTheme().highlightedButtonLabelsColors);
+            display.setAddControlStyle(SE->label[i], controlStyleBackground);
+        }
+        display.refreshControl(SE->label[i]);
+    }
+    SE->ip->clearButtonsRange(interfaceButton0, interfaceButton7);   // only the F-row, Rec, Shift and the rest stay bound for the way back
+    SE->ip->blockAllInputsExcept(interfaceButton6, interfaceButton7);
+    SE->ip->setButtonObj(interfaceButton6, buttonPress, fDeleteCancel);
+    SE->ip->setButtonObj(interfaceButton7, buttonPress, fDeleteYes);
+    mtPopups.showInfoPopup(s_ui.confirmLine, nullptr);
+    display.synchronizeRefresh();
+}
+
 void fDelete()
 {
     if (SE->isBusy || !build() || !selectionValid()) return;
     key();
     if (shift())
-        deleteParts();
-    else
-        setCells(targets(), 0);
+    {
+        openDeleteConfirm();
+        return;
+    }
+    setCells(targets(), 0);
     SE->partsReadList();
     edited();
 }
@@ -805,6 +871,13 @@ void fNote(uint8_t state)
     }
     s_ui.kbd = 2;   // Shift is down
     mtPopups.toggleNoteKeyboardPopup();
+    // the track labels still hold their text and showed through the keys (Track 1 / Pat 37 / Off on top of each other): blank them, closeKeyboard() redraws them
+    for (int i = 0; i < 8; i++)
+    {
+        display.setControlText(SE->label[i], "");
+        display.setControlText2(SE->label[i], "");
+        display.refreshControl(SE->label[i]);
+    }
 }
 
 // Shift with the keyboard open: the edit keys come and go as on the Pattern page, the labels follow (Bank / Bar names while it is down)
@@ -1033,6 +1106,7 @@ void cSongEditor::partsShowLabels()
 #ifdef TRACKER_MINI
     if (s_ui.kbd) return;   // the note keyboard is on the F-row, the labels come back when it closes
 #endif
+    if (s_ui.confirm) return;   // the Delete confirm owns the F-row
     if (editMode)
     {   // Build: track buttons, name over the pattern of the selected Part ("Off"), held = red. F8 is track 8 / 16 here, in the style of
         // the other labels (the Tempo field is not in this mode)

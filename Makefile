@@ -1,18 +1,29 @@
 # Polyend Tracker Community Edition (CE) - Top-Level Monorepo Makefile
 
 ROOT_DIR      := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-# Toolchain pick when TOOLCHAIN is not given: ./agt/10.3 (the CI second compiler), then arm-none-eabi- on the PATH. Builds of the original
-# (no IMX goal, at least one goal) also look in ./agt/12.3.rel1 (the release compiler, where the README puts it) between the two.
-# make plus, make mini and make all (also the default goal) keep the old pick: the Tracker+ and Mini images link the closed
-# libPolySynth.a that needs GCC 10.3, a 12.3 image of them very likely crashes at synth init. make original-release checks the
-# compiler version itself (RELEASE_GCC below).
+# Toolchain pick when TOOLCHAIN is not given: ./agt/12.3.rel1 when it exists (USER RULE 2026-12-02: every Mac build is the native 12.3.rel1,
+# the original and the IMX images alike, no GCC 10.3), else arm-none-eabi- on the PATH. make original-release checks the compiler version
+# itself (RELEASE_GCC below).
 IMX_GOALS     := all plus mini
-ifneq ($(wildcard $(ROOT_DIR)/agt/10.3/bin/arm-none-eabi-gcc),)
-  TOOLCHAIN   ?= $(ROOT_DIR)/agt/10.3/bin/arm-none-eabi-
-else ifneq ($(and $(MAKECMDGOALS),$(if $(filter $(IMX_GOALS),$(MAKECMDGOALS)),,y),$(wildcard $(ROOT_DIR)/agt/12.3.rel1/bin/arm-none-eabi-gcc)),)
-  TOOLCHAIN   ?= $(ROOT_DIR)/agt/12.3.rel1/bin/arm-none-eabi-
+IMX_BUILD_GOAL := $(if $(MAKECMDGOALS),$(filter $(IMX_GOALS),$(MAKECMDGOALS)),y)
+AGT_123       := $(ROOT_DIR)/agt/12.3.rel1/bin/arm-none-eabi-
+ifneq ($(wildcard $(AGT_123)gcc),)
+  TOOLCHAIN   ?= $(AGT_123)
 else
   TOOLCHAIN   ?= arm-none-eabi-
+endif
+
+# IMX_GCC12 (core/synth/lib_span_abi.h): Tracker+ / Mini with GCC 11+ swap the dynamic std::span fields at the closed libPolySynth.a boundary
+# (the library was built with GCC 10.3, whose span layout is the other way round). It is ON automatically for a GCC 11+ toolchain (IMX_GCC12=0
+# on the command line leaves it off and the header then stops the build with #error). The swap is only right for the exact library it was reviewed
+# against: with the knob on, make plus/mini run synth-open/tools/check_polysynth_lib.sh against IMX_GCC12_LIB_SHA256 (sha256 of synth/lib/libPolySynth.a)
+# and stop when the library changed. Each IMX build dir also keeps a stamp of compiler version + knob + lib hash (imx_abi_stamp.sh) and is rebuilt
+# from scratch when it differs, so objects built for another compiler or library are never linked into the image.
+IMX_GCC12_LIB_SHA256 := e359c888522886b5c589f2ff166c8621e4f867e35aacc8a57e4afac4249a37f1
+ifneq ($(IMX_BUILD_GOAL),)
+ifeq ($(origin IMX_GCC12),undefined)
+IMX_GCC12 := $(shell v=$$($(TOOLCHAIN)gcc -dumpversion 2>/dev/null | cut -d. -f1); [ "$${v:-0}" -ge 11 ] 2>/dev/null && echo 1)
+endif
 endif
 
 NPROC         ?= $(shell sh "$(ROOT_DIR)/synth-open/tools/jobs.sh" n 2>/dev/null || echo 4)
@@ -140,7 +151,7 @@ BUILD_ID_STR := $(BUILD_TAG)d
 endif
 RELEASE_ARGS := $(FF_RELEASE_ARGS)
 STACK_GCC_MAJOR = $(shell $(TOOLCHAIN)gcc -dumpversion 2>/dev/null | cut -d. -f1)
-STACK_BASELINE ?= $(SYNTH_OPEN_DIR)/tools/stack_baseline_gcc$(STACK_GCC_MAJOR).txt
+STACK_BASELINE ?= $(SYNTH_OPEN_DIR)/tools/stack_baseline_gcc12.txt
 STACK_LOG ?=
 STACK_RATCHET = python3 -I "$(SYNTH_OPEN_DIR)/tools/stack_ratchet.py" --root "$(ROOT_DIR)" --baseline "$(STACK_BASELINE)" \
 	--su-dir "$(ORIGINAL_CORE_BUILD)" --su-dir "$(MK66_BUILD)" $(if $(STACK_LOG),--log "$(STACK_LOG)")
@@ -350,16 +361,21 @@ synth-engines-run:
 		--max $(SYNTH_FLASH_IMG_MAX) $(BUDGET_ENGINE_ARGS)
 	@rm -f "$(MK66_BUILD)"/PolyendTracker_budget.* "$(MK66_BUILD)"/PolyendTracker_*_budget.*
 
-.PHONY: synth-engines-run
+.PHONY: synth-engines-run check-imx-gcc12-lib
+
+check-imx-gcc12-lib:
+	@sh "$(SYNTH_OPEN_DIR)/tools/check_polysynth_lib.sh" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(IMX_GCC12_LIB_SHA256)"
 
 plus:
 	@echo "=================================================================="
 	@echo " Building Tracker+ (IMX) - tracker-ff $(PLUS_VER_MAJOR).$(PLUS_VER_MINOR).$(PLUS_VER_PATCH) ($(BUILD_TAG))"
 	@echo "=================================================================="
+	@if [ "$(IMX_GCC12)" = 1 ]; then sh "$(SYNTH_OPEN_DIR)/tools/check_polysynth_lib.sh" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(IMX_GCC12_LIB_SHA256)" || exit 1; fi
+	@sh "$(SYNTH_OPEN_DIR)/tools/imx_abi_stamp.sh" "$(TOOLCHAIN)" "$(IMX_GCC12)" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(CORE_DIR)/build-IMX-PLUS" "$(IMX_DIR)/build-PLUS"
 	@rm -f "$(IMX_DIR)/build-PLUS/obj/source/PlatformImpl.o"
 	$(MAKE) -C "$(CORE_DIR)" -j$(NPROC) build \
 		TOOLCHAIN="$(TOOLCHAIN)" \
-		PLATFORM=IMX PRODUCT=PLUS \
+		PLATFORM=IMX PRODUCT=PLUS IMX_GCC12="$(IMX_GCC12)" \
 		POLYUTIL_DIR="$(UTIL_DIR)" \
 		POLYSYNTH_DIR="$(SYNTH_DIR)"
 	$(MAKE) -C "$(IMX_DIR)" -j$(NPROC) build \
@@ -381,10 +397,12 @@ mini:
 	@echo "=================================================================="
 	@echo " Building Tracker Mini (IMX) - tracker-ff $(MINI_VER_MAJOR).$(MINI_VER_MINOR).$(MINI_VER_PATCH) ($(BUILD_TAG))"
 	@echo "=================================================================="
+	@if [ "$(IMX_GCC12)" = 1 ]; then sh "$(SYNTH_OPEN_DIR)/tools/check_polysynth_lib.sh" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(IMX_GCC12_LIB_SHA256)" || exit 1; fi
+	@sh "$(SYNTH_OPEN_DIR)/tools/imx_abi_stamp.sh" "$(TOOLCHAIN)" "$(IMX_GCC12)" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(CORE_DIR)/build-IMX-MINI" "$(IMX_DIR)/build-MINI"
 	@rm -f "$(IMX_DIR)/build-MINI/obj/source/PlatformImpl.o"
 	$(MAKE) -C "$(CORE_DIR)" -j$(NPROC) build \
 		TOOLCHAIN="$(TOOLCHAIN)" \
-		PLATFORM=IMX PRODUCT=MINI \
+		PLATFORM=IMX PRODUCT=MINI IMX_GCC12="$(IMX_GCC12)" \
 		POLYUTIL_DIR="$(UTIL_DIR)" \
 		POLYSYNTH_DIR="$(SYNTH_DIR)"
 	$(MAKE) -C "$(IMX_DIR)" -j$(NPROC) build \

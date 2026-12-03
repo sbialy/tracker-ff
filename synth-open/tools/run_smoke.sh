@@ -15,7 +15,7 @@
 # a non-canonical address on arm64 user space), no vendor file is touched.
 # The smoke test never loads a .plg. The synth plugins have their own acceptance test, the firmware's real checkSynth in Unicorn
 # (every engine plugin of the four module repositories must PASS, also run by engines/crosscheck.sh):
-#   TOOLCHAIN=.../agt/10.3/bin/arm-none-eabi- $PY -I synth-open/tools/validate_synth.py DIR_WITH_PLGS
+#   TOOLCHAIN=.../agt/12.3.rel1/bin/arm-none-eabi- $PY -I synth-open/tools/validate_synth.py DIR_WITH_PLGS
 set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ENGINES=${1:-"ACD FAT VAP WTFM"}

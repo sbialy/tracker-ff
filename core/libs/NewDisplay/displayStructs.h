@@ -155,6 +155,7 @@ enum controlsStyle
     controlStyleSpecialFx = (1 << 27),  // underlines
     controlStyleSpecialFx2 = (1 << 28), // dots
     controlStyleLimitTextWidth = (1 << 29),
+    controlStyleWrapText = (1 << 30), // cLabel, in the style of the second text: it wraps at the control width
 };
 
 typedef enum enControlId

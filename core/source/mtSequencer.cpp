@@ -19,6 +19,7 @@
 #include "mtFollowChord.h"
 #include "mtCapture.h"
 #include "mtSequencer.h"
+#include "seqPatchRoll.h"
 #include "Platform.h"
 #include "TrackerImpl.h"
 #include "mtStructs.h"
@@ -478,30 +479,63 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
             sendMidiClock();
     }
 
-    // jeśli ostatni step, zażądaj ładowania kolejnego patternu
-    if (playerRow.uStep == 1 && player.isPlay && row == 0)
+    // jeśli zbliżamy się do końca patternu, zażądaj ładowania kolejnego patternu
+    // Match switchRowStep(): endOfPattern is decided on row == kAllTracks - 1 using
+    // actual_pos_absolute (or actual_pos in selectionModeLooped) and the effective
+    // track/performance length. Scale lead time to ~200 ms for high BPMs.
+    if (playerRow.uStep == 1 && player.isPlay && row == kAllTracks - 1)
     {
-
-        // polymeter: track 1 may wrap earlier than the pattern, the pattern end is the absolute position
-        const bool poly = isPolymeter(currentPattern);
-        const uint8_t patternPos = poly ? playerRow.actual_pos_absolute : playerRow.actual_pos;
-        const uint8_t patternLast = poly ? currentPattern->track[0].length : patternRow.length;
-        bool isLastStepInPattern = patternPos == patternLast;
-        bool isLastStepInSelectionMode =
-          player.selectionModeLooped && playerRow.actual_pos == player.selectionModeLastStep;
-
-        if ((isLastStepInPattern || isLastStepInSelectionMode) &&
-            player.sequencialSwitch_isArmed > 0)
+        uint8_t effectiveTrackLength = currentPattern->track[0].length;
+        if (player.performanceMode && isPerformanceTrack(row))
         {
-            if (player.sequencialSwitch_pattern > 0)
-            {
-                loadNextPattern(player.sequencialSwitch_pattern);
-                player.sequencialSwitch_loaded = true;
-            }
+            effectiveTrackLength = player.performance.trackLength[row];
         }
-        else if (isLastStepInPattern && player.songMode && !ffPartsPlaying()) // a Part: assembled on the main loop, one Part ahead
+        if (player.performance.patternLength > -1)
         {
-            loadNextPattern(newFileManager.getNextSongPattern());
+            effectiveTrackLength = player.performance.patternLength;
+        }
+
+        // stepPeriodMs = 15000 / BPM  =>  200 / stepPeriodMs = BPM * (200 / 15000).
+        static constexpr float kPreloadLookaheadMs = 200.0f;
+        static constexpr float kStepsPerMsFactor = kPreloadLookaheadMs / 15000.0f;
+        int lookaheadSteps = 1 + static_cast<int>(getCurrentTempo() * kStepsPerMsFactor);
+
+        int remainingSteps;
+        if (player.selectionModeLooped)
+        {
+            int lastPos = std::min<int>(player.loopSelection.lastStep, effectiveTrackLength);
+            remainingSteps = lastPos - playerRow.actual_pos;
+        }
+        else
+        {
+            remainingSteps = effectiveTrackLength - playerRow.actual_pos_absolute;
+        }
+
+        if (remainingSteps < lookaheadSteps)
+        {
+            if (player.sequencialSwitch_isArmed > 0)
+            {
+                uint8_t targetPattern = player.sequencialSwitch_pattern;
+                if (targetPattern > 0)
+                {
+                    if (!canReuseCurrentPattern(targetPattern) &&
+                        !newFileManager.isPatternReadyOrLoading(targetPattern))
+                    {
+                        loadNextPattern(targetPattern);
+                    }
+                    player.sequencialSwitch_loaded = true;
+                }
+            }
+            else if (player.songMode && !player.selectionModeLooped &&
+                     !ffPartsPlaying()) // a Part: assembled on the main loop, one Part ahead
+            {
+                uint8_t nextPattern = newFileManager.getNextSongPattern();
+                if (nextPattern > 0 && !canReuseCurrentPattern(nextPattern) &&
+                    !newFileManager.isPatternReadyOrLoading(nextPattern))
+                {
+                    loadNextPattern(nextPattern);
+                }
+            }
         }
     }
 
@@ -542,27 +576,22 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
         {
             const auto& slotA = stepToSend.fx[pair * 2];
             const auto& slotB = stepToSend.fx[pair * 2 + 1];
-            if (slotA.type == fx.FX_TYPE_RANDOM_VALUE)
+            const bool aRandom = slotA.type == fx.FX_TYPE_RANDOM_VALUE;
+            if (aRandom || slotB.type == fx.FX_TYPE_RANDOM_VALUE)
             {
-                int16_t lowVal = clamp<int>(slotB.value - slotA.value,
-                                            getFxMin(slotB.type, true),
-                                            getFxMax(slotB.type, true));
+                const auto& rolled = aRandom ? slotB : slotA;  // the FX that gets the rolled value
+                const auto& amount = aRandom ? slotA : slotB;  // the Random FX, its value is the reach
+                if (ffHookSeqRandomRoll(*this, rolled.type, rolled.value, amount.value, stepToSend.instrument, rng, randomisedValue[pair]))
+                {
+                    continue; // Random next to a Patch FX: drawn among the filled slots of the part
+                }
+                int16_t lowVal = clamp<int>(rolled.value - amount.value,
+                                            getFxMin(rolled.type, true),
+                                            getFxMax(rolled.type, true));
 
-                int16_t hiVal = clamp<int>(slotB.value + slotA.value,
-                                           getFxMin(slotB.type, true),
-                                           getFxMax(slotB.type, true));
-
-                randomisedValue[pair] = rng.range(lowVal, hiVal + 1);
-            }
-            else if (slotB.type == fx.FX_TYPE_RANDOM_VALUE)
-            {
-                int16_t lowVal = clamp<int>(slotA.value - slotB.value,
-                                            getFxMin(slotA.type, true),
-                                            getFxMax(slotA.type, true));
-
-                int16_t hiVal = clamp<int>(slotA.value + slotB.value,
-                                           getFxMin(slotA.type, true),
-                                           getFxMax(slotA.type, true));
+                int16_t hiVal = clamp<int>(rolled.value + amount.value,
+                                           getFxMin(rolled.type, true),
+                                           getFxMax(rolled.type, true));
 
                 randomisedValue[pair] = rng.range(lowVal, hiVal + 1);
             }
@@ -970,7 +999,12 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
 
         if (setBreakPattern && player.songMode && !ffPartsPlaying())
         {
-            loadNextPattern(newFileManager.getNextSongPattern());
+            uint8_t nextPattern = newFileManager.getNextSongPattern();
+            if (nextPattern > 0 && !canReuseCurrentPattern(nextPattern) &&
+                !newFileManager.isPatternReadyOrLoading(nextPattern))
+            {
+                loadNextPattern(nextPattern);
+            }
         }
 
         if (!playerRow.cancelStep)
@@ -2269,7 +2303,9 @@ void Sequencer::switchRowStep(uint8_t row) // przełączamy stepy w zależności
 
         if (player.sequencialSwitch_isArmed && player.sequencialSwitch_loaded)
         {
-            if (!newFileManager.isPatternPreloaded(player.sequencialSwitch_pattern))
+            uint8_t targetPattern = player.sequencialSwitch_pattern;
+            bool reuseCurrent = canReuseCurrentPattern(targetPattern);
+            if (!reuseCurrent && !newFileManager.isPatternPreloaded(targetPattern))
             {
                 stopForMissingNextPattern();
                 return;
@@ -2278,7 +2314,14 @@ void Sequencer::switchRowStep(uint8_t row) // przełączamy stepy w zależności
             player.songMode = 0;
 
             reset_actual_pos();
-            switchRamPatternsNow();
+            if (reuseCurrent)
+            {
+                cancelFxes();
+            }
+            else
+            {
+                switchRamPatternsNow();
+            }
             patternSwitched = true;
             ffHookSeqPatternSwitched();
 
@@ -2301,7 +2344,9 @@ void Sequencer::switchRowStep(uint8_t row) // przełączamy stepy w zależności
 #endif
         else if (player.songMode)
         {
-            if (!newFileManager.isPatternPreloaded(newFileManager.getNextSongPattern()))
+            uint8_t nextPattern = newFileManager.getNextSongPattern();
+            bool reuseCurrent = canReuseCurrentPattern(nextPattern);
+            if (!reuseCurrent && !newFileManager.isPatternPreloaded(nextPattern))
             {
                 stopForMissingNextPattern();
                 return;
@@ -2310,7 +2355,14 @@ void Sequencer::switchRowStep(uint8_t row) // przełączamy stepy w zależności
             isNextPatternAvailable = newFileManager.switchNextPatternInSong();
 
             reset_actual_pos();
-            switchRamPatternsNow();
+            if (reuseCurrent)
+            {
+                cancelFxes();
+            }
+            else
+            {
+                switchRamPatternsNow();
+            }
             patternSwitched = true;
 
             if (player.performanceMode)
@@ -2357,6 +2409,13 @@ void Sequencer::stopForMissingNextPattern()
     }
 
     stop(StopContext::audioCallback);
+}
+
+AUDIO_CORE_RAM bool Sequencer::canReuseCurrentPattern(uint8_t patternNumber)
+{
+    // perfMixedTracks: the image is not a whole pattern from its file (switchRamPatternsNow clears it)
+    return patternNumber > 0 && patternNumber == mtProject.values.actualPattern &&
+           !isPerformancePatternChanged() && player.perfMixedTracks == 0;
 }
 
 AUDIO_CORE_FLASH void Sequencer::applyRowCustomFx(uint8_t tr, uint8_t stepInCustomOrder)

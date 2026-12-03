@@ -139,6 +139,26 @@ void Interface::update()
 
     processOperatingMode();
 
+#ifdef PLATFORM_IMX
+    // a USB host that starts or stops sending audio while the In+Out mode is on: reselect the output source
+    // (the USB input is only the source while the host really sends)
+    if (getPlatform() != nullptr)
+    {
+        Usb* usb = getPlatform()->getUsb();
+        UsbAudio* usbAudio = getPlatform()->getUsbAudio();
+        const bool usbAudioInputActive =
+          usb != nullptr && usb->isAttached() && usbAudio != nullptr && usbAudio->isInputActive();
+        if (usbAudioInputActive != lastUsbAudioInputActive)
+        {
+            lastUsbAudioInputActive = usbAudioInputActive;
+            if (!isOnScreenModule(&sampleRecorder))
+            {
+                engine.refreshOutputSourceOutsideTheRecorder();
+            }
+        }
+    }
+#endif
+
     if (onScreenModule != nullptr && onScreenModule->moduleRefresh)
         onScreenModule->update();
 

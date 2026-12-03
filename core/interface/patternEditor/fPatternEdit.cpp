@@ -756,10 +756,12 @@ void cPatternEditor::refreshPattern()
               seq->track[trackIdx].step[seqStepIdx];
 
             // volume and micro-move of the step for the marks and the V / m columns (the Mic/Vol view shows them as columns itself)
-            row.vol = isMicVolView ? int8_t(-1) : seqStep.volume;
-            row.mm = isMicVolView ? int8_t(-1) : seqStep.micromove;
+            // Both arrangements draw the V / m marks whatever the "4 FX" switch says (the V / m bytes are stock)
+            const bool noMarks = isMicVolView;
+            row.vol = noMarks ? int8_t(-1) : seqStep.volume;
+            row.mm = noMarks ? int8_t(-1) : seqStep.micromove;
             // the FX bank that is not on screen holds something here
-            row.hidden = isMicVolView ? 0
+            row.hidden = noMarks ? 0
                          : (bank34 ? ((seqStep.fx[0].type != 0 || seqStep.fx[1].type != 0) ? 1 : 0)
                                    : (xs && fx34::stepHasAny(xs, trackIdx, seqStepIdx) ? 1 : 0));
 
@@ -2166,12 +2168,8 @@ void functEncoder(int16_t value)
 
             if (PTE->editParam == PTE->EditNote)
             {
-#ifdef TRACKER_MINI
                 // ++ and -- step one octave: one period of the project tuning
                 value = value == 10 ? tuning::octaveKeys() : (value == -10 ? -tuning::octaveKeys() : value);
-#else
-                value = value == 10 ? 12 : (value == -10 ? -12 : value);
-#endif
             }
         }
 
@@ -3476,16 +3474,12 @@ void changeSelectedStepValue(int16_t value)
         case cPatternEditor::EditNote:
         {
             bool octaveShift = PTE->buttons->isButtonPressed(interfaceButtonShift);
-#ifdef TRACKER_MINI
-            // Plus10 / Minus10 (++ and --) step one octave: one period of the project tuning
+            // Plus10 / Minus10 (++ and --) step one octave: one period of the project tuning, on all three trackers
             if (value == 10 || value == -10)
             {
                 value = value / 10;
                 octaveShift = true;
             }
-#else
-            value = value == 10 ? 12 : (value == -10 ? -12 : value);
-#endif
             sequencer.changeSelectionNote(value, octaveShift);
             break;
         }

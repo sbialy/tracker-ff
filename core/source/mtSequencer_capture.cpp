@@ -243,6 +243,8 @@ bool allowed()
     return !sequencer.isPerformanceImageMixed();
 }
 
+bool s_running; // scan(): the first note of the take was played with the transport running (read by grow(), the extras ABI keeps both signatures)
+
 bool taken(uint8_t c)
 {
 #ifdef FEATURE_PARTS
@@ -259,6 +261,7 @@ bool taken(uint8_t c)
 #ifdef UI_SHOT_HOST
 bool paceAlways; // the host test: every pass counts as a slow one (capture_sim.sh counts them), the wait itself is as long as the pass took
 uint16_t pacedPasses;
+bool growOff; // the host test: the pattern never doubles (the spill rows of capture_sim.sh keep their 32 step patterns)
 #endif
 
 uint8_t freePatterns(uint8_t want, uint8_t* number)
@@ -294,6 +297,7 @@ uint16_t scan(uint32_t first, uint16_t count, uint8_t cur, uint8_t* other, uint8
         if (e.note > 127) continue;
         if (e.vel & kCapOn)
         {
+            if (!onsets) s_running = (e.flags & kCapFlagRunning) != 0; // the first note decides: played with the transport running or stopped
             open[e.note] = j;
             onsets++;
         }
@@ -381,17 +385,28 @@ Sequencer::strPattern* copyOf(const Sequencer::strPattern* like, int track)
 
 int grow(int track, int need)
 {
+    const bool repeat = s_running; // the take that scan() just read: a running take repeats the tracks, a stopped one repeats nothing
     Sequencer::strPattern* const p = sequencer.getActualPattern();
     const int last = Sequencer::getTrackLastStep(p, track);
     if (need <= last + 1 || last != p->track[0].length || !allowed()) return last + 1;
-    for (int t = 0; t < kAllTracks; t++)
-        for (int s = (t == track ? last + 1 : 0); s <= Sequencer::MAXSTEP; s++) // steps past the end of the track would sound once it is longer
-            if (!p->track[t].step[s].isNoteEmpty() && (t != track || s > last)) return last + 1;
-    static const uint8_t kLengths[] = { 2, 4, 8, 16, 32, 48, 64, 80, 96, 128 }; // the stock lengths (fPatternEdit.cpp changeLengthVals)
-    int to = 128;
-    for (const uint8_t v : kLengths)
-        if (v >= need) { to = v; break; }
-    sequencer.setPatternLastStep(p, to - 1);
+#ifdef UI_SHOT_HOST
+    if (growOff) return last + 1;
+#endif
+    // doubles until the take fits, 128 steps at most (a length that cannot double is left to the spill)
+    fx34::Set* const set = fx34::setOf(p);
+    for (int l = last + 1; l < need && l * 2 <= Sequencer::MAXSTEP + 1; l *= 2)
+    {
+        for (int t = 0; t < kAllTracks && repeat; t++) // a running take: every track at the pattern length plays its steps again in the new half
+        {
+            if (Sequencer::getTrackLastStep(p, t) != l - 1) continue;
+            for (int s = 0; s < l; s++)
+            {
+                p->track[t].step[l + s] = p->track[t].step[s];
+                if (set) fx34::copyStep(set, uint8_t(t), uint8_t(l + s), set, uint8_t(t), uint8_t(s)); // the FX 3 and 4 of the 4 FX switch
+            }
+        }
+        sequencer.setPatternLastStep(p, 2 * l - 1);
+    }
     return Sequencer::getTrackLastStep(p, track) + 1;
 }
 

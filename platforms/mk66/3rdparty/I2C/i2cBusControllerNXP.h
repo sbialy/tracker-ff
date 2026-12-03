@@ -49,14 +49,14 @@ class I2cBusControllerImpl0 : public I2cBusControllerImplBase
 {
   public:
     virtual void init() override;
-    virtual void unblockBus() override;
+    virtual bool unblockBus() override;
 };
 
 class I2cBusControllerImpl2 : public I2cBusControllerImplBase
 {
   public:
     virtual void init() override;
-    virtual void unblockBus() override;
+    virtual bool unblockBus() override;
 };
 
 extern I2cBusControllerImpl0 i2cBusControllerNXP0;

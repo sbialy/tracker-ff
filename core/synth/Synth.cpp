@@ -2,6 +2,7 @@
 
 #include "Synth.h"
 #include "FileSystemAdapter.h"
+#include "lib_span_abi.h"
 #include "MidiAdapter.h"
 #include "config.h"
 
@@ -181,7 +182,8 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
         instruments[partIdx] = instrument;
     }
 
-    synth->setup(instruments, {}, nullptr, std::move(getTempo));
+    // dynamic spans into the GCC 10.3 lib go through the ABI shim (lib_span_abi.h), the empty one is {0, 0} in both layouts
+    synth->setup(POLYSYNTH_LIBSPAN(instruments), {}, nullptr, std::move(getTempo));
 
     for (int part = 0; part < kSynthParts; part++)
     {
@@ -1305,7 +1307,14 @@ bool Synth::copyWorkspacePatches(const char* sourceProjectPath, const char* dest
     bool allCopied = true;
     for (int part = 0; part < kSynthParts; part++)
     {
-        allCopied = polysynth::open::copyPartBank(ops, part, srcDir, dstDir, projectOpen) && allCopied;
+        // a deleted slot's file in the project folder goes with the save (a project open starts from the project, nothing is pending)
+        const uint32_t forget = projectOpen ? 0u : deletedSlots[part];
+        const bool copied = polysynth::open::copyPartBank(ops, part, srcDir, dstDir, projectOpen, forget);
+        allCopied = copied && allCopied;
+        if (copied)
+        {
+            deletedSlots[part] = 0;
+        }
     }
     return allCopied;
 #else
@@ -1329,11 +1338,12 @@ bool Synth::copyWorkspacePatches(const char* sourceProjectPath, const char* dest
             {
                 cFileTransfer::copyFile(filesystem, src.c_str(), dst.c_str());
             }
-            else if (projectOpen && filesystem->exists(dst.c_str()))
+            else if ((projectOpen || (slot < kPatchSlots && (deletedSlots[part] & (1u << slot)))) && filesystem->exists(dst.c_str()))
             {
-                filesystem->remove(dst.c_str());
+                filesystem->remove(dst.c_str()); // a slot the project has not got (open), a slot the user deleted (save)
             }
         }
+        deletedSlots[part] = 0;
 #endif
     }
     return true;

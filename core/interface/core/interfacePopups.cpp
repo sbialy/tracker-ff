@@ -548,12 +548,8 @@ void InterfacePopups::modifyMiniKeyboardFirstPadIdx(int8_t& idx, int delta)
     delta = -delta;
 
     assert(idx >= 0 && idx < interfacePadsCount);
-#ifdef TRACKER_MINI
-    // Oct- / Oct+ move one period of the project tuning (12 keys in the default 12-EDO)
+    // Oct- / Oct+ move one period of the project tuning (12 keys in the default 12-EDO), on all three trackers
     const int octave = tuning::octaveKeys();
-#else
-    const int octave = 12;
-#endif
     if (delta > 1)
     {
         delta = octave;
@@ -967,10 +963,8 @@ void InterfacePopups::showActualInstrument()
     uint8_t i = mtProject.values.lastUsedInstrument;
 
     sprintf(actualInstrName, "%d.", i + 1);
-#ifndef PLATFORM_IMX
     if (i < kSampleInstrumentsCount && mtProject.sampleMemory[i].isStereo)
-        strcat(actualInstrName, "ST "); // a stereo sample (linked stereo pairs, stereoPairs.h)
-#endif
+        strcat(actualInstrName, "ST "); // a stereo sample (linked stereo pairs on the original Tracker, stereoPairs.h)
 
     strncat(actualInstrName, mtProject.instrument[i].sample.file_name, 25);
 
@@ -1006,10 +1000,8 @@ int InterfacePopups::listInstruments(enumStepPopups mode)
         for (uint8_t i = 0; i < kSampleInstrumentsCount; i++)
         {
             sprintf(&interfaceGlobals.intrumentsNames[instrIdx][0], "%d. ", i + 1);
-#ifndef PLATFORM_IMX
             if (mtProject.sampleMemory[i].isStereo)
-                strcat(&interfaceGlobals.intrumentsNames[instrIdx][0], "ST "); // a stereo sample (linked stereo pairs, stereoPairs.h)
-#endif
+                strcat(&interfaceGlobals.intrumentsNames[instrIdx][0], "ST "); // a stereo sample (linked stereo pairs on the original Tracker, stereoPairs.h)
 
             if (mtProject.instrument[i].isActive)
             {

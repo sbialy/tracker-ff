@@ -86,6 +86,7 @@ class cLabel : public cDisplayControl
     const strFont* font2;
     const char* text2 = nullptr;
     uint32_t style2 = 0;
+    static constexpr uint8_t kWrapLines = 4; // the most lines a wrapped second text takes
 
     void drawTextUnderline(const char* text,
                            const strFont* textFont,

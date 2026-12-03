@@ -1,5 +1,5 @@
 #!/bin/bash
-# Audio graph equivalence and cost bench, see graph_bench.cpp. Needs the pinned toolchain in agt/10.3 and a python with unicorn + capstone:
+# Audio graph equivalence and cost bench, see graph_bench.cpp. Needs the pinned toolchain in agt/12.3.rel1 and a python with unicorn + capstone:
 #   sh synth-open/tools/pyenv.sh (once, the pinned ~/prj/poly/build/pyenv is the default, PYTHON= or PY= wins)
 #
 #   run_graph.sh build <src-root> <label> [extra compile flags]    -> $OUT/<label>.elf  (default OUT=/tmp/audio_opt)
@@ -14,8 +14,8 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT0=$(cd "$HERE/../../.." && pwd)
 PY=${PYTHON:-${PY:-$(sh "$HERE/../pyenv.sh" python)}} || exit 2
-TC=${TOOLCHAIN:+${TOOLCHAIN%-}}      # TOOLCHAIN=.../bin/arm-none-eabi- (as for make) picks the compiler, else agt/10.3 of the tree
-TC=${TC:-$ROOT0/agt/10.3/bin/arm-none-eabi}
+TC=${TOOLCHAIN:+${TOOLCHAIN%-}}      # TOOLCHAIN=.../bin/arm-none-eabi- (as for make) picks the compiler, else agt/12.3.rel1 of the tree
+TC=${TC:-$ROOT0/agt/12.3.rel1/bin/arm-none-eabi}
 OUT=${OUT:-/tmp/audio_opt}
 mkdir -p "$OUT"
 cmd=$1; shift

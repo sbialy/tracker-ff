@@ -21,8 +21,9 @@ using polysynth::open::ModType;
 
 // Per part, audio interrupt side: the params and macros the slots drive, their bases and the bits written last (a value that differs from
 // it was written by someone else and becomes the base)
-// A Drive names at most kModSlots params, and one more entry holds a let-go Note Track while it settles back to its base (one per engine)
-constexpr int kAutoEntries = kModSlots + 1;
+// A Drive names at most kModSlots params, and up to 3 more entries hold let-go slewed params while they settle back to their base (ACD:
+// Note Track, LFO Amt, Env Amt)
+constexpr int kAutoEntries = kModSlots + 3;
 
 struct AutoDriveState
 {
@@ -92,19 +93,35 @@ constexpr float kAutoMacroSpan = polysynth::Patch::kMaxMacroValue;
 // block, so a step takes up to 16 blocks (46 ms) over the -2..2 range, up and down alike
 constexpr float kAutoNoteTrackStep = 0.25f;
 
-// Param q of a built-in engine is the Note Track the slew covers (plugin engines are open code with their own clamps)
-inline bool autoSlewed(const Synth* s, int part, const polysynth::Patch::Metadata::Param& q)
+// The closed lib's FAT, VAP and WTFM filters also take a change of a bipolar modulation depth (FAT filter LFO Amt and Env Amt, VAP and
+// WTFM Env Amt, -1..1) at once. The depth is 10 x sqrt(|a|) octaves, so a step out of 0 or across 0 drops the modulated cutoff by
+// several octaves in one block and blows the filter up the same way (FAT S&H on macro M3 Motion: peaks 1,000 times full scale). They
+// move at most this much per block: 0.02 is clean, 0.05 is not (a full -1..1 step takes 100 blocks, 290 ms)
+constexpr float kAutoDepthStep = 0.02f;
+
+// How far param q of the part's engine may move per block when automation writes it, 0 if as far as it likes. Built-in engines only
+// (plugin engines are open code with their own clamps): a Note Track, a bipolar Env Amt or LFO Amt
+inline float autoSlewStep(const Synth* s, int part, const polysynth::Patch::Metadata::Param& q)
 {
-    return !s->plugPart(part) && autoNameIs(q.displayName.c_str(), "Note Track");
+    if (s->plugPart(part))
+    {
+        return 0.0f;
+    }
+    const char* name = q.displayName.c_str();
+    if (autoNameIs(name, "Note Track"))
+    {
+        return kAutoNoteTrackStep;
+    }
+    return float(q.minValue) < 0.0f && (autoNameIs(name, "Env Amt") || autoNameIs(name, "LFO Amt")) ? kAutoDepthStep : 0.0f;
 }
 
-inline float autoToward(float now, float v)
+inline float autoToward(float now, float v, float step)
 {
-    return std::clamp(v, now - kAutoNoteTrackStep, now + kAutoNoteTrackStep);
+    return std::clamp(v, now - step, now + step);
 }
 
-// How far macro m moves the Note Track over its knob range, 0 if no modifier of the macro targets it (a user can add one in the macro
-// editor). A knob change of dv moves the Note Track by dv / kAutoMacroSpan times this
+// How many slew steps macro m moves its slewed params over its knob range, 0 if no modifier of the macro targets one (a user can add a
+// Note Track in the macro editor, FAT M3 Motion reaches the filter LFO Amt). A knob change of dv moves them dv / kAutoMacroSpan times this
 float autoMacroNoteTrack(const Synth* s, int part, const polysynth::Patch::Metadata& md, int m)
 {
     if (size_t(m) >= md.macros.size() || s->plugPart(part))
@@ -117,16 +134,17 @@ float autoMacroNoteTrack(const Synth* s, int part, const polysynth::Patch::Metad
         if (f.paramId && *f.paramId >= 0 && size_t(*f.paramId) < md.params.size())
         {
             const auto& q = md.params[size_t(*f.paramId)];
-            if (autoNameIs(q.displayName.c_str(), "Note Track"))
+            const float step = autoSlewStep(s, part, q);
+            if (step > 0.0f)
             {
-                span += std::fabs(f.amount) * (float(q.maxValue) - float(q.minValue));
+                span += std::fabs(f.amount) * (float(q.maxValue) - float(q.minValue)) / step;
             }
         }
     }
     return span;
 }
 
-// The macro value to write this block on the way to want: a step that moves the Note Track by at most kAutoNoteTrackStep
+// The macro value to write this block on the way to want: a step that moves each slewed param by at most its own step
 float autoMacroToward(const polysynth::Patch& p, int m, float span, float want)
 {
     const auto held = p.getMacroValue(m);
@@ -134,7 +152,7 @@ float autoMacroToward(const polysynth::Patch& p, int m, float span, float want)
     {
         return want;
     }
-    const float dv = kAutoNoteTrackStep / span * kAutoMacroSpan;
+    const float dv = kAutoMacroSpan / span;
     return std::clamp(want, *held - dv, *held + dv);
 }
 
@@ -458,11 +476,12 @@ AUDIO_CORE_RAM_COLD bool Synth::autoDrive(int part, const partauto::Drive& d)
         {
             const auto& q = md.params[size_t(st.id[i])];
             const float want = st.unset[i] ? (q.defaultValue ? float(*q.defaultValue) : float(q.minValue)) : st.base[i];
-            if (autoSlewed(s, part, q) && std::fabs(want - *cur) > kAutoNoteTrackStep)
+            const float step = autoSlewStep(s, part, q);
+            if (step > 0.0f && std::fabs(want - *cur) > step)
             {
-                p->setParamValue(st.id[i], autoToward(*cur, want), polysynth::Patch::ParamChangeSource::kKnob);
+                p->setParamValue(st.id[i], autoToward(*cur, want, step), polysynth::Patch::ParamChangeSource::kKnob);
                 const auto got = p->getParamValue(st.id[i]);
-                st.last[i] = got ? autoBits(*got) : autoBits(autoToward(*cur, want));
+                st.last[i] = got ? autoBits(*got) : autoBits(autoToward(*cur, want, step));
                 settling = true;
                 i++; // kept: the next block goes on from here, or a slot that drives it again finds its base
                 continue;
@@ -492,7 +511,7 @@ AUDIO_CORE_RAM_COLD bool Synth::autoDrive(int part, const partauto::Drive& d)
         if (i == st.n)
         {
             if (st.n == kAutoEntries)
-                continue; // cannot happen: kModSlots driven params plus the one settling Note Track
+                continue; // cannot happen: kModSlots driven params plus the settling slewed params (ACD has 3, the most)
             st.id[i] = int16_t(id);
             st.n++;
             st.base[i] = now;
@@ -504,9 +523,10 @@ AUDIO_CORE_RAM_COLD bool Synth::autoDrive(int part, const partauto::Drive& d)
             st.unset[i] = !cur;
         }
         float v = std::clamp(st.base[i] + d.add[k] * (hi - lo), lo, hi);
-        if (autoSlewed(s, part, q))
+        const float step = autoSlewStep(s, part, q);
+        if (step > 0.0f)
         {
-            v = autoToward(now, v);
+            v = autoToward(now, v, step);
         }
         if (!cur || autoBits(*cur) != autoBits(v))
         {

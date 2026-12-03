@@ -48,6 +48,21 @@ bool Synth::applyPatchBankSlot(int part, int slot)
     return true;
 }
 
+// Audio callback: the slots applyPatchBankSlot accepts (the open slot and every filled row), the Random FX rolls among them
+uint16_t Synth::patchFilledMask(int part) const
+{
+    if (part < 0 || part >= kSynthParts)
+    {
+        return 0;
+    }
+    const PatchBank& b = s_bank[part];
+    if (b.live == nullptr || b.params == 0 || parts[part].missing)
+    {
+        return 0;
+    }
+    return uint16_t((b.filled | (1u << b.current)) & 0xFFFFu);
+}
+
 bool Synth::applyPatchMorph(int part, int slot, int amount)
 {
     if (part < 0 || part >= kSynthParts)
@@ -405,6 +420,24 @@ void Synth::reloadPatchBank(int part)
     }
 }
 
+// Cancel of the library browser: back to what the open slot was before the browsing. Slot 0 reloads its Workspace file (the part's own
+// number), another slot reads its own file back and stays open (loadPatchFromWorkspace would reload the bank and drop the part to slot 0)
+void Synth::revertCurrentPatch(int part, const std::string& previousName)
+{
+    const int open = s_bank[part].current;
+    if (open == 0 || parts[part].missing || !patchStoreWorkspace)
+    {
+        loadPatchFromWorkspace(part, previousName);
+        return;
+    }
+    restorePatchFx(part);
+    if (patchStoreWorkspace->loadPatch(slotFileName(part, open), *parts[part].patch, true))
+    {
+        parts[part].patchName = previousName;
+        parts[part].patchDirty = false;
+    }
+}
+
 Synth::SlotSelect Synth::selectPatchSlot(int part, int slot)
 {
     assert(part >= 0 && part < kSynthParts);
@@ -492,6 +525,50 @@ Synth::SlotSelect Synth::selectPatchSlot(int part, int slot)
     parts[part].patchDirty = false;
     persistSlotNames(part); // a failed write is tried again by the next project save (saveDirtyWorkspacePatches)
     return result;
+}
+
+bool Synth::deletePatchSlot(int part, int slot)
+{
+    if (part < 0 || part >= kSynthParts || slot < 1 || slot >= kPatchSlots || parts[part].missing || !parts[part].patch || !patchStoreWorkspace)
+    {
+        return false;
+    }
+    PatchBank& b = s_bank[part];
+    if (b.params == 0)
+    {
+        return false;
+    }
+    if (slot == b.current)
+    {
+        // the open slot goes to slot 0 first, its edits are discarded with it (not written to a file that is deleted next)
+        const bool wasDirty = parts[part].patchDirty;
+        parts[part].patchDirty = false;
+        const SlotSelect result = selectPatchSlot(part, 0);
+        if (result != SlotSelect::kLoaded && result != SlotSelect::kCopied)
+        {
+            parts[part].patchDirty = wasDirty;
+            return false;
+        }
+    }
+    const std::string path = fmt::format("{}/{}.patch", kWorkspaceFolder, slotFileName(part, slot));
+    for (const std::string& file : { path + ".bak", path })
+    {
+        if (filesystem->exists(file.c_str()) && !filesystem->remove(file.c_str()))
+        {
+            return false; // the card would not remove it: the slot stays
+        }
+    }
+    DISABLE_AUDIO_INTERRUPTS();
+    b.filled &= ~(1u << slot);
+    if (b.applied == slot)
+    {
+        applyPatchBankSlot(part, 0); // the Patch FX left the deleted slot's values in the part: slot 0's (its edited ones when it is open)
+    }
+    ENABLE_AUDIO_INTERRUPTS();
+    b.names.name[slot][0] = 0;
+    deletedSlots[part] = uint16_t(deletedSlots[part] | (1u << slot));
+    persistSlotNames(part); // a failed write is tried again by the next project save (saveDirtyWorkspacePatches)
+    return true;
 }
 
 int Synth::getMorphTarget(int part)

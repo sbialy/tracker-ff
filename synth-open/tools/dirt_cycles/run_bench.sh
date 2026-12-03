@@ -3,14 +3,14 @@
 # wait states), with the firmware's compiler and flags. Real AudioEffectDirt and AudioStream between a stand-in source and a sink,
 # see bench_dirt.cpp. Scenarios: 0 off, 1 Soft, 2 Hard, 3 Fold, 4 Asym, 5 Crush, 6 no Dirt object (baseline), 7 Soft with a silent bus.
 #   synth-open/tools/dirt_cycles/run_bench.sh [scenario ...]      default: all
-# Needs the pinned toolchain in agt/10.3 and a python with unicorn + capstone:
+# Needs the pinned toolchain in agt/12.3.rel1 and a python with unicorn + capstone:
 #   sh synth-open/tools/pyenv.sh (once, the pinned ~/prj/poly/build/pyenv is the default, PYTHON= or PY= wins)
 # The cycle counter is tools/idle_cycles/run_bench.py (one block is 522,240 cycles at 180 MHz and 44117.6 Hz).
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 HERE=$ROOT/synth-open/tools/dirt_cycles
 PY=${PYTHON:-${PY:-$(sh "$ROOT/synth-open/tools/pyenv.sh" python)}} || exit 2
-TC=$ROOT/agt/10.3/bin/arm-none-eabi
+TC=$ROOT/agt/12.3.rel1/bin/arm-none-eabi
 OUT=${TMPDIR:-/tmp}/dirt_cycles_$$
 mkdir -p "$OUT/o"
 R=$ROOT

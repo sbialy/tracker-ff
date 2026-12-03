@@ -102,26 +102,26 @@ SD Card Root/
 
 ### What you need
 
-- **GNU Arm Embedded Toolchain 10.3-2021.10** (the pinned compiler). The repository carries it in `agt/10.3/` when you set it up as the top-level README describes. Any other location works through `TOOLCHAIN`.
+- **Arm GNU Toolchain 12.3.rel1** (the pinned compiler, gcc 12.3.1). The repository carries it in `agt/12.3.rel1/` when you set it up as the top-level README describes. Any other location works through `TOOLCHAIN`.
 - **Python 3**. The emulator tools also need the `unicorn` module (and `capstone` for the cycle benches):
   ```bash
   python3 -m venv .venv && .venv/bin/pip install unicorn capstone
   ```
 - `make` and a C++ compiler for the host tests in [section 14](#14-testing-on-the-mac).
 
-**Which toolchain the figures in this guide came from.** The pinned release toolchain is **GNU Arm 10.3-2021.10**, and it is the one to build release plugins with. The sizes, checksums and instruction counts printed in sections 8, 9 and 10 for the two examples and the shipped inserts were taken with **Arm GNU Toolchain 12.3.Rel1** (GCC 12.3.1, native arm64 host), because the 10.3 binaries are x86_64 only. The examples came out the same on both compilers: `tilt.plg` and `sawf.plg` have the same image sizes and rebase counts and the same render checksums. The worst block of `sawf.plg` is 23,243 instructions on 12.3 and was 23,258 on 10.3 (29,410 and 29,426 in scenario 1), so expect small differences in instruction counts between compilers. Checksums of the shipped inserts and engines can differ between compilers (Dirt's `3b1f3dc5` is the one that held on both), so compare them only between builds of the same compiler.
+**Which toolchain the figures in this guide came from.** The pinned release toolchain is **Arm GNU Toolchain 12.3.rel1** (GCC 12.3.1), and it is the one to build release plugins with. The sizes, checksums and instruction counts printed in sections 8, 9 and 10 for the two examples and the shipped inserts were taken with it (native arm64 host). Another compiler can change instruction counts a little and the render checksums of the shipped inserts and engines, so compare checksums only between builds of the same compiler.
 
 ### The build tool: `build_plug.py`
 
 [`synth-open/plug/build_plug.py`](../synth-open/plug/build_plug.py) compiles your sources, links them, checks the result and writes the `.plg`. It always rebuilds everything into a temporary folder, so it never reuses stale objects.
 
 ```bash
-export TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi-     # prefix, with the trailing dash
+export TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi-     # prefix, with the trailing dash
 python3 synth-open/plug/build_plug.py --id org.example.fx.gain --kind master \
     --version 1.0.0 --opt "-O2 -ffp-contract=off" --out gain.plg gain.c
 ```
 
-If `TOOLCHAIN` is unset the tool tries `agt/10.3/bin/arm-none-eabi-` next to the repository, then `arm-none-eabi-` on `PATH`.
+If `TOOLCHAIN` is unset the tool tries `agt/12.3.rel1/bin/arm-none-eabi-` next to the repository, then `arm-none-eabi-` on `PATH`.
 
 | Option | Meaning |
 | :--- | :--- |
@@ -151,7 +151,7 @@ It prints the sizes, for example `image 664 B (text 664, rw 0), bss 8 B, 16 reba
 
 ### Optimisation flags: `-O2` is the default
 
-New plugins use `-O2 -ffp-contract=off`. `-O2` matters: at `-Os` GCC 10.3 kept small per-sample helpers as calls with their state in memory, and moving the shipped engines from `-Os` to `-O2` saved up to about 28 points of CPU at four voices (CS-Type 74.9 to 46.3 percent worst case, see [section 10](#10-memory-and-cpu-budgets)). `-ffp-contract=off` stops GCC from fusing a multiply and an add into a `vfma`, which costs 3 cycles on the M4F against 2 for a multiply followed by an add.
+New plugins use `-O2 -ffp-contract=off`. `-O2` matters: at `-Os` GCC kept small per-sample helpers as calls with their state in memory, and moving the shipped engines from `-Os` to `-O2` saved up to about 28 points of CPU at four voices (CS-Type 74.9 to 46.3 percent worst case, see [section 10](#10-memory-and-cpu-budgets)). `-ffp-contract=off` stops GCC from fusing a multiply and an add into a `vfma`, which costs 3 cycles on the M4F against 2 for a multiply followed by an add.
 
 The shipped synth plugins are compiled with the **firmware's own flags per engine**: `-O2 -ffp-contract=off` for the OpenTracker modules, PHZ and PLK, `-O3 -ffp-contract=off` for FM4 and B-Type (the 1.2.0 release recipe, synth-open/README.md, "Release 1.2.0 lines"). They are the same sources the firmware compiled when those engines were built in, and they render bit identical to the built-in engine. The flags of each engine are in `engines/engines.json`. A new plugin has nothing to match, so it uses the defaults.
 
@@ -162,7 +162,7 @@ Two builds of one source are bit identical only with the same floating point con
 ### Building and checking everything: `build_plugs.sh`
 
 ```bash
-export TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi-
+export TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi-
 export PY=$PWD/.venv/bin/python
 synth-open/plug/build_plugs.sh build/plugins
 ```
@@ -717,7 +717,7 @@ PLUG_ENTRY const plug_desc* plug_entry(const plug_host* host, uint32_t abi)
 **Build and run it on the Mac:**
 
 ```bash
-export TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi-
+export TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi-
 python3 synth-open/plug/build_plug.py --id org.example.fx.tilt --kind master --version 1.0.0 \
     --opt "-O2 -ffp-contract=off" --out tilt.plg synth-open/plug/examples/tilt.c
 $PY -I synth-open/plug/emu_plug.py tilt.plg --param 1=4
@@ -855,7 +855,7 @@ PLUG_SYNTH_PLUGIN("SAWF", polysynth::open::kSawDef, kNumber, kNumber)
 **Build and check it:**
 
 ```bash
-export TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi-
+export TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi-
 cd synth-open
 python3 plug/build_plug.py --id org.example.synth.sawf --kind synth --version 1.0.0 \
     --opt "-O2 -ffp-contract=off" --synth 0x64880b9c,0x64880b9c,0x64880b9c \
@@ -1089,7 +1089,7 @@ A synth engine plugin gets the depth with `host->query(PLUG_EXT_STRUM)`, a `plug
 ### `validate_synth.py` is the acceptance gate for engines
 
 ```bash
-TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi- $PY -I synth-open/tools/validate_synth.py DIR_OR_PLG...
+TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi- $PY -I synth-open/tools/validate_synth.py DIR_OR_PLG...
 ```
 
 [`validate_synth.py`](../synth-open/tools/validate_synth.py) cuts the firmware's real `checkSynth` out of `plug_synth.cpp` as it is, cross compiles it for the MK66, loads each `.plg` the way the firmware's attach does (rebased for its FlexNVM home, rw in SRAM, entry, `init`, `query(PLUG_EXT_SYNTH)`) and runs the real check in the Unicorn emulator. No device is needed. **An engine it rejects is listed in the picker but shows `Missing` when picked (attach error 4), and no other test sees it**, because `emu_synth.py` and the render compare never call `checkSynth`. Exit code 0 only when every synth plugin passes.

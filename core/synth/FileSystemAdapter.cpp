@@ -1,6 +1,7 @@
 // NOLINTBEGIN
 #ifdef FEATURE_SYNTH
 #include "FileSystemAdapter.h"
+#include "lib_span_abi.h"
 #include "config.h"
 #ifdef FEATURE_SYNTH_OPEN
 #include "open_fileops.h"
@@ -84,12 +85,14 @@ void FileSystemAdapter::close(FileHandle file)
 
 bool FileSystemAdapter::write(FileHandle file, std::span<const uint8_t> data)
 {
+    POLYSYNTH_FROM_LIBSPAN(data) // called by the GCC 10.3 lib, lib_span_abi.h
     return platformFileSystem->writeFile(data.data(), data.size(), file) ==
            static_cast<int32_t>(data.size());
 }
 
 int32_t FileSystemAdapter::read(FileHandle file, std::span<uint8_t> buf)
 {
+    POLYSYNTH_FROM_LIBSPAN(buf) // called by the GCC 10.3 lib, lib_span_abi.h
     return platformFileSystem->readFile(buf.data(), buf.size(), file);
 }
 

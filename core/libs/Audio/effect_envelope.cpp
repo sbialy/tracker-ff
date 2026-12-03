@@ -409,6 +409,7 @@ AUDIO_CORE_FLASH void AudioPlayMemory::envelopeNoteOff(void)
     {
         envelopeSwitchPhase(envelopePhaseIdle);
         stop();
+        AudioInterrupts();
         return;
     }
 

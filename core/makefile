@@ -116,7 +116,7 @@ $(TAILPAD_STAMP):
 $(OBJ_DIR)/synth-open/open_cold.o $(OBJ_DIR)/synth-open/open_patchio.o $(OBJ_DIR)/synth-open/stub_fmt.o: EXTRA_OPT := $(SYNTH_OPT_COLD) $(LTO_ALL)
 $(OBJ_DIR)/synth-open/ot/audio/engines/fat.o: EXTRA_OPT := $(SYNTH_OPT_FAT)
 # FM4 and B-Type (-O3) are plugins built in tracker-engines-os, SYNTH_OPT_FM4 and SYNTH_OPT_BTYPE are accepted and unused.
-# Our code under synth-open/ builds warning free with -Wall -Wextra on 10.3 and 12.3, so every warning there is an error, and only there
+# Our code under synth-open/ builds warning free with -Wall -Wextra on 12.3, so every warning there is an error, and only there
 # (not core/, not the platform). The first six classes are named so they stay errors even if someone adds -Wno-error later: they found the
 # real bugs in the stock code (wrapped unsigned clamps, a missing return, an uninitialised read). -Wstack-usage= stays a warning, the stack
 # ratchet (synth-open/tools/stack_ratchet.py, make stack-ratchet) judges frame sizes against a committed baseline.
@@ -296,6 +296,11 @@ endif
 else ifeq ($(PLATFORM), IMX)
 COMPILER_OPTIONS+=-mcpu=cortex-m7 -mfpu=fpv5-sp-d16 -mfp16-format=ieee
 DEFINES+=-DPLATFORM_IMX -DFEATURE_SYNTH
+# IMX_GCC12=1: a GCC 11+ (12.3) build of Tracker+ / Mini. libPolySynth.a is GCC 10.3 ABI, the shim swaps the dynamic
+# std::span fields at the lib boundary (core/synth/lib_span_abi.h, STUDY, build/poly-imx-gcc12-study/REPORT.md). Default off: the 10.3 build is unchanged.
+ifeq ($(IMX_GCC12),1)
+DEFINES+=-DIMX_GCC12
+endif
 # project.mtff on Tracker+ and Mini (PROJECT_STORE=0 leaves it out): the store without the plugin host, see the MK66 branch above
 PROJECT_STORE ?= 1
 ifeq ($(PROJECT_STORE),1)

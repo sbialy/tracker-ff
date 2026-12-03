@@ -14,9 +14,9 @@
 //    the chord matcher and the record join windows. A note played over another pattern of the song than the one on screen goes into that
 //    pattern. A take played over no pattern of the press lands in the pattern on screen on the steps it was played on (the first note's
 //    playhead, the rest by time). A take played with the transport stopped starts on step 1. One pattern Undo revision per press, the take is
-//    not used up (a second press writes the same notes on the same steps again). A take longer than the pattern first lengthens a pattern
-//    that holds nothing but the destination track (mtCapture.h capspill::grow), the rest spills into copies of the pattern (every other track
-//    kept, the destination track the take) put into the song right after it (at most 16 patterns in all, the rest is left out and counted in
+//    not used up (a second press writes the same notes on the same steps again). A take longer than the pattern first doubles the pattern
+//    up to 128 steps (mtCapture.h capspill::grow, a running take repeats the tracks into the new steps), the rest spills into copies of the
+//    grown pattern (every other track kept, the destination track the take) put into the song right after it (at most 16 patterns in all, the rest is left out and counted in
 //    the popup). The one Undo of the press takes everything back. The Copy buffer is not touched.
 #include "core/interface.h"
 #include "core/interfaceDefs.h"
@@ -486,8 +486,8 @@ bool Sequencer::captureCommitTake()
 
     run(); // dry: the last step of the take over the pattern on screen
     dry = false;
-    // a pattern that holds nothing but the destination track is lengthened to fit the take before anything spills (one Undo takes it back: the
-    // snapshot above holds the length)
+    // the pattern doubles until the take fits (128 at most) before anything spills, a running take repeats the tracks into the new steps (one
+    // Undo takes it back: the snapshot above holds the pattern)
     len = capspill::grow(track, maxS + 1);
     // the spill: steps past the pattern go into copies of it after it in the song, up to capspill::kMaxPatterns in all
     uint8_t number[capspill::kMaxPatterns - 1];

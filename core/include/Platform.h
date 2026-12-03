@@ -22,6 +22,11 @@ class FileSystem;
 class CrcCalculator;
 class Usb;
 
+namespace crashreport
+{
+struct Record;
+}
+
 class Platform
 {
   public:
@@ -52,6 +57,14 @@ class Platform
         (void)srs, (void)marker, (void)count;
         return false;
     }
+    // The fault record the last restart left (crash report, CrashReport.h): true with the record filled in when a valid one was not
+    // reported yet. ackFaultRecord marks it reported once the report is on the card. Default: none (the Tracker+ and Mini keep no record).
+    virtual bool takeFaultRecord(crashreport::Record& record)
+    {
+        (void)record;
+        return false;
+    }
+    virtual void ackFaultRecord() {}
     // USB audio (Config > Features, USB_AUDIO=1 images): compiled in, the function this session enumerated with (picked in usb_init
     // from an EEPROM boot flag), and the writer of that flag for the next start. Default: not in the image.
     virtual bool usbAudioBuilt() { return false; }
@@ -153,6 +166,8 @@ class UsbAudio
     virtual void beginFillData() = 0;
     virtual void fillChannelData(void* samples, int count, int channel) = 0;
     virtual void finishFillData() = 0;
+    // the host is sending audio to us right now (the USB input of the In+Out mode has a live stream). Default: no
+    virtual bool isInputActive() const { return false; }
 };
 
 class UsbMidi : public Midi

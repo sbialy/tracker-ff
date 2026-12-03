@@ -661,6 +661,25 @@ bool command(const std::string& line)
         run(40);
         return true;
     }
+    if (c == "arrange")
+    {   // arrange 0|1|2 [MODE]: Config > General > Pattern arrangement (0 revolver, 1 vertical, 2 horizontal). The unit builds its pattern
+        // controls once and reads the setting there, so the host swaps which of the two controls is on screen
+        int n = 0, p1 = 0, p2 = 0;
+        is >> n >> p1 >> p2;   // p1 p2: the 8 track pattern view of the buttons Note, Instr, FX1, FX2 (1..4), none = the 4 value view
+        display.setControlHide(patternEditor.patternControl);
+        mtConfig.general.patternArrangement = uint8_t(n);
+        patternEditor.patternControl = n == 2 ? patternEditor.horizontalPatternControl : patternEditor.verticalPatternControl;
+        if (n == 2 && patternEditor.trackerPattern.middleVisibleStep < 5)
+            patternEditor.trackerPattern.middleVisibleStep = 5;
+        display.setControlShow(patternEditor.patternControl);
+        if (p1 > 0)
+            patternEditor.setPatternViewMode(uint8_t(p1));
+        if (p2 > 0)
+            patternEditor.setPatternViewMode(uint8_t(p2));
+        patternEditor.refreshPattern();
+        run(40);
+        return true;
+    }
     if (c == "vmcols")
     {   // vmcols 0|1: Config > General > Pattern V/m columns (3 tracks with V and m columns instead of the marks)
         int n = 0;
@@ -1163,6 +1182,13 @@ bool command(const std::string& line)
         is >> n;
         if (n >= 0) { capspill::paceAlways = n != 0; capspill::pacedPasses = 0; }
         else { printf("spillpace %u\n", unsigned(capspill::pacedPasses)); fflush(stdout); }
+        return true;
+    }
+    if (c == "growoff")
+    {   // "growoff 1": the pattern never doubles for a take (capspill::grow), the spill rows keep their 32 step patterns
+        int n = 0;
+        is >> n;
+        capspill::growOff = n != 0;
         return true;
     }
     if (c == "capind")

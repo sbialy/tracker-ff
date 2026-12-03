@@ -37,6 +37,8 @@ RE-CERTIFICATION AS A RESULT OF MAKING THESE CHANGES.
 */
 
 #include "FT812.h"
+#include "HwHealth.h"
+#include "ft_boot_wait.h"
 #include "SPI.h"
 #include "pinout.h"
 #include <stdint.h>
@@ -127,11 +129,33 @@ uint8_t PWM = 0;
 // PIC registers. If porting the code to a different PIC or to another MCU, these
 // should be modified to suit the registers of the selected MCU.
 
+namespace
+{
+struct FtChip
+{
+    void powerCycle()
+    {
+        // ----------------------- Cycle PD pin to reset device --------------------
+        MCU_Delay_20ms();
+        MCU_PDlow(); // PD low to reset device
+        MCU_Delay_20ms();
+        MCU_PDhigh(); // PD high again
+        MCU_Delay_20ms();
+        MCU_Delay_20ms();
+    }
+    void wake()
+    {
+        EVE_CmdWrite(FT81x_ACTIVE, 0x00); // Sends 00 00 00 to wake FT8xx
+    }
+    uint8_t readId() { return EVE_MemRead8(REG_ID); }
+    uint8_t readCpuReset() { return EVE_MemRead8(REG_CPURESET); }
+    void delayStep() { MCU_Delay_20ms(); }
+};
+} // namespace
+
 // ------------------- MCU specific initialisation  ----------------------------
 void FT812_Init(void)
 {
-    uint32_t timeout = 0;
-
     //  pinMode(CS, OUTPUT); // PTD15
     //  pinMode(PD, OUTPUT); // PTD11
 
@@ -163,76 +187,15 @@ void FT812_Init(void)
     // SPI2.setSCK(LCD_SCK);
     // SPI2.beginTransaction(settingsSLOW);
 
-    // ----------------------- Cycle PD pin to reset device --------------------
+    // PD# cycle, ACTIVE and the REG_ID / REG_CPURESET waits, bounded and retried (ft_boot_wait.h). A chip that never answers is
+    // counted (hwHealth, /.develop page) and the init goes on as it always did (no unbounded loop is left in this file).
+    FtChip chip;
+    const ft_boot::Result boot = ft_boot::bringUp(chip);
+    HwHealth& health = hwHealth();
+    health.ftTries = boot.tries;
+    health.ftFailed = boot.failed;
+    health.ftLastErr = boot.lastErr;
 
-    MCU_Delay_20ms();
-    MCU_PDlow(); // PD low to reset device
-    MCU_Delay_20ms();
-    MCU_PDhigh(); // PD high again
-    MCU_Delay_20ms();
-    MCU_Delay_20ms();
-
-    // ---------------------- Delay to allow FT81x start-up --------------------
-    /*
-
-        EVE_CmdWrite(0x42,0);
-        delay(1);
-        EVE_CmdWrite(0x61,0);
-        delay(1);
-        EVE_CmdWrite(0x00,0);
-        delay(1);
-      //  EVE_CmdWrite(0x44,0);
-        delay(1);
-        EVE_CmdWrite(0x49,0);
-        delay(1);
-        EVE_CmdWrite(0x68,0);
-        delay(1);
-    */
-
-    // EVE_CmdWrite(0x61,2);
-
-    //    MCU_Delay_500ms();
-
-    //  EVE_CmdWrite(FT81x_CLKEXT, 0x00);                                                        //
-    //  PD high again MCU_Delay_20ms();
-
-    EVE_CmdWrite(FT81x_ACTIVE, 0x00); // Sends 00 00 00 to wake FT8xx
-
-    //    MCU_Delay_500ms();                                                          // 500ms delay
-    //    (EVE requires at least 300ms here))
-
-    // --------------- Check that FT8xx ready and SPI comms OK -----------------
-
-    uint8_t ftID = EVE_MemRead8(REG_ID);
-
-    while (ftID != 0x7C) // Read REG_ID register until reads 0x7C
-    {
-        ftID = EVE_MemRead8(REG_ID);
-        timeout++;
-        if (timeout >= 0xFFFF)
-        {
-            // error here
-            break;
-        }
-        MCU_Delay_20ms();
-    }
-
-    // if(timeout >= 0xFFFF) return;
-    timeout = 0;
-
-    while (EVE_MemRead8(REG_CPURESET) !=
-           0x00) // Ensure CPUreset register reads 0 and so FT8xx is ready
-    {
-        timeout++;
-        if (timeout >= 0xFFFF)
-        {
-            // error here
-            break;
-        }
-        MCU_Delay_20ms();
-    }
-
-    // if(timeout >= 0xFFFF) return;
     // ---------------- Configure the GPIO and PWM  --------------------
 
     EVE_MemWrite8(REG_PWM_DUTY, 0); // Backlight off

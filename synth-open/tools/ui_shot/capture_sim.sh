@@ -43,8 +43,9 @@ expect() { checks=$((checks+1)); if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$
 # spillelse: the second press stays in pattern 1, spillsame: the second press is in another pattern, spillgrow: no further note before the second press,
 # spilloff: 62 is released at step 35, in its own pattern, spillend: the held note is released early, nopace: the spill's file writes are not
 # paced, repundo: the second Undo of a same-pattern re-press is not pressed, landexact: the note is played at the first step (not pos 37), landsong: the
-# song is not played from the Song screen (the pattern loops), nogrow: the pattern holds a note on another track (never grows), nocopytrk: no note on track 3 to
-# copy, noblk: the spill rows lose the note on another track (their pattern grows instead of spilling)
+# song is not played from the Song screen (the pattern loops), nogrow: the growth row plays with the doubling off (growoff 1), nocopytrk: no note on track 3 to
+# copy, noblk: the spill rows grow instead of spilling (no growoff), nodouble: the grow rows of 7d never double the pattern, norepeat: the running
+# takes of 7d are played with the transport stopped (nothing repeated), stoprep: the stopped take of 7d is played with the transport running (repeats)
 mutate() {
     case "${CAP_MUTANT:-}" in
         off) sed 's/capture 1/capture 0/g' ;;
@@ -70,16 +71,90 @@ mutate() {
         repundo) sed 's/tap F6; wait 601/wait 1; wait 601/' ;;
         landexact) sed 's/plen 64; tap Play; wait 4300;/plen 64; tap Play; wait 300;/' ;;
         landsong) sed 's/tap Song; wait 300; tap Play; wait 300; midion 60 100 100; midioff 60 0 3700/tap Play; wait 300; midion 60 100 100; midioff 60 0 3700/' ;;
-        nogrow) sed 's/instr 64; wait 2;/instr 64; setstep 1 0 50 5 0 0 0 0;/' ;;
+        nogrow) sed 's/growoff 0;/growoff 1;/' ;;
         nocopytrk) sed 's/setstep 2 5 60 3 0 0 0 0;/wait 1;/' ;;
-        noblk) sed 's/setstep 1 0 50 5 0 0 0 0;/wait 1;/g' ;;
+        noblk) sed 's/growoff 1/growoff 0/g' ;;
+        nodouble) sed 's/growoff 0; wait 3;/growoff 1; wait 3;/g' ;;
+        norepeat) sed 's/tap Play; wait 301;/wait 1;/g' ;;
+        stoprep) sed 's/audio 1; wait 4;/audio 1; tap Play; wait 301;/' ;;
         *) cat ;;
     esac
 }
+# The run cache (RT_CACHE/capture-runs, shared by the worktrees of a checkout, CAP_RUN_CACHE_DIR=<dir> puts it elsewhere (a cold proof), RT_CACHE=off or CAP_RUN_CACHE=0 turns it off, SAN and PNG_DIR runs never use it).
+# A run is a pure function of the ui_shot binary, the mutated script (with $WORK as a placeholder) and the card folder it starts from (none, or the
+# files a test put there first), so a mutant that changes 3 of the 100 runs pays for 3 and reads the other 97 from the base run. An entry holds what
+# the run left behind that the checks read: the filtered read-back lines, the card folder (the take file checks and the runs that go on in the same
+# folder read it) and the PNGs the script writes under $WORK/png. Only a run with ui_shot exit status 0 is stored. Writers use a tmp dir and one
+# rename, and a key that another process is computing is waited for (so the mutant jobs that start beside the base run walk behind it, not in
+# parallel with it). CAP_CACHE_VERIFY=1: every hit is run for real as well and a difference in the lines or the card folder is a FAIL.
+CAPLINES='^(step|stepv|cursor|title|capring|cap|armed|status|capbuf|capsel|capind|capfile|capread|capev|ftmode|capflush|fspool|fx34popup|songlist|patfile|parts|spillpace|lens) '
+CAPC=off
+if [ -z "$SAN" ] && [ -z "$PNG_DIR" ] && [ "${CAP_RUN_CACHE:-1}" != 0 ] && [ "${RT_CACHE:-}" != off ]; then
+    CAPC="${CAP_RUN_CACHE_DIR:-${RT_CACHE:-$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd)/build/test-cache}/capture-runs}"
+    mkdir -p "$CAPC" 2>/dev/null || CAPC=off
+fi
+if [ "$CAPC" != off ]; then
+    # the section bytes, not the file: a relink with the same code gives other file bytes (ld writes object file mtimes into the stabs)
+    CAPBIN=$(python3 -I "$HERE/binid.py" "$BIN" 2>/dev/null) || CAPBIN=$(shasum -a 256 "$BIN" | cut -c1-64)
+    find "$CAPC" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} + 2>/dev/null   # entries not read for 2 weeks (a hit touches its entry)
+fi
+mkdir -p "$WORK/.cap"
+cap_treehash() {   # the files of a folder by name and content, or "none"
+    [ -d "$1" ] || { echo none; return; }
+    ( cd "$1" && { find . | LC_ALL=C sort; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256; } | shasum -a 256 | cut -c1-64 )
+}
+cap_real() {   # NAME SCRIPT: the real run, the filtered lines on stdout, the ui_shot exit status in $WORK/.cap/NAME.rc
+    local sd="$WORK/$1"
+    ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; $2" 2>"$WORK/$1.err" >"$WORK/.cap/$1.raw"
+    echo $? >"$WORK/.cap/$1.rc"
+    grep -E "$CAPLINES" "$WORK/.cap/$1.raw"
+}
+cap_store() {   # NAME KEY SCRIPT_NORMALISED: keep a finished run
+    local sd="$WORK/$1" t="$CAPC/.tmp.$2.$$" p
+    [ "$(cat "$WORK/.cap/$1.rc")" = 0 ] || return 0
+    rm -rf "$t"; mkdir -p "$t/png" || return 0
+    grep -E "$CAPLINES" "$WORK/.cap/$1.raw" | sed "s#$WORK#@WORK@#g" >"$t/out"
+    if [ -d "$sd" ]; then tar -C "$WORK" -czf "$t/card.tgz" "$1" && cap_treehash "$sd" >"$t/cardhash"; else echo none >"$t/cardhash"; fi
+    for p in $(printf '%s' "$3" | grep -oE 'shot @WORK@/png/[^; ]+\.png' | sed 's#^shot @WORK@/png/##'); do cp "$WORK/png/$p" "$t/png/" 2>/dev/null; done
+    mv "$t" "$CAPC/$2" 2>/dev/null || rm -rf "$t"
+}
+cap_wait() {   # KEY: wait for another process that is computing it (at most 120 s, a dead owner is no owner)
+    local l="$CAPC/$1.lock" n=0 pid
+    while [ -d "$l" ] && [ ! -d "$CAPC/$1" ] && [ "$n" -lt 600 ]; do
+        pid=$(cat "$l/pid" 2>/dev/null); [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null || { rm -rf "$l"; break; }
+        sleep 0.2; n=$((n+1))
+    done
+}
 run() {   # run NAME "script": the script's read-back lines, one per line
-    local sd="$WORK/$1" sc
+    local sd="$WORK/$1" sc k scn e out
     sc=$(printf '%s' "$2" | mutate)
-    ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; $sc" 2>"$WORK/$1.err" | grep -E '^(step|stepv|cursor|title|capring|cap|armed|status|capbuf|capsel|capind|capfile|capread|capev|ftmode|capflush|fspool|fx34popup|songlist|patfile|parts|spillpace|lens) '
+    if [ "$CAPC" = off ]; then cap_real "$1" "$sc"; return; fi
+    scn=${sc//"$WORK"/@WORK@}
+    k=$({ echo "$CAPBIN"; echo "$CAPLINES"; printf '%s\n' "$scn"; cap_treehash "$sd"; } | shasum -a 256 | cut -c1-40)
+    e="$CAPC/$k"
+    [ -d "$e" ] || cap_wait "$k"
+    if [ -d "$e" ] && [ "${CAP_CACHE_VERIFY:-}" != 1 ]; then
+        echo hit >>"$WORK/.cap/stat"; touch "$e" 2>/dev/null; rm -rf "$sd"
+        [ ! -f "$e/card.tgz" ] || tar -C "$WORK" -xzf "$e/card.tgz"
+        cp "$e"/png/* "$WORK/png/" 2>/dev/null
+        sed "s#@WORK@#$WORK#g" "$e/out"; return
+    fi
+    if [ -d "$e" ]; then   # verify: the cached entry against a real run
+        out=$(cap_real "$1" "$sc")
+        [ "$(printf '%s\n' "$out" | sed "s#$WORK#@WORK@#g")" = "$(cat "$e/out")" ] || { echo "cap-verify-fail $1 lines" >>"$WORK/.cap/verify.txt"; }
+        [ "$(cap_treehash "$sd")" = "$(cat "$e/cardhash")" ] || { echo "cap-verify-fail $1 card" >>"$WORK/.cap/verify.txt"; }
+        echo "cap-verify-hit $1" >>"$WORK/.cap/verify.txt"
+        printf '%s\n' "$out"; return
+    fi
+    if mkdir "$CAPC/$k.lock" 2>/dev/null; then
+        echo $$ >"$CAPC/$k.lock/pid"; echo miss >>"$WORK/.cap/stat"
+        out=$(cap_real "$1" "$sc")
+        cap_store "$1" "$k" "$scn"
+        rm -rf "$CAPC/$k.lock"
+        printf '%s\n' "$out"
+    else
+        cap_wait "$k"; if [ -d "$e" ]; then run "$1" "$2"; else cap_real "$1" "$sc"; fi
+    fi
 }
 shot() { [ -n "$PNG_DIR" ] && echo "shot $PNG_DIR/$1.png" || echo "wait 1"; }
 # a golden screen: the script line that writes it (gshot) and the byte-equal check against goldens/capture/ (golden), UPDATE_GOLDENS=1 writes them
@@ -227,9 +302,9 @@ expect "destination: no armed track, the cursor track" "step 0 3 note -1 instr 0
 out=$(run hinttrack "capture 1; instr 0; trackch 3 5; audio 1; tap Play; wait 300; midich 5 60 100; midichoff 5 60; tap F4; wait 100; step 0 3; step 3 3")
 expect "destination: no armed track, the notes came in on the listening channel of track 4: they land on track 4, not on the cursor track" "step 0 3 note -1 instr 0 fx0 0:0 fx1 0:0|step 3 3 note 36 instr 0 fx0 0:0 fx1 0:0" "$(paste -sd'|' - <<<"$out")"
 
-# BLK: a note on another track (track 1, step 0): a pattern with notes on a track other than the destination never grows (2.0.0 beta 3), so the take
-# that runs past its end spills as before. Rows without it are the growth rows (section 7c)
-BLK="setstep 1 0 50 5 0 0 0 0"
+# BLK: a note on another track (track 1, step 0) and the host knob "growoff 1" (2.0.0 final: a take past the end doubles the pattern, whatever the
+# other tracks hold), so the take that runs past its end spills as before. Rows without it are the growth rows (section 7c)
+BLK="setstep 1 0 50 5 0 0 0 0; growoff 1"
 # 7. the whole take is written, not only the last pass: two notes 2.9 s apart (step 25) are both in a pattern of 32 steps. A note past the end of the
 #    pattern spills (section 7b): a note 4.4 s after the first one is step 38, step 6 of a new pattern put into the song after this one
 out=$(run longtake "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 2800; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; $(psteps 0)")
@@ -310,22 +385,55 @@ out=$(run landsong "capture 1; instr 64; playlist 1 2 3; audio 1; tap Song; wait
 expect "landing in a song: the ring has the first note over pattern 1 and the second over pattern 2" "pat 1|pat 2" "$(grep '^cap ' <<<"$out" | grep -E ' on ' | grep -oE 'pat [0-9]+' | paste -sd'|' -)"
 expect "landing in a song: the first note is in pattern 1 (step 3), the second in the pattern on screen, pattern 2 (step 4), the popup is the usual one" "fx34popup 'Captured 2 notes' 'Undo to revert'|patfile 1 0 bits 1:0 len 32 3:36 4:-4|patfile 2 0 bits 1:0 len 32 4:38 5:-4|4:38:64:0:0:0:0 5:-4:0:0:0:0:0" "$(grep -E '^(fx34popup|patfile)' <<<"$out" | sed -n 1,3p | paste -sd'|' -)|$(grep '^step ' <<<"$out" | sed -n 1,32p | notes)"
 expect "landing in a song: one Undo takes both patterns back (the file of pattern 1 and the pattern on screen)" "patfile 1 0 bits 0:0 len 32|patfile 2 0 bits 0:0 len 32|" "$(grep -E '^patfile' <<<"$out" | sed -n 3,4p | paste -sd'|' -)|$(grep '^step ' <<<"$out" | sed -n 33,64p | notes)"
-LENS48="lens mark 0 pattern 48 tracks 48 48 48 48 48 48 48 48 48 48 48 48 48 48 48 48 label 48"
+LENS64="lens mark 0 pattern 64 tracks 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 64 label 64"
 LENS32="lens mark 0 pattern 32 tracks 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 label 32"
-out=$(run growfit "capture 1; instr 64; wait 2; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; fx34popup; songlist; $(PS64 0); $UNDOW; tap F6; wait 600; lens; songlist; $(PS64 0)")
-expect "growth: an empty pattern lengthens to the next stock length that holds the take (step 42 needs 48), all tracks follow, no spill" "$LENS48|fx34popup 'Captured 2 notes' 'Undo to revert'|songlist pos 0 1|3:36:64:0:0:0:0 4:-4:0:0:0:0:0 41:38:64:0:0:0:0 42:-4:0:0:0:0:0" "$(grep -E '^(lens|fx34popup|songlist)' <<<"$out" | sed -n 1,3p | paste -sd'|' -)|$(grep '^step ' <<<"$out" | sed -n 1,64p | notes)"
+out=$(run growfit "capture 1; instr 64; growoff 0; wait 2; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; fx34popup; songlist; $(PS64 0); $UNDOW; tap F6; wait 600; lens; songlist; $(PS64 0)")
+expect "growth: the pattern doubles to the length that holds the take (step 42 needs 64), all tracks follow, no spill" "$LENS64|fx34popup 'Captured 2 notes' 'Undo to revert'|songlist pos 0 1|3:36:64:0:0:0:0 4:-4:0:0:0:0:0 41:38:64:0:0:0:0 42:-4:0:0:0:0:0" "$(grep -E '^(lens|fx34popup|songlist)' <<<"$out" | sed -n 1,3p | paste -sd'|' -)|$(grep '^step ' <<<"$out" | sed -n 1,64p | notes)"
 expect "growth: one Undo takes the notes and the length back (32 steps, nothing on the steps, the song as before)" "$LENS32|songlist pos 0 1|" "$(grep -E '^(lens|songlist)' <<<"$out" | sed -n 3,4p | paste -sd'|' -)|$(grep '^step ' <<<"$out" | sed -n 65,128p | notes)"
-out=$(run growmax "capture 1; instr 64; wait 2; setstep 0 20 55 7 0 0 0 0; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 14800; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; fx34popup; songlist; patfile 1 0; patfile 2 0; $UNDOW; tap F6; wait 600; lens; songlist; patfile 2 0; step 0 20")
-expect "growth to 128, then the spill: step 133 does not fit, the pattern is 128 steps, pattern 2 (128 steps too) holds the rest, the old note of the destination track stays in pattern 1 only" \
-  "lens mark 0 pattern 128 tracks 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 label 128|fx34popup 'Captured 2 notes' '2 patterns'|songlist pos 0 1 2|patfile 1 0 bits 1:0 len 128 3:36 4:-4 20:55|patfile 2 0 bits 1:0 len 128 4:38 5:-4" "$(grep -E '^(lens|fx34popup|songlist|patfile)' <<<"$out" | sed -n 1,5p | paste -sd'|' -)"
+out=$(run growmax "capture 1; instr 64; growoff 0; wait 2; setstep 0 20 55 7 0 0 0 0; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 14800; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; fx34popup; songlist; patfile 1 0; patfile 2 0; $UNDOW; tap F6; wait 600; lens; songlist; patfile 2 0; step 0 20")
+expect "growth to 128, then the spill: step 133 does not fit, the pattern is 128 steps, pattern 2 (128 steps too) holds the rest, the old note of the destination track is repeated into the new steps of pattern 1 (20, 52, 84, 116) and is not in pattern 2" \
+  "lens mark 0 pattern 128 tracks 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 label 128|fx34popup 'Captured 2 notes' '2 patterns'|songlist pos 0 1 2|patfile 1 0 bits 1:0 len 128 3:36 4:-4 20:55 52:55 84:55 116:55|patfile 2 0 bits 1:0 len 128 4:38 5:-4" "$(grep -E '^(lens|fx34popup|songlist|patfile)' <<<"$out" | sed -n 1,5p | paste -sd'|' -)"
 expect "growth to 128: one Undo takes the length, the spill pattern and its song slot back, the old note stays" "$LENS32|songlist pos 0 1|patfile 2 0 bits 0:0 none|step 0 20 note 55 instr 7 fx0 0:0 fx1 0:0" "$(grep -E '^(lens|songlist|patfile|step)' <<<"$out" | sed -n 5,8p | paste -sd'|' -)"
-out=$(run growpoly "capture 1; instr 64; wait 2; tracklen 5 16; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; $UNDOW; tap F6; wait 600; lens")
-expect "growth, polymeter: a track that was shorter than the pattern keeps its length (16), the pattern mark stays, the rest follows to 48, one Undo gives the 32 back" "lens mark 1 pattern 48 tracks 48 48 48 48 48 16 48 48 48 48 48 48 48 48 48 48 label 48|lens mark 1 pattern 32 tracks 32 32 32 32 32 16 32 32 32 32 32 32 32 32 32 32 label 32" "$(grep '^lens' <<<"$out" | paste -sd'|' -)"
-out=$(run growstop "capture 1; instr 64; wait 2; audio 1; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 6000; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; lens; fx34popup; songlist; $(PS64 0)")
-expect "growth, transport stopped: the take of step 91 (first note on step 1) grows the pattern to 96 steps, no spill" "lens mark 0 pattern 96 tracks 96 96 96 96 96 96 96 96 96 96 96 96 96 96 96 96 label 96|fx34popup 'Captured 3 notes' 'Undo to revert'|songlist pos 0 1" "$(grep -E '^(lens|fx34popup|songlist)' <<<"$out" | paste -sd'|' -)"
+out=$(run growpoly "capture 1; instr 64; growoff 0; wait 2; tracklen 5 16; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; $UNDOW; tap F6; wait 600; lens")
+expect "growth, polymeter: a track that was shorter than the pattern keeps its length (16), the pattern mark stays, the rest doubles to 64, one Undo gives the 32 back" "lens mark 1 pattern 64 tracks 64 64 64 64 64 16 64 64 64 64 64 64 64 64 64 64 label 64|lens mark 1 pattern 32 tracks 32 32 32 32 32 16 32 32 32 32 32 32 32 32 32 32 label 32" "$(grep '^lens' <<<"$out" | paste -sd'|' -)"
+out=$(run growstop "capture 1; instr 64; growoff 0; wait 2; audio 1; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 6000; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; lens; fx34popup; songlist; $(PS64 0)")
+expect "growth, transport stopped: the take of step 91 (first note on step 1) doubles the pattern twice to 128 steps, no spill" "lens mark 0 pattern 128 tracks 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 label 128|fx34popup 'Captured 3 notes' 'Undo to revert'|songlist pos 0 1" "$(grep -E '^(lens|fx34popup|songlist)' <<<"$out" | paste -sd'|' -)"
 out=$(run spillcopy "capture 1; instr 64; $BLK; setstep 0 20 55 7 0 0 0 0; setstep 2 5 60 3 0 0 0 0; audio 1; tap Play; wait 300; $RP1; lens; songlist; patfile 1 0; patfile 2 0; patfile 2 1; patfile 2 2; $UNDOW; tap F6; wait 600; songlist; patfile 2 0; patfile 2 1; lens")
 expect "spill copy: a pattern with notes on other tracks does not grow (32 steps), pattern 2 is a copy of it: the other tracks as they were, the destination track only the take (no old note of step 20)" "$LENS32|songlist pos 0 1 2|patfile 1 0 bits 7:0 len 32 3:36 4:-4 20:55|patfile 2 0 bits 7:0 len 32 9:38 10:-4|patfile 2 1 bits 7:0 len 32 0:50|patfile 2 2 bits 7:0 len 32 5:60" "$(grep -E '^(lens|songlist|patfile)' <<<"$out" | sed -n 1,6p | paste -sd'|' -)"
 expect "spill copy: one Undo takes the spill pattern and its slot back, the length is as it was" "songlist pos 0 1|patfile 2 0 bits 0:0 none|patfile 2 1 bits 0:0 none|$LENS32" "$(grep -E '^(lens|songlist|patfile)' <<<"$out" | sed -n 7,10p | paste -sd'|' -)"
+
+# 7d. the grow rule of 2.0.0 final (USER DECISION 2026-12-03): a take past the pattern end doubles the pattern (32 -> 64 -> 128) until it fits, 128 steps
+#     at most. A RUNNING take repeats every track that plays the whole pattern (the other tracks, the destination's old notes, the step FX) into the new
+#     steps, again for each doubling. A track with a length of its own keeps it and its steps. A STOPPED take doubles but repeats nothing. Only a take
+#     that does not fit in 128 steps spills (copies of the grown pattern), and a length that cannot double (80, 96) spills directly. One Undo takes it all
+#     back. The rows start with "growoff 0; wait 3;" (the markers of the nodouble mutant), the running ones play with "tap Play; wait 301;" (norepeat)
+PSN() { local t=$1 n=$2 s; for s in $(seq 0 $((n-1))); do printf 'step %d %d; ' "$t" "$s"; done; }
+DRUMS="setstep 1 0 50 5 0 0 0 0; setstep 1 8 51 5 4 24 0 0; setstep 0 20 55 7 0 0 0 0"
+LENS128="lens mark 0 pattern 128 tracks 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 label 128"
+trk() { grep "^step $1 " | notes; }   # the note steps of one track of a dump of steps
+out=$(run growdrum "capture 1; instr 64; growoff 0; wait 3; $DRUMS; audio 1; tap Play; wait 301; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; fx34popup; songlist; $(PSN 0 64); $(PSN 1 64); $UNDOW; tap F6; wait 600; lens; songlist; $(PSN 0 64); $(PSN 1 64)")
+expect "grow and repeat: a take to step 42 doubles the pattern to 64, the drum track (note on 0, a note with an effect on 8) plays again on 32 and 40, no spill" "$LENS64|fx34popup 'Captured 2 notes' 'Undo to revert'|songlist pos 0 1|0:50:5:0:0:0:0 8:51:5:4:24:0:0 32:50:5:0:0:0:0 40:51:5:4:24:0:0" "$(grep -E '^(lens|fx34popup|songlist)' <<<"$out" | sed -n 1,3p | paste -sd'|' -)|$(trk 1 <<<"$(grep '^step ' <<<"$out" | sed -n 65,128p)")"
+expect "grow and repeat: the destination track keeps its old note (20) and plays it again on 52, the take is written over it (36 on 3, 38 on 41, OFFs after)" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0 20:55:7:0:0:0:0 41:38:64:0:0:0:0 42:-4:0:0:0:0:0 52:55:7:0:0:0:0" "$(trk 0 <<<"$(grep '^step ' <<<"$out" | sed -n 1,64p)")"
+expect "grow and repeat: one Undo gives back the 32 steps and every track as it was (the old note on 20, the drums on 0 and 8, nothing repeated)" "$LENS32|songlist pos 0 1|20:55:7:0:0:0:0|0:50:5:0:0:0:0 8:51:5:4:24:0:0" "$(grep -E '^(lens|songlist)' <<<"$out" | sed -n 3,4p | paste -sd'|' -)|$(trk 0 <<<"$(grep '^step ' <<<"$out" | sed -n 129,192p)")|$(trk 1 <<<"$(grep '^step ' <<<"$out" | sed -n 193,256p)")"
+out=$(run growtwice "capture 1; instr 64; growoff 0; wait 3; $DRUMS; audio 1; tap Play; wait 301; midion 60 100 100; midioff 60 0 9000; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; songlist; $(PSN 0 128); $(PSN 1 128); $UNDOW; tap F6; wait 600; lens; $(PSN 0 128); $(PSN 1 128)")
+expect "grow twice: a take to step 82 doubles 32 -> 64 -> 128 (64 does not hold it), no spill" "$LENS128|songlist pos 0 1" "$(grep -E '^(lens|songlist)' <<<"$out" | sed -n 1,2p | paste -sd'|' -)"
+expect "grow twice: the drums are repeated for each doubling (0 and 8 again on 32 and 40, and on 64 72 96 104 from the 64 steps)" "0:50:5:0:0:0:0 8:51:5:4:24:0:0 32:50:5:0:0:0:0 40:51:5:4:24:0:0 64:50:5:0:0:0:0 72:51:5:4:24:0:0 96:50:5:0:0:0:0 104:51:5:4:24:0:0" "$(trk 1 <<<"$(grep '^step ' <<<"$out" | sed -n 129,256p)")"
+expect "grow twice: the destination track's old note is on 20 52 84 116 with the take (3, 82) written over it" "3:36:64:0:0:0:0 4:-4:0:0:0:0:0 20:55:7:0:0:0:0 52:55:7:0:0:0:0 82:38:64:0:0:0:0 83:-4:0:0:0:0:0 84:55:7:0:0:0:0 116:55:7:0:0:0:0" "$(trk 0 <<<"$(grep '^step ' <<<"$out" | sed -n 1,128p)")"
+expect "grow twice: one Undo gives back 32 steps, the old note and the drums as they were" "$LENS32|20:55:7:0:0:0:0|0:50:5:0:0:0:0 8:51:5:4:24:0:0" "$(grep '^lens' <<<"$out" | sed -n 2p)|$(trk 0 <<<"$(grep '^step ' <<<"$out" | sed -n 257,384p)")|$(trk 1 <<<"$(grep '^step ' <<<"$out" | sed -n 385,512p)")"
+out=$(run growpolyrep "capture 1; instr 64; growoff 0; wait 3; tracklen 5 16; setstep 5 2 60 3 0 0 0 0; setstep 5 14 61 3 0 0 0 0; setstep 1 4 50 5 0 0 0 0; audio 1; tap Play; wait 301; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; $(PSN 5 64); $(PSN 1 64); $UNDOW; tap F6; wait 600; lens; $(PSN 5 64)")
+expect "grow and repeat, polymeter: the track of 16 steps keeps its length and its two notes (2 and 14, nothing on 18 or 30), the track at the pattern length is repeated (4 and 36)" "lens mark 1 pattern 64 tracks 64 64 64 64 64 16 64 64 64 64 64 64 64 64 64 64 label 64|2:60:3:0:0:0:0 14:61:3:0:0:0:0|4:50:5:0:0:0:0 36:50:5:0:0:0:0" "$(grep '^lens' <<<"$out" | sed -n 1p)|$(trk 5 <<<"$(grep '^step ' <<<"$out" | sed -n 1,64p)")|$(trk 1 <<<"$(grep '^step ' <<<"$out" | sed -n 65,128p)")"
+expect "grow and repeat, polymeter: one Undo gives back 32 steps and the track of 16 with its notes" "lens mark 1 pattern 32 tracks 32 32 32 32 32 16 32 32 32 32 32 32 32 32 32 32 label 32|2:60:3:0:0:0:0 14:61:3:0:0:0:0" "$(grep '^lens' <<<"$out" | sed -n 2p)|$(trk 5 <<<"$(grep '^step ' <<<"$out" | sed -n 129,192p)")"
+# a stopped take: the first note is on step 1, the pattern doubles and nothing is repeated (the drums and the old note stay as they are)
+out=$(run growstoprep "capture 1; instr 64; growoff 0; wait 3; $DRUMS; audio 1; wait 4; midion 60 100 100; midioff 60 0 4300; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; $(PSN 0 64); $(PSN 1 64)")
+expect "grow, transport stopped: the pattern doubles to 64 (the take starts on step 1, its second note is on 39), nothing is repeated: the drums stay on 0 and 8, the old note on 20" "$LENS64|0:36:64:0:0:0:0 1:-4:0:0:0:0:0 20:55:7:0:0:0:0 38:38:64:0:0:0:0 39:-4:0:0:0:0:0|0:50:5:0:0:0:0 8:51:5:4:24:0:0" "$(grep '^lens' <<<"$out")|$(trk 0 <<<"$(grep '^step ' <<<"$out" | sed -n 1,64p)")|$(trk 1 <<<"$(grep '^step ' <<<"$out" | sed -n 65,128p)")"
+# a take that does not fit in 128: the pattern doubles as far as it can, the rest spills into a copy of the GROWN pattern (the drums repeated, the
+# destination track only the take), a length that cannot double (80) spills at once
+out=$(run growspill "capture 1; instr 64; growoff 0; wait 3; $DRUMS; audio 1; tap Play; wait 301; midion 60 100 100; midioff 60 0 100; midion 62 100 100; midioff 62 0 23100; midion 64 100 100; midioff 64 0 100; tap F4; wait 100; lens; fx34popup; songlist; patfile 1 1; patfile 2 0; patfile 2 1; $UNDOW; tap F6; wait 600; lens; songlist; patfile 2 1; patfile 1 1")
+expect "grow past 128: a take that ends on step 206 doubles the pattern to 128 and spills the rest into pattern 2 (a copy of the grown pattern, 128 steps)" "$LENS128|fx34popup 'Captured 3 notes' '2 patterns'|songlist pos 0 1 2" "$(grep -E '^(lens|fx34popup|songlist)' <<<"$out" | sed -n 1,3p | paste -sd'|' -)"
+expect "grow past 128: the drums are repeated in pattern 1 and are in the spill pattern as well (0 8 32 40 64 72 96 104), the destination track of the spill holds only the take" "patfile 1 1 bits 3:0 len 128 0:50 8:51 32:50 40:51 64:50 72:51 96:50 104:51|patfile 2 0 bits 3:0 len 128 78:40 79:-4|patfile 2 1 bits 3:0 len 128 0:50 8:51 32:50 40:51 64:50 72:51 96:50 104:51" "$(grep '^patfile' <<<"$out" | sed -n 1,3p | paste -sd'|' -)"
+expect "grow past 128: one Undo takes the length, the spill pattern and the repeated drums back" "$LENS32|songlist pos 0 1|patfile 2 1 bits 0:0 none|patfile 1 1 bits 3:0 len 32 0:50 8:51" "$(grep -E '^(lens|songlist)' <<<"$out" | sed -n 3,4p | paste -sd'|' -)|$(grep '^patfile' <<<"$out" | sed -n 4,5p | paste -sd'|' -)"
+out=$(run grow80 "capture 1; instr 64; growoff 0; wait 3; $DRUMS; plen 80; audio 1; tap Play; wait 301; midion 60 100 100; midioff 60 0 10000; midion 62 100 100; midioff 62 0 100; tap F4; wait 100; lens; fx34popup; songlist; patfile 1 1; patfile 2 0; patfile 2 1")
+expect "a pattern of 80 steps cannot double (160 > 128): the take past its end spills at once, the pattern stays 80, the spill pattern is a copy of it" "lens mark 0 pattern 80 tracks 80 80 80 80 80 80 80 80 80 80 80 80 80 80 80 80 label 80|fx34popup 'Captured 2 notes' '2 patterns'|songlist pos 0 1 2|patfile 1 1 bits 3:0 len 80 0:50 8:51|patfile 2 0 bits 3:0 len 80 11:38 12:-4|patfile 2 1 bits 3:0 len 80 0:50 8:51" "$(grep -E '^(lens|fx34popup|songlist)' <<<"$out" | paste -sd'|' -)|$(grep '^patfile' <<<"$out" | paste -sd'|' -)"
 
 # 8. where the ring is fed and where the button works: stopped, Rec, red mode, another screen
 out=$(run stopped "capture 1; instr 64; audio 1; tap Play; wait 300; midion 60 100 100; midioff 60 0 200; tap Play; wait 300; tap F4; wait 100; $(psteps 0); capring")
@@ -611,6 +719,14 @@ expect "pool: 300 events in 15 flushes, three reads: the pool is as before (no s
 fi
 new=$(cat "$WORK"/*.err 2>/dev/null | grep "SUMMARY" | grep -v "mtWavetableEnvelopes.cpp:206" | sort | uniq -c)
 if [ -n "$new" ]; then fails=$((fails+1)); echo "FAIL  sanitizer report in a run:"; echo "$new"; fi
+if [ -f "$WORK/.cap/verify.txt" ]; then
+    vf=$(grep -c '^cap-verify-fail' "$WORK/.cap/verify.txt"); [ "$vf" -eq 0 ] || { fails=$((fails+1)); echo "FAIL  run cache verify: $vf difference(s):"; grep '^cap-verify-fail' "$WORK/.cap/verify.txt"; }
+    echo "run cache verify: $(grep -c '^cap-verify-hit' "$WORK/.cap/verify.txt") cached runs compared with a real run"
+fi
+if [ "$CAPC" != off ]; then
+    [ -f "$WORK/.cap/stat" ] || : >"$WORK/.cap/stat"
+    echo "run cache: $(awk '$1 == "hit" { n++ } END { print n + 0 }' "$WORK/.cap/stat") hits, $(awk '$1 == "miss" { n++ } END { print n + 0 }' "$WORK/.cap/stat") runs computed ($CAPC)"
+fi
 echo "$checks checks"
 if [ "$fails" -eq 0 ]; then echo "RESULT: GREEN"; exit 0; fi
 echo "RESULT: RED ($fails failing)"; exit 1

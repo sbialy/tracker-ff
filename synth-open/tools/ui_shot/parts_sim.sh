@@ -222,7 +222,7 @@ BUILD='tap Song;wait 300;hold Shift;tap F8;unhold Shift;wait 200;tap Rec;wait 10
 # Part 1 (sel): Delete = cursor cell Off. Shift + Down, Shift + Delete = Parts 1-2 gone. Shift + encoder +3 on Part 0 = 2 bars, +8 more = 12 bars
 J1="$SETUP;$BUILD;tap Right 2;pad 4;parts;tap F1;parts;tap F1;parts;hold F2;enc 2;unhold F2;parts;padleds;shot $W/png/J1-build-cursor.png"
 J2="tap Copy;wait 100;shot $W/png/J2-copied.png;tap Insert;parts;hold Shift;tap Insert;unhold Shift;parts;shot $W/png/J3-pasted.png;tap Delete;parts"
-J3="hold Shift;tap Down;unhold Shift;shot $W/png/J4-range.png;hold Shift;tap Delete;unhold Shift;parts;tap Up 3;hold Shift;enc 2;unhold Shift;parts;hold Shift;enc 7;unhold Shift;parts;shot $W/png/J5-bars.png"
+J3="hold Shift;tap Down;unhold Shift;shot $W/png/J4-range.png;hold Shift;tap Delete;unhold Shift;tap F8;wait 100;parts;tap Up 3;hold Shift;enc 2;unhold Shift;parts;hold Shift;enc 7;unhold Shift;parts;shot $W/png/J5-bars.png"
 run "$BIN" "$SDJ" "$W/J.log" "$J1;$J2;$J3"
 PJ=$(grep '^part 0 ' "$W/J.log" | tr '\n' '|')
 want_j() { echo "$PJ" | cut -d'|' -f"$1" | grep -q "src $2\$" && ok "$3" || bad "$3: $(echo "$PJ" | cut -d'|' -f"$1")"; }
@@ -236,6 +236,11 @@ C2=$(grep -c '^parts count 2 ' "$W/J.log"); C3=$(grep '^parts count 3 ' "$W/J.lo
 grep -A4 '^parts count 3 ' "$W/J.log" | tail -4 | grep -q '^part 1 len 0 rep 1 flags 1 baked 0 src 1 3 0 0 ' && ok "Delete turns the cursor cell (track 3) of the selected Part Off" || bad "Delete: $(grep -A4 '^parts count 3 ' "$W/J.log" | tail -4 | tr '\n' '|')"
 grep -q '^parts count 1 ' "$W/J.log" && ok "Shift + Down + Shift + Delete removes the 2 selected Parts" || bad "Shift + Delete: $(grep '^parts count' "$W/J.log" | tail -3 | cut -c1-30 | tr '\n' '|')"
 grep -q '^part 0 len 18 rep 1 ' "$W/J.log" && grep -q '^part 0 len 25 rep 1 ' "$W/J.log" && ok "Shift + encoder: one step a click, Auto (16) + 2 = 18 steps, 7 more = 25, repeats stay 1" || bad "length: $(grep '^part 0 len' "$W/J.log" | tail -2 | cut -c1-24 | tr '\n' '|')"
+
+# the Delete confirm: Shift + Delete opens "Delete Part N?" and changes nothing, only F7 and F8 are live (a Down does nothing), F7 cancels (2 Parts stay), F8 deletes (1 left)
+run "$BIN" "$SDJ" "$W/Jc.log" "$J1;tap Insert;parts;hold Shift;tap Delete;unhold Shift;wait 200;parts;shot $W/png/J6-delete-confirm.png;tap Down;wait 100;parts;tap F7;wait 100;parts;hold Shift;tap Delete;unhold Shift;tap F8;wait 100;parts"
+CC=$(grep '^parts count' "$W/Jc.log" | tail -5 | awk '{printf "%s ", $3}')
+[ "$CC" = "2 2 2 2 1 " ] && ok "Shift + Delete asks first: 2 Parts stay under the popup, with F7 Cancel, only F8 Yes deletes (counts $CC)" || bad "Delete confirm counts: [$CC]"
 
 echo "### K display list with 1, 7, 8, 12, 16, 40 Parts"
 for N in 1 7 8 12 16 40; do
@@ -306,7 +311,7 @@ echo "### P Play Song stops after the last Part, Loop Song, End mid list, Loop P
 SDP="$W/sdP"; cp -R "$SD" "$SDP"
 STOPS() { grep '^parts count' "$1" | tail -1; }
 # P1 the F6 key: Loop Song on, on Part 0 only, kept by Insert before Part 0 and Shift + Delete of Part 0, written non-default only
-run "$BIN" "$SDP" "$W/P1.log" "projopen /Projects PartsTest;tap Song;wait 300;parts;tap F6;wait 100;parts;projsave /Projects LoopSave;tap Rec;wait 100;hold Shift;tap Insert;unhold Shift;wait 100;parts;hold Shift;tap Delete;unhold Shift;wait 100;parts;tap Rec;wait 100;tap F6;wait 100;parts;projsave /Projects NoLoop"
+run "$BIN" "$SDP" "$W/P1.log" "projopen /Projects PartsTest;tap Song;wait 300;parts;tap F6;wait 100;parts;projsave /Projects LoopSave;tap Rec;wait 100;hold Shift;tap Insert;unhold Shift;wait 100;parts;hold Shift;tap Delete;unhold Shift;tap F8;wait 100;wait 100;parts;tap Rec;wait 100;tap F6;wait 100;parts;projsave /Projects NoLoop"
 FL=$(grep '^part ' "$W/P1.log" | sed 's/^part \([0-9]*\) len [0-9]* rep [0-9]* flags \([0-9]*\) .*/\1:\2/' | tr '\n' ' ')
 [ "$FL" = "0:1 1:1 2:1 0:3 1:1 2:1 0:3 1:1 2:1 3:1 0:3 1:1 2:1 0:1 1:1 2:1 " ] && ok "F6 sets the loop flag on Part 0 only, Shift + Insert before Part 0 and Shift + Delete of it keep it on the first Part, F6 again clears it" || bad "loop flags: [$FL]"
 grep -q '^pat\.part\.1 [0-9a-f]\{32\} 0 1 3 0$' "$SDP/Projects/LoopSave/project.mtff" && grep -q '^pat\.part\.2 [0-9a-f]\{32\} 0 2 1 0$' "$SDP/Projects/LoopSave/project.mtff" && grep -q '^pat\.part\.1 [0-9a-f]\{32\} 0 1 1 0$' "$SDP/Projects/NoLoop/project.mtff" && ok "project.mtff: flags 3 on Part 1 only with Loop Song on, the same flags 1 as before without it (no new key)" || bad "mtff flags: $(grep '^pat.part' "$SDP/Projects/LoopSave/project.mtff" | sed 's/^pat.part.\([0-9]\) [0-9a-f]* /\1 /' | tr '\n' '|')"
@@ -417,7 +422,7 @@ GOT=$(OFFPLAY two "partset 0 rep 1;partset 1 rep 1;partset 1 start0 28;partset 1
 # list edits move the start rows with their Parts: Shift + Insert before Part 1 (a copy, with its start), Shift + Delete of Part 3, a start of 5
 # on Part 2, Shift + Delete of Part 1
 SDRC="$W/sdRC"; rm -rf "$SDRC"; cp -R "$SDR" "$SDRC"
-run "$BIN" "$SDRC" "$W/R2.log" "projopen /Projects OffTest;partset 1 start0 0;tap Song;wait 300;tap Rec;wait 100;hold Shift;tap Insert;unhold Shift;partstart;tap Down 2;hold Shift;tap Delete;unhold Shift;partstart;partset 1 start0 5;tap Up 2;hold Shift;tap Delete;unhold Shift;partstart;tap Insert;partstart;tap Copy;tap Insert;partstart"
+run "$BIN" "$SDRC" "$W/R2.log" "projopen /Projects OffTest;partset 1 start0 0;tap Song;wait 300;tap Rec;wait 100;hold Shift;tap Insert;unhold Shift;partstart;tap Down 2;hold Shift;tap Delete;unhold Shift;tap F8;wait 100;partstart;partset 1 start0 5;tap Up 2;hold Shift;tap Delete;unhold Shift;tap F8;wait 100;partstart;tap Insert;partstart;tap Copy;tap Insert;partstart"
 RS=$(grep '^partstart ' "$W/R2.log" | awk '{print $3}' | tr '\n' ' ')
 [ "$RS" = "16 16 0 16 16 5 5 5 5 5 5 " ] && ok "the start rows follow their Parts: Shift + Insert copies Part 1 with its start (16 16 0), Shift + Delete of the last Part leaves 16 16, after a start of 5 on Part 2 and Shift + Delete of Part 1 only 5 is left, Insert and Copy + Insert duplicate it with the start" || bad "start rows: [$RS]"
 # another pattern in the cell resets the start (a start into the old pattern means nothing there), Off and back keeps it, Delete resets it

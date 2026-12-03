@@ -161,6 +161,7 @@ class audioEngine
     void seqSynthFx(uint8_t fx_id, uint8_t fx_val, uint8_t fx_n, uint8_t synthIdx);
 #if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
     void seqPatchChange(uint8_t slot, uint8_t synthIdx);
+    uint16_t seqPatchFilledMask(uint8_t synthIdx) const; // the slots a Patch FX can play on the part (0: none), for the Random FX roll
 #endif
 #if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
     void seqPatchMorph(int8_t slot, uint8_t amount, uint8_t synthIdx);
@@ -262,6 +263,7 @@ private:
     Sgtl5000* codec;
     Radio* radio;
     Usb* usb;
+    UsbAudio* usbAudio;
 
     uint8_t forceDelaySend;
     uint8_t forceReverbSend;

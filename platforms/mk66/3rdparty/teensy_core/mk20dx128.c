@@ -67,6 +67,8 @@ extern unsigned long _estack;
 
 extern void restartMCU();
 extern void powerOffGuardFault(void);
+extern void ffFaultRestart(const uint32_t *frame); // PlatformImpl.cpp: mute the audio, record the fault, restart once
+void ffFaultHalt(void);
 
 extern int main (void);
 void ResetHandler(void);
@@ -74,9 +76,33 @@ void _init_Teensyduino_internal_(void) __attribute__((noinline));
 void __libc_init_array(void);
 
 
+// the halt of a fault and of a second watchdog trip: keep polling some communication, so we don't completely die
+void ffFaultHalt(void)
+{
+	while (1) {
+		if (SIM_SCGC4 & SIM_SCGC4_USBOTG) usb_isr();
+		if (SIM_SCGC4 & SIM_SCGC4_UART0) uart0_status_isr();
+		if (SIM_SCGC4 & SIM_SCGC4_UART1) uart1_status_isr();
+		if (SIM_SCGC4 & SIM_SCGC4_UART2) uart2_status_isr();
+	}
+}
+
 #include DEVHOOK_DEFS(fault_isr) // development hooks (devhooks.h): a console image with REBOOT_ON_FAULT records the fault
 #ifndef DEVHOOK_FAULT_ISR
-void fault_isr(void)
+// naked: the handler needs the stacked frame (msp or psp by EXC_RETURN bit 2) for the fault record
+void ff_fault_isr(const uint32_t *frame);
+__attribute__((naked)) void fault_isr(void)
+{
+	__asm volatile (
+		"tst lr, #4\n\t"
+		"ite eq\n\t"
+		"mrseq r0, msp\n\t"
+		"mrsne r0, psp\n\t"
+		"b ff_fault_isr\n\t"
+	);
+}
+
+void ff_fault_isr(const uint32_t *frame)
 {
 #if 0
 	uint32_t addr;
@@ -130,23 +156,17 @@ void fault_isr(void)
 #endif
 #ifndef REBOOT_ON_FAULT
         powerOffGuardFault(); // PlatformImpl.cpp: during the power-off sequence, reset into the off state
-        while (1) {
-		// keep polling some communication while in fault
-		// mode, so we don't completely die.
-		if (SIM_SCGC4 & SIM_SCGC4_USBOTG) usb_isr();
-		if (SIM_SCGC4 & SIM_SCGC4_UART0) uart0_status_isr();
-		if (SIM_SCGC4 & SIM_SCGC4_UART1) uart1_status_isr();
-		if (SIM_SCGC4 & SIM_SCGC4_UART2) uart2_status_isr();
-	}
+        ffFaultRestart(frame); // mute the audio, record the fault, restart once (a second fault within 60 s halts here)
+        ffFaultHalt();
 #else
        // WRITE_RESTART(0x5FA0004);
         restartMCU();
 #endif
 }
 
-void unused_isr(void)
+__attribute__((naked)) void unused_isr(void)
 {
-	fault_isr();
+	__asm volatile ("b fault_isr\n\t");
 }
 #endif /* DEVHOOK_FAULT_ISR */
 

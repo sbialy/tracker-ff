@@ -1,4 +1,5 @@
 #include "Platform.h"
+#include "HwHealth.h"
 #include "mtNoteName.h"
 #include "Profiler.h"
 #include "configEditor.h"
@@ -256,6 +257,8 @@ void cConfigEditor::initDisplayControls()
     audioPerformanceLabelControl = display.createControl<cLabel>(&prop2);
     prop2.y = 180;
     usbStreamLabelControl = display.createControl<cLabel>(&prop2);
+    prop2.y = 120;
+    hwHealthLabelControl = display.createControl<cLabel>(&prop2);
 #endif
 #ifdef MEMORY_USAGE_INFO_ENABLED
     prop2.x = 615;
@@ -957,6 +960,20 @@ void cConfigEditor::showDiagnosticInfo()
 
     display.setControlShow(audioPerformanceLabelControl);
     display.refreshControl(audioPerformanceLabelControl);
+
+    // hardware fault counters, all 0 on a healthy unit: D display init attempts that failed, I I2C bus recoveries that left SDA low
+    // (of all recoveries), C codec register writes without an ack, F I2S transmit FIFO errors (underruns) / FIFO empty warnings
+    {
+        const HwHealth& h = hwHealth();
+        snprintf(hwHealthText, sizeof(hwHealthText), "D%lu I%lu/%lu", static_cast<unsigned long>(h.ftFailed),
+                 static_cast<unsigned long>(h.i2cStuck), static_cast<unsigned long>(h.i2cUnblock));
+        snprintf(hwHealthText2, sizeof(hwHealthText2), "C%lu F%lu/%lu", static_cast<unsigned long>(h.codecWrFail),
+                 static_cast<unsigned long>(h.i2sFef), static_cast<unsigned long>(h.i2sFwf));
+        display.setControlText(hwHealthLabelControl, hwHealthText);
+        display.setControlText2(hwHealthLabelControl, hwHealthText2);
+        display.setControlShow(hwHealthLabelControl);
+        display.refreshControl(hwHealthLabelControl);
+    }
 
     // USB audio (USB_AUDIO=1 images, Features > USB audio on): the mode of this session, and "streaming" only while the computer
     // records (IN packets in the last 4 blocks), the mode alone says nothing about that

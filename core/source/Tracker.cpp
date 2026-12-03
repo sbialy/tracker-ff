@@ -3,6 +3,7 @@
 #include "TrackerImpl.h"
 #include "devhooks.h"
 #include "ff_hooks.h"
+#include "CrashReport.h"
 #include "feature_flags.h"
 #if defined(FEATURE_FEATURES) && !defined(FEATURE_EXT_HOOKS)
 #include "features.h"
@@ -192,6 +193,9 @@ void TrackerImpl::init(Platform* platform)
 #endif
 #endif
     lowPower.initRestartMode();
+#ifndef PLATFORM_IMX
+    crashreport::bootReport(platform); // a fault restart left a record: Crash/crash-<n>.txt on the card, once, and a notice on screen
+#endif
 #ifdef FEATURE_EXT_HOOKS
     {
         // a reset sent the unit into the off state since the last start that ran (a power off that did not end in the sleep, or a

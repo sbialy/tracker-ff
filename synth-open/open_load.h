@@ -293,6 +293,16 @@ SlotSelect patchBankSelect(int part, int slot, Patch& patch, PatchStore& workspa
 // False when there is nothing to reload.
 bool patchBankRevert(int part, Patch& patch, PatchStore& workspace);
 
+// Main thread: removes the file of slot 1..15 (and its .bak) from `workspace` and the slot's row from the bank. Not the open slot (the caller
+// opens slot 0 first). If the Patch FX has the slot's values in the part they go back to slot 0. False: the card could not remove the file,
+// bank and file are as they were.
+bool patchBankDelete(int part, int slot, Patch& live, PatchStore& workspace);
+
+// Audio callback and main thread: the slots of the part that patchBankApply can apply, bit n = slot n (the open slot and every slot with a file
+// of the part's engine in the bank), 0 when the bank has no rows of the live patch. One 16 bit read, no lock, no allocation. The Random FX next
+// to a Patch FX draws from these (seqrand::patchRoll).
+uint16_t patchBankMask(int part);
+
 // Whether `slot` of the part can be applied: the open slot, or a slot with a file of the part's engine in the bank (the page's Bank columns)
 bool patchBankHas(int part, int slot);
 

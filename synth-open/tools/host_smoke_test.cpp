@@ -1845,6 +1845,19 @@ int main() {
         reset(); S.erase("0.patch"); S.erase("0.names");
         ok = ok && open::copyPartBank(ops, 0, "S", "D", true) && D["0.patch"] == std::vector<uint8_t>{10} && !D.count("0.names");       // slot 0 is never removed, the names file is
         check(ok, "B5: a failed bank copy reports it and deletes nothing, a good one replaces the files and prunes the slots the source lacks");
+        // PD: a project save (prune false) removes the destination files of the slots the user deleted (the forget mask) and nothing else,
+        // with their .bak, never slot 0, and not a file the source has
+        reset(); ops.failCopy = ""; ops.failRemove = false; ops.removed = 0; ops.statErr.clear();
+        D["0-5.patch.bak"] = {5}; S["0-1.patch"] = {2};
+        ok = open::copyPartBank(ops, 0, "S", "D", false, (1u << 5) | (1u << 1)) && !D.count("0-5.patch") && !D.count("0-5.patch.bak")   // deleted: gone
+          && D.count("0-b.patch") && D["0-1.patch"] == std::vector<uint8_t>{2};                                                           // not deleted / the source has it: copied
+        reset();
+        ok = ok && open::copyPartBank(ops, 0, "S", "D", false, 1u) && D.count("0-5.patch") && D["0.patch"] == std::vector<uint8_t>{1};     // bit 0 (slot 0) removes nothing
+        reset(); ops.statErr = { "D\\0-5.patch" };
+        ok = ok && !open::copyPartBank(ops, 0, "S", "D", false, 1u << 5) && D.count("0-5.patch");                                         // unknown destination state: kept, reported
+        reset(); ops.statErr.clear();
+        ok = ok && open::copyPartBank(ops, 0, "S", "D", false) && D.count("0-5.patch");                                                 // no mask: a save removes nothing
+        check(ok, "PD: a save removes the project folder's files of deleted slots only, with their .bak, never slot 0 or a file the source has");
         // N2: a source file that exists but whose lookup fails is not "absent": nothing is pruned, the saved destination file stays, the copy reports it
         reset(); S["0-7.patch"] = {7}; D["0-7.patch"] = {77}; ops.removed = 0; ops.statErr = { "S\\0-7.patch" };
         ok = !open::copyPartBank(ops, 0, "S", "D", true) && D["0-7.patch"] == std::vector<uint8_t>{77} && D.count("0-5.patch") && D.count("0-b.patch") && ops.removed == 0;

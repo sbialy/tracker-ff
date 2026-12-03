@@ -1403,6 +1403,7 @@ class Sequencer
     void stop(StopContext context);
     void reloadPatternAfterStop();
     void stopForMissingNextPattern();
+    bool canReuseCurrentPattern(uint8_t patternNumber);
 
     strPattern* currentPattern;
     strPattern* bufferPattern;

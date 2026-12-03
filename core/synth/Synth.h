@@ -199,6 +199,10 @@ class Synth
     // Saves the open slot when it is dirty, then opens `slot` (a slot without a file starts as a copy of the open one). kSaveFailed: the
     // open slot could not be saved, nothing changed.
     polysynth::open::SlotSelect selectPatchSlot(int part, int slot);
+    // Deletes slot 1..15: <P>-n.patch goes from the Workspace, its name from <P>.names, its row from the bank. The open slot is left first
+    // (slot 0 opens), a Patch FX that has the slot's values in the part puts slot 0's back. Nothing is renumbered. The project folder's
+    // copy goes with the next project save (copyWorkspacePatches). False: slot 0 or out of range, or the card failed (nothing deleted).
+    bool deletePatchSlot(int part, int slot);
     // Cancel of the library browser: back to what the open slot was before the browsing
     void revertCurrentPatch(int part, const std::string& previousName);
     // If the Patch FX left another slot's values in the part, put the open slot's values back (call before showing or editing)
@@ -214,6 +218,8 @@ class Synth
     bool backupSlotZero(int part, const char* slotZeroName);
     bool restoreSlotZeroBackup(int part);
     bool applyPatchBankSlot(int part, int slot);
+    // Audio callback: the slots applyPatchBankSlot can apply, bit n = slot n (0: no rows). The Random FX next to a Patch FX rolls among these.
+    uint16_t patchFilledMask(int part) const;
     const char* getSlotName(int part, int slot);
     // Morph step FX (audio callback): blend of the open slot and `slot` (-1: the part's Morph target), amount 0..100
     bool applyPatchMorph(int part, int slot, int amount);
@@ -261,6 +267,8 @@ class Synth
     };
     int getPatchSlot(int part);
     SlotSelect selectPatchSlot(int part, int slot);
+    // Deletes slot 1..15 (see the open synth's): file, name, row, the open slot moves to slot 0. False: nothing deleted.
+    bool deletePatchSlot(int part, int slot);
     void patchCfgTick(); // main loop: the macros and automation of the slot the Patch FX picked, into the part
     // Engine change from the Model list, as on the original Tracker: flushPatchSlot writes the open slot when it was edited, backupSlotZero
     // then keeps the slot 0 file as <P>-b.patch (its name in the b= line of <P>.names), restoreSlotZeroBackup puts it back as slot 0 when
@@ -272,6 +280,8 @@ class Synth
     // If the Patch FX left another slot's values in the part, put the open slot's values back (call before showing, editing or saving)
     void restorePatchFx(int part);
     bool applyPatchBankSlot(int part, int slot);
+    // Audio callback: the slots applyPatchBankSlot can apply, bit n = slot n (0: no rows). The Random FX next to a Patch FX rolls among these.
+    uint16_t patchFilledMask(int part) const;
     // Morph step FX (audio callback): the part's values become a blend of the open slot (amount 0) and `slot` (100, -1: the part's Morph
     // target). The MK66 rule (open_cold.cpp setValuesMorph): enum params and the integral ones the open ports switch (WTFM Ratio, PERC
     // Pitch and Body Wave) switch at 50, the integral ones the open ports round (VAP Tune, PERC Timbre) are the blend rounded to the nearest
@@ -280,7 +290,7 @@ class Synth
     static constexpr int kMorphApplied = kPatchSlots; // patchBankApplied after a blend
     bool applyPatchMorph(int part, int slot, int amount);
     // The slot a Morph FX without a Patch FX next to it blends to (main thread). setMorphTarget writes <P>.names when the target changes
-    // (Shift + Left / Right on the Synth screen).
+    // (Shift + encoder on the slot place on Tracker+, Shift + Left / Right on the Mini).
     int getMorphTarget(int part);
     void setMorphTarget(int part, int slot);
     // The name of a slot: the open one's is the patch name, the others' come from <P>.names (empty: never named)
@@ -292,6 +302,8 @@ class Synth
     char morphKind(int part, int param);
     // Project load and engine change: slot 0 opens, the rows of slots 1..15 come from the Workspace slot files of the part's engine
     void reloadPatchBank(int part);
+    // Cancel of the library browser: back to what the open slot was before the browsing (the open slot stays open)
+    void revertCurrentPatch(int part, const std::string& previousName);
     void loadSlotNames(int part); // project load: Workspace/<P>.names into the bank (names, Morph target), public for ffSynthPatchFxLoad
     // Bit n set: slot n has a row of the part's engine (the sim reads it, plus_patchfx_sim.sh)
     uint32_t patchBankFilled(int part);
@@ -366,6 +378,9 @@ class Synth
 #endif
     };
     std::array<Part, kSynthParts> parts;
+    // bit n: slot n of the part was deleted since the project was opened or saved, its file in the project folder goes with the next save.
+    // Only the patch slot builds (FEATURE_SYNTH_OPEN, FEATURE_SYNTH_PATCHFX) use it, kept unconditional: no flag line in this stock header
+    std::array<uint16_t, kSynthParts> deletedSlots = {};
     std::shared_ptr<polysynth::Synth> synth;
     std::unique_ptr<polysynth::PatchPool> patchPool;
     std::shared_ptr<polysynth::PatchStore> patchStore;

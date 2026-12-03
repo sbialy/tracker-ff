@@ -140,8 +140,8 @@ struct strTrackerPattern
     }
 };
 
-// ilosc znakow parametru
-const uint8_t param_length[4] = { 3, 2, 4, 4 };
+// ilosc znakow parametru (the note column takes 4: a tuned name is "DD.O", or "^C#4" with ups and downs)
+const uint8_t param_length[4] = { 4, 2, 4, 4 };
 
 //--------------------------------------------------------------------
 class cTracker : public cDisplayControl

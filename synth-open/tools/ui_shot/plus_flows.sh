@@ -105,7 +105,7 @@ mini_keys_ok() {
 #   *_units     the last value text of the selected patch editor parameter (synthtext line) is the MK66 text UNITS_EXPECT (P7 polish)
 #   *_patch     one parameter of the patch editor, the last three value changes went up, then down, and the value ends above where it started
 #   *_vary      the Vary amount reaches 20, then the values of Synth 1 move away (F4) and end where they were at 20 (Shift + F4) (P12)
-#   *_morphtarget  the Morph target of Synth 1 went 1, 2, 3 and nothing else, the last heading is "Slot 0  Morph 3:" (P12, Shift + Right)
+#   *_morphtarget  the Morph target of Synth 1 went 1, 2, 3 and nothing else, the last heading is "Slot 0  Morph 3:" (P12, Shift + encoder on the slot place on Tracker+, Shift + Right on the Mini)
 #   *_follow    one track's Follow chord mode went Snap, Transp, Tr+Snap, Off (1 2 3 0) and no other track changed
 #   *_parts     in this order the Parts view came up, Build went on, the list grew to 2 Parts, then Part 1 played from Arrange with Part 1
 #               selected, and the flow ends stopped in Arrange with 2 Parts in the list

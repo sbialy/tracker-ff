@@ -30,6 +30,8 @@
 #if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
 #include "programIn.h"
 #include "synthPlayRouter.h"
+#include "mtAudioEngine.h"
+#include "seqPatchRoll.h"
 #endif
 #ifdef FEATURE_PARTS
 #include "parts.h"
@@ -243,6 +245,37 @@ FF_HOOK_INLINE bool ffHookSeqFxOnTrack(Sequencer& s, int track, int fxIndex, uin
     (void)instrument;
     return false;
 #endif
+}
+
+// play_microStep, the Random value FX next to another FX (pair of slots): true when the build rolled the value itself (written to `out`).
+// Random next to a Patch FX of a synth part draws among the FILLED slots of the part (rank counted in filled slots, seqPatchRoll.h), never an
+// empty one. No bank (mask 0) or another FX: false, the plain roll of the caller. Runs in the audio tick
+FF_HOOK_INLINE bool ffHookSeqRandomRoll(Sequencer& s, uint8_t rolledType, int rolledValue, int amountValue, int instrument, seqrand::Rng& rng, int16_t& out)
+{
+#if defined(FEATURE_SYNTH) && (defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX))
+    uint16_t filledSlots = 0;
+    if (rolledType == s.fx.FX_TYPE_PATCH_CHANGE && isSynthInstrument(instrument))
+    {
+        const int rollSynth = instrumentIdxToMidiChannel(instrument) - 1;
+        if (rollSynth >= 0 && rollSynth < kSynthParts)
+        {
+            filledSlots = engine.seqPatchFilledMask(uint8_t(rollSynth));
+        }
+    }
+    if (filledSlots != 0)
+    {
+        out = seqrand::patchRoll(filledSlots, rolledValue, amountValue, rng);
+        return true;
+    }
+#endif
+    (void)s;
+    (void)rolledType;
+    (void)rolledValue;
+    (void)amountValue;
+    (void)instrument;
+    (void)rng;
+    (void)out;
+    return false;
 }
 
 // play_microStep, a step note went out on the track (after the note-on: the voice is reset, the table starts from row 0 on top)

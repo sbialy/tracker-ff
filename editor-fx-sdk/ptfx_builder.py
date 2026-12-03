@@ -59,7 +59,7 @@ def find_toolchain(prefix=""):
     if prefix:
         return prefix
     candidates = [
-        os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "agt", "10.3", "bin", "arm-none-eabi-")),
+        os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "agt", "12.3.rel1", "bin", "arm-none-eabi-")),
         "arm-none-eabi-",
     ]
     for c in candidates:

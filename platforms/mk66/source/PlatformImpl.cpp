@@ -3,6 +3,7 @@
 #include "msc_drive.h"
 #endif
 #include "PowerOffGuard.h"
+#include "CrashReport.h"
 #include "EEPROM.h"
 #include "PowerControl.h"
 #include "config.h"
@@ -213,6 +214,202 @@ extern "C" void powerOffGuardFault()
     }
 }
 
+// fault_isr (mk20dx128.c) of every image except a console image with REBOOT_ON_FAULT (that one records and resets itself): a fault of the
+// release firmware (a failed new, a trap, a bus fault) used to leave a dead CPU with the I2S DMA replaying its last 8 blocks for ever, a
+// buzz of about 43 Hz until the power cycle. Now: mute the output, keep the fault, restart once through the restart marker (the next
+// boot starts the UI, power-off marker rules of PowerOffGuard.h). A fault within kFaultLoopMs of a boot that a fault restart began
+// stays halted and silent (the USB console still answers, the fault handler polls it), so a bad project cannot loop. The record sits
+// in .noinit RAM (survives the reset, not a power cycle): pc, lr, xpsr, CFSR with a magic and a check word like the console image's.
+extern "C" void ff_audio_fault_mute(void); // output_i2s.cpp
+static uint32_t faultRecord[6] __attribute__((section(".noinit.fault_record")));
+constexpr uint32_t kFaultMagic = 0xFA17C0DE;
+constexpr uint32_t kFaultLoopMs = 60000;
+
+// What the crash report (CrashReport.h) adds to the record above, kept in RAM the same way, written by the fault handler, read back at the next
+// boot after the card is mounted. Nothing here touches the card. extraPc ties it to the record above (a record of an older image or a torn
+// write has another pc), reportedCheck marks the record as written to the card: set by ackFaultRecord, cleared by every new fault.
+struct FaultExtra
+{
+    uint32_t magic, extraPc;
+    uint32_t hfsr, mmfar, bfar, r0, r1, r2, r3, r12, frame, uptimeMs;
+    uint32_t stack[crashreport::kStackWords];
+    char project[crashreport::kProjectLen];
+    int32_t engine[crashreport::kParts];
+};
+constexpr uint32_t kExtraMagic = 0xFA17E0C5;
+static FaultExtra faultExtra __attribute__((section(".noinit.fault_extra")));
+static uint32_t faultReported __attribute__((section(".noinit.fault_extra")));
+extern "C" unsigned long _estack;
+extern "C" void crashContextCapture(char* project, int32_t* engine); // CrashContext.cpp: the open project name and the engine of each part
+
+// pc: the stacked pc of the record. Runs inside the fault handler: plain loads and stores, no allocation, no card
+static void ffFaultCapture(const uint32_t* frame, uint32_t pc)
+{
+    faultReported = 0;
+    faultExtra.magic = 0;
+    faultExtra.hfsr = *(volatile uint32_t*)0xE000ED2C;
+    faultExtra.mmfar = *(volatile uint32_t*)0xE000ED34;
+    faultExtra.bfar = *(volatile uint32_t*)0xE000ED38;
+    faultExtra.r0 = frame ? frame[0] : 0;
+    faultExtra.r1 = frame ? frame[1] : 0;
+    faultExtra.r2 = frame ? frame[2] : 0;
+    faultExtra.r3 = frame ? frame[3] : 0;
+    faultExtra.r12 = frame ? frame[4] : 0;
+    faultExtra.frame = uint32_t(frame);
+    faultExtra.uptimeMs = systick_millis_count;
+    const uint32_t* top = (const uint32_t*)&_estack;
+    for (int i = 0; i < crashreport::kStackWords; i++)
+    {
+        const uint32_t* w = frame + 8 + i;
+        faultExtra.stack[i] = (frame && uint32_t(frame) >= 0x1FFF0000u && w < top) ? *w : 0;
+    }
+    crashContextCapture(faultExtra.project, faultExtra.engine);
+    faultExtra.extraPc = pc;
+    faultExtra.magic = kExtraMagic;
+}
+
+bool PlatformImpl::takeFaultRecord(crashreport::Record& r)
+{
+    // any cause of the 0xFA17.... family with its check word (kFaultMagic, the watchdog's magic, a later one): the number prints as it is
+    if ((faultRecord[0] >> 16) != 0xFA17 || faultRecord[5] != ~(faultRecord[1] ^ faultRecord[0]) ||
+        faultReported == (faultRecord[5] ^ 0xA5A5A5A5u))
+    {
+        return false;
+    }
+    r.cause = faultRecord[0];
+    r.pc = faultRecord[1];
+    r.lr = faultRecord[2];
+    r.xpsr = faultRecord[3];
+    r.cfsr = faultRecord[4];
+    r.haveExtra = faultExtra.magic == kExtraMagic && faultExtra.extraPc == faultRecord[1];
+    if (r.haveExtra)
+    {
+        r.hfsr = faultExtra.hfsr;
+        r.mmfar = faultExtra.mmfar;
+        r.bfar = faultExtra.bfar;
+        r.r0 = faultExtra.r0;
+        r.r1 = faultExtra.r1;
+        r.r2 = faultExtra.r2;
+        r.r3 = faultExtra.r3;
+        r.r12 = faultExtra.r12;
+        r.frame = faultExtra.frame;
+        r.uptimeMs = faultExtra.uptimeMs;
+        for (int i = 0; i < crashreport::kStackWords; i++)
+        {
+            r.stack[i] = faultExtra.stack[i];
+        }
+        for (int i = 0; i < crashreport::kProjectLen; i++)
+        {
+            r.project[i] = faultExtra.project[i];
+        }
+        r.project[crashreport::kProjectLen - 1] = 0;
+        for (int i = 0; i < crashreport::kParts; i++)
+        {
+            r.engine[i] = faultExtra.engine[i];
+        }
+    }
+    return true;
+}
+
+void PlatformImpl::ackFaultRecord()
+{
+    // the record stays (the restart guard above reads it), only the report is done
+    faultReported = faultRecord[5] ^ 0xA5A5A5A5u;
+}
+
+
+// the cause of a record is its magic (the record stays 24 B): kFaultMagic = a fault, kWdogMagic = the software watchdog below
+constexpr uint32_t kWdogMagic = 0xFA17D09E;
+
+// Keep the record and restart once. A second stop within kFaultLoopMs of a boot that a fault restart began stays halted and silent.
+static void stopAndRecord(uint32_t magic, uint32_t pc, uint32_t lr, uint32_t xpsr, uint32_t cfsr)
+{
+    ff_audio_fault_mute();
+    const uint32_t old = faultRecord[0];
+    const bool again = (old == kFaultMagic || old == kWdogMagic) && faultRecord[5] == ~(faultRecord[1] ^ old) &&
+                       systick_millis_count < kFaultLoopMs;
+    faultRecord[1] = pc;
+    faultRecord[2] = lr;
+    faultRecord[3] = xpsr;
+    faultRecord[4] = cfsr;
+    faultRecord[0] = magic;
+    faultRecord[5] = ~(faultRecord[1] ^ magic);
+    if (!again)
+    {
+        resetWithMarker(power_off_guard::kRestartMarker);
+    }
+}
+
+// a watchdog trip hands its stop to the fault handler (ffWdogTick): where SysTick was interrupted, and the flag
+static uint32_t wdogFrame[3];
+static volatile bool wdogTrip;
+
+extern "C" void ffFaultRestart(const uint32_t* frame)
+{
+    if (wdogTrip)
+    {
+        // the handler of a watchdog trip: record where the hang sits (not the udf of ffWdogTick), restart once. Returns on a second
+        // trip within the boot window, the fault handler then halts, the record stays.
+        ffFaultCapture(frame, wdogFrame[0]);
+        stopAndRecord(kWdogMagic, wdogFrame[0], wdogFrame[1], wdogFrame[2], 0);
+        return;
+    }
+    ffFaultCapture(frame, frame[6]);
+    stopAndRecord(kFaultMagic, frame[6], frame[5], frame[7], *(volatile uint32_t*)0xE000ED28);
+}
+
+// Software watchdog (no hardware WDOG, see PowerOffGuard.h). SysTick (priority 32) runs above the audio interrupt (80) and every
+// other interrupt but the MIDI UART, so it still comes when the audio interrupt never returns. Two checks, each its own timeout:
+//  - the audio interrupt entered and not left for kWdogAudioMs (ff_audio_isr_ms, output_i2s.cpp): a block takes 3 ms at most
+//  - the main loop did not come round for kWdogLoopMs (ffWdogKick from loop(), TrackerMain.cpp)
+// A trip records the interrupted pc (the SysTick frame) with kWdogMagic and restarts like a fault does (same record, same 60 s rule).
+constexpr uint32_t kWdogAudioMs = 500;
+constexpr uint32_t kWdogLoopMs = 10000;
+extern "C" volatile uint32_t ff_audio_isr_ms;
+static volatile uint32_t wdogLoopMs; // ms of the last main loop pass | 1, 0 = not armed (before the first pass, or a power-off sequence)
+
+// worst gap between two kicks since the boot, ms (a console `peek` of the symbol reads it): the measure kWdogLoopMs is set from. Updated
+// here in the main loop, never in SysTick (the stack margin gate counts SysTick). A gap across a disarmed stretch is not counted.
+extern "C" volatile uint32_t ffWdogMaxGapMs;
+volatile uint32_t ffWdogMaxGapMs = 0;
+
+extern "C" void ffWdogKick()
+{
+    const uint32_t now = systick_millis_count;
+    const uint32_t prev = wdogLoopMs;
+    // the stamp is ms | 1: a pass in the same millisecond as the previous one, on an even ms, sees now - prev = -1. The signed test drops it
+    // (it was 0xFFFFFFFF in the meter after a few seconds, measured on the unit), the gap is exact to 1 ms
+    const int32_t gap = int32_t(now - prev);
+    if (prev != 0 && gap > 0 && uint32_t(gap) > ffWdogMaxGapMs)
+    {
+        ffWdogMaxGapMs = uint32_t(gap);
+    }
+    wdogLoopMs = now | 1u;
+}
+
+extern "C" void ffWdogDisarm()
+{
+    wdogLoopMs = 0;
+}
+
+extern "C" void ffWdogTick(const uint32_t* frame)
+{
+    const uint32_t now = systick_millis_count;
+    const uint32_t a = ff_audio_isr_ms;
+    const uint32_t l = wdogLoopMs;
+    if ((a != 0 && now - a >= kWdogAudioMs) || (l != 0 && now - l >= kWdogLoopMs))
+    {
+        // Hand the stop to the fault handler through a udf (UsageFault is off, it escalates to the HardFault): the record, the mute and
+        // the reset then run on the fault handler's stack depth, not on top of SysTick. The stack margin gate counts SysTick nested
+        // over the deepest audio plugin, and a trip path called from here took 32 B of it (ALCO +482 B under the 512 B floor).
+        wdogFrame[0] = frame ? frame[6] : 0;
+        wdogFrame[1] = frame ? frame[5] : 0;
+        wdogFrame[2] = frame ? frame[7] : 0;
+        wdogTrip = true;
+        __asm volatile("udf #0");
+    }
+}
+
 void PlatformImpl::setRestartOnPowerOff(bool on)
 {
 #ifndef TRACKER_MINI
@@ -306,6 +503,7 @@ void PlatformImpl::setPowerOffGuard(bool armed)
     if (armed)
     {
         saveStartState(0); // a running release image holds 0 already (checkPowerState), no write then
+        ffWdogDisarm(); // the guard below watches the sequence, the main loop watchdog does not
         powerOffGuard.arm(systick_millis_count);
     }
     else

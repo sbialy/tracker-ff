@@ -175,7 +175,7 @@ uint8_t freePatterns(uint8_t want, uint8_t* number);
 // ends it in captureScratch.off (0xFFFF: still held) and the first note on of its run in captureScratch.ref (0xFFFF: not written). A run is the
 // notes over the same pattern: the pattern of the event while the transport ran, `cur` for a note played stopped (and for every note when none
 // was played over `cur`: playedHere false, one run). other: the up to kMaxOthers patterns besides `cur` the notes were played over, left: the
-// notes over more than that. Returns the number of notes on
+// notes over more than that. Also notes whether the first note was played with the transport running, for grow. Returns the number of notes on
 uint16_t scan(uint32_t first, uint16_t count, uint8_t cur, uint8_t* other, uint8_t* nOther, bool* playedHere, uint16_t* left);
 // the notes of the take over pattern `number` that were to be written (what a press that cannot open that pattern leaves out)
 uint16_t onsetsOver(uint32_t first, uint16_t count, uint8_t cur, uint8_t number);
@@ -183,8 +183,9 @@ uint16_t onsetsOver(uint32_t first, uint16_t count, uint8_t cur, uint8_t number)
 void announce(uint16_t placed, uint8_t extra, uint16_t left);
 // a copy of `like` (every track, its effects and lengths) with the destination track cleared (the Song screen's scratch): a spill pattern
 Sequencer::strPattern* copyOf(const Sequencer::strPattern* like, int track);
-// the pattern on screen runs past its end: when no other track holds a note it is lengthened (every track that plays its whole length follows,
-// the polymeter marks stay in order) to the next stock length that fits `need` steps, 128 at most. Returns the length the destination track plays now
+// the pattern on screen runs past its end: it doubles (32 -> 64 -> 128) until the `need` steps fit, 128 at most, as long as the destination track
+// plays the whole pattern. A running take (the one the last scan() read) also plays every track at the pattern length again in each new half (notes and step FX, the
+// destination track's old notes too), tracks with a length of their own keep theirs. Returns the length the destination track plays now
 int grow(int track, int need);
 // the pattern a take landed in besides the one on screen: it is read from the Workspace (nullptr: the press may not touch it), backed up for the one
 // Undo of the press, and written back by otherSave. The same scratch as copyOf: use one at a time
@@ -199,5 +200,6 @@ void forget();                                       // a project closes
 #ifdef UI_SHOT_HOST
 extern bool paceAlways;                              // host test: count every file write as one that was paced
 extern uint16_t pacedPasses;
+extern bool growOff;                                 // host test: the pattern never doubles
 #endif
 } // namespace capspill

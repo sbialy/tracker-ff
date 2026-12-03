@@ -15,3 +15,5 @@ sim  -DAUDIO_CORE_FLASH=
 sim  -D_GLIBCXX_THROW_OR_ABORT
 sim  -Dstatic_assert
 sim  -DUISHOT_
+# IMX_GCC12 (span ABI swap at the closed libPolySynth.a boundary, on for GCC 11+): a firmware-only define, the sim has no such boundary
+real -DIMX_GCC12

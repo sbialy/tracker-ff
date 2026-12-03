@@ -6,11 +6,11 @@
 #     CONSOLE=1 BRIDGE=1), up to imx_defs_exceptions.txt. A define added to core/makefile or to the sim alone fails here
 #   2 the sim build with the real IMX warning set: clang -Wall -Wextra -Werror on the core objects (ui_shot Makefile IMX_WERROR=1, fresh build dir)
 #   3 the real compiler's own diagnostics: the exact core compile lines of make -n -B plus|mini run with -fsyntax-only -Werror (no object, no link),
-#     $TOOLCHAIN (default agt/12.3.rel1, native, the image itself is GCC 10.3). SKIP_GCC=1 skips it
+#     $TOOLCHAIN (default agt/12.3.rel1, native). SKIP_GCC=1 skips it
 #   4 the assembler pass: the same compile lines assembled (-c -w, object to /dev/null, no link). Only the assembler refuses a non-zero
 #     initial value in a __NOINIT(EXTERNAL_RAM) object (`attempt to store non-zero value in section .noinit.$EXTERNAL_RAM`, the 10.3 image
 #     build found ModSlot in SynthAutomation.cpp that way, -fsyntax-only never reaches the assembler). SKIP_GCC=1 skips it as well
-# Usage: imx_check.sh [plus|mini|both]    Env: TOOLCHAIN, DEVTOOLS_DIR, JOBS, SKIP_GCC, IMX_CHECK_STEPS (default "1 2 3 4"), IMX_CHECK_OUT (default build/imx-check)
+# Usage: imx_check.sh [plus|mini|both]    Env: TOOLCHAIN, DEVTOOLS_DIR, JOBS, SKIP_GCC, IMX_CHECK_PAR (0 = steps 2 to 4 one after the other, default parallel), IMX_CHECK_STEPS (default "1 2 3 4"), IMX_CHECK_OUT (default build/imx-check)
 # Exit 0 when every step passes.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -74,6 +74,7 @@ PY
 done
 
 # 2 the sim build with the real warning set, fresh dir (make does not track flags)
+step2_run() {
 for P in $(step 2 && echo $PRODS); do
     p=$(lower "$P")
     BUILD="$OUTD/sim-werror-$p"
@@ -82,8 +83,10 @@ for P in $(step 2 && echo $PRODS); do
         ok "sim -Werror build $P (clang -Wall -Wextra on the core objects, IMX DEFS)"
     else grep -E ' error:|Error [0-9]' "$OUTD/sim-werror-$p.log" | head -20; bad "sim -Werror build $P (log $OUTD/sim-werror-$p.log)"; fi
 done
+}
 
 # 3 the real compiler's diagnostics, no object
+step3_run() {
 if [ "${SKIP_GCC:-}" = 1 ] || ! step 3; then echo "skip  gcc syntax pass"; else
 for P in $PRODS; do
     p=$(lower "$P")
@@ -120,8 +123,10 @@ PY
     then ok "gcc -fsyntax-only -Werror $P ($n core files, $(${TOOLCHAIN}gcc -dumpversion), the real flags of make $p)"
     else grep -E 'error' "$OUTD/gcc-$p.log" | head -20; bad "gcc -fsyntax-only $P (log $OUTD/gcc-$p.log)"; fi
 done; fi
+}
 
 # 4 the assembler pass (same lines as 3, assembled with the real -O2 flags, no warnings, nothing kept)
+step4_run() {
 if [ "${SKIP_GCC:-}" = 1 ] || ! step 4; then echo "skip  gcc assembler pass"; else
 for P in $PRODS; do
     p=$(lower "$P")
@@ -155,5 +160,24 @@ PY
     then ok "gcc assembler pass $P ($n core files assembled, no NOLOAD section gets a non-zero initial value)"
     else grep -E 'rror' "$OUTD/asm-$p.log" | head -20; bad "gcc assembler pass $P (log $OUTD/asm-$p.log)"; fi
 done; fi
+}
+
+# steps 2 to 4 are independent (own build dirs and logs, they only read the step 1 outputs), so they run in parallel: each one in a subshell with its
+# own output file and fail count, the outputs are printed in step order afterwards (same lines as the serial run). IMX_CHECK_PAR=0 runs them one by one
+if [ "${IMX_CHECK_PAR:-1}" = 0 ]; then
+    step2_run; step3_run; step4_run
+else
+    pids=""
+    for sn in 2 3 4; do   # (sn: the step bodies use n themselves)
+        ( fails=0; step${sn}_run; echo "$fails" > "$OUTD/step$sn.fails" ) > "$OUTD/step$sn.out" 2>&1 &
+        pids="$pids $!"
+    done
+    wait $pids
+    for sn in 2 3 4; do
+        cat "$OUTD/step$sn.out"
+        f=$(cat "$OUTD/step$sn.fails" 2>/dev/null); [ -n "$f" ] || { echo "FAIL  step $sn did not finish (no fail count, see $OUTD/step$sn.out)"; f=1; }
+        fails=$((fails+f))
+    done
+fi
 
 [ "$fails" = 0 ] && { echo "imx_check: PASS"; exit 0; } || { echo "imx_check: FAIL ($fails)"; exit 1; }

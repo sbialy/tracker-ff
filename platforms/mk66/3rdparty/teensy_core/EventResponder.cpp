@@ -37,6 +37,7 @@
 #include DEVHOOK_DEFS(systick_isr) // development hooks (devhooks.h): a console image watches the main loop from here
 #ifndef DEVHOOK_SYSTICK_ISR
 #define DEVHOOK_SYSTICK_ISR systick_isr
+#define FF_STOCK_SYSTICK 1 // no console SysTick: the stock one below is naked and hands the watchdog the stacked frame
 #endif
 
 EventResponder * EventResponder::firstYield = nullptr;
@@ -341,11 +342,36 @@ void MillisTimer::runFromTimer()
 
 extern "C" volatile uint32_t systick_millis_count;
 extern "C" void powerOffGuardTick(void); // PlatformImpl.cpp (PowerOffGuard.h)
+extern "C" void ffWdogTick(const uint32_t* frame); // PlatformImpl.cpp: the software watchdog
+#ifdef FF_STOCK_SYSTICK
+// naked: the watchdog records where SysTick interrupted (the stacked frame, msp or psp by EXC_RETURN bit 2), which is the place a
+// hung audio interrupt sits in. A console image keeps its own SysTick (DEVHOOK_SYSTICK_ISR) and passes no frame.
+extern "C" void ffSystickBody(const uint32_t* frame);
+extern "C" __attribute__((naked)) void systick_isr(void)
+{
+	__asm volatile (
+		"tst lr, #4\n\t"
+		"ite eq\n\t"
+		"mrseq r0, msp\n\t"
+		"mrsne r0, psp\n\t"
+		"b ffSystickBody\n\t"
+	);
+}
+extern "C" void ffSystickBody(const uint32_t* frame)
+{
+	systick_millis_count++;
+	powerOffGuardTick();
+	ffWdogTick(frame);
+	MillisTimer::runFromTimer();
+}
+#else
 void DEVHOOK_SYSTICK_ISR(void)
 {
 	systick_millis_count++;
 	powerOffGuardTick();
+	ffWdogTick(nullptr);
 	MillisTimer::runFromTimer();
 }
+#endif
 
 

@@ -416,7 +416,8 @@ static const char* synthPatchPanelLabel(int synthPart)
     const int to = s->getMorphTarget(synthPart);
     if (to != polysynth::open::kMorphDefault)
     {
-        snprintf(text, sizeof(text), "Slot %d  Morph %d:", s->getPatchSlot(synthPart), to);
+        // a two digit number makes 17 or 18 characters, the panel holds 17 (175 px): one space instead of two then
+        snprintf(text, sizeof(text), s->getPatchSlot(synthPart) >= 10 || to >= 10 ? "Slot %d Morph %d:" : "Slot %d  Morph %d:", s->getPatchSlot(synthPart), to);
     }
     else
     {
@@ -426,7 +427,7 @@ static const char* synthPatchPanelLabel(int synthPart)
 }
 #elif defined(FEATURE_SYNTH_PATCHFX)
 // Tracker+ and Mini (P12): the open patch slot of the part (0..15, the value of the Patch FX), Shift + Up / Down picks it, and when it is
-// not the default the Morph target (Shift + Left / Right), as on the MK66
+// not the default the Morph target (Shift + encoder on the slot place as on the MK66, on the Mini Shift + Left / Right)
 static const char* synthPatchPanelLabel(int synthPart)
 {
     __NOINIT(EXTERNAL_RAM) static char text[24]; // SDRAM, DTCM has about 2 KB left
@@ -434,7 +435,8 @@ static const char* synthPatchPanelLabel(int synthPart)
     const int to = s->getMorphTarget(synthPart);
     if (to != Synth::kMorphTarget)
     {
-        snprintf(text, sizeof(text), "Slot %d  Morph %d:", s->getPatchSlot(synthPart), to);
+        // a two digit number makes 17 or 18 characters, the panel holds 17 (175 px): one space instead of two then
+        snprintf(text, sizeof(text), s->getPatchSlot(synthPart) >= 10 || to >= 10 ? "Slot %d Morph %d:" : "Slot %d  Morph %d:", s->getPatchSlot(synthPart), to);
     }
     else
     {
@@ -826,15 +828,11 @@ void cInstrumentEditor::changeSynthParamValue(int value, ValueChangeSource sourc
     {
         case 0:
         {
-#ifdef FEATURE_SYNTH_OPEN
             // the arrow keys go round the ends of the list (up on the first engine is the last), the encoder stops there
             const bool roll = rollListOver;
             rollListOver = roll || source == kArrowButton;
             changeSynthModel(invert ? -value : value);
             rollListOver = roll;
-#else
-            changeSynthModel(invert ? -value : value);
-#endif
             break;
         }
         case 1: changeSynthPolyphony(value); break;
@@ -842,7 +840,7 @@ void cInstrumentEditor::changeSynthParamValue(int value, ValueChangeSource sourc
         case 3: changeSynthPanning(value); break;
         case 4: changeSynthReverbSend(value); break;
         case 5: changeSynthDelaySend(value); break;
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || defined(SE_NNA_IMX)
         case 6:
             if (buttons->isButtonPressed(interfaceButtonShift))
             {
@@ -854,8 +852,6 @@ void cInstrumentEditor::changeSynthParamValue(int value, ValueChangeSource sourc
             }
             break;
         case 7: changeSynthNna(value); break;
-#elif defined(SE_NNA_IMX)
-        case 6: changeSynthNna(value); break;
 #endif
     }
 }
@@ -942,9 +938,15 @@ static void functSynthInsert()
     synthListEditHide(false);
 }
 
+#include "SynthEditor_slotdelete.inc" // Delete of a patch slot (the confirm popup) and its hooks
+
 static void functSynthDelete()
 {
     if (synthListEditHide(true))
+    {
+        return;
+    }
+    if (ffSeShiftDelete())
     {
         return;
     }
@@ -956,6 +958,7 @@ static void functSynthDelete()
         case 3: IE->setDefaultSynthPanning(); break;
         case 4: IE->setDefaultSynthReverb(); break;
         case 5: IE->setDefaultSynthDelay(); break;
+        case 6: ffSeDeleteSlotPlace(); break; // the slot selector, the 7th place
         default: break;
     }
 }
@@ -1381,9 +1384,9 @@ void cInstrumentEditor::showSynthNna(uint8_t syntPartIdx)
     if (!synthNnaShown(syntPartIdx))
     {
         display.setControlHide(nnaLabel);
-        if (selectedPlace[mtInstEditModeSynth] > 5)
-        {   // the engine changed under the cursor: back to the last column of the stock page
-            selectedPlace[mtInstEditModeSynth] = 5;
+        if (selectedPlace[mtInstEditModeSynth] > 6)
+        {   // the engine changed under the cursor: back to the slot place, the last one of a stock engine part
+            selectedPlace[mtInstEditModeSynth] = 6;
             activateLabelsBorder();
         }
         return;
@@ -1518,7 +1521,7 @@ void cInstrumentEditor::changeSynthSlot(int16_t value)
     showSynthPatchName(part);
 }
 
-// Tracker+ and Mini (P12): Shift + Left / Right on the Synth screen, the slot 0..15 a Morph FX of the part blends to when its step has no
+// Tracker+ (Shift + encoder on the slot place) and Mini (Shift + Left / Right) (P12): the Morph target, the slot 0..15 a Morph FX of the part blends to when its step has no
 // Patch FX in the other FX column. Written to the part's <P>.names (m= line) only when it is not the default (slot 1), as on the MK66
 void cInstrumentEditor::changeSynthMorphTarget(int16_t value)
 {
@@ -1782,7 +1785,7 @@ bool cInstrumentEditor::browsePatchList()
     patchListPosition = 0;
     list2Data.start = 0;
     list2Data.linesCount = 14;
-    list2Data.lineWidthMax = 0;
+    list2Data.lineWidthMax = 800 / 4 - 30; // the open row scrolls a name wider than the list (a name takes up to 31 characters)
 
     previousPatchName = synth->getPatchName(syntPartIdx);
     patchListPosition = loadPatchList();
@@ -1845,7 +1848,7 @@ void cInstrumentEditor::revertPatch()
     int syntPartIdx = mtProject.values.lastUsedInstrument - SYNTH_INSTRUMENTS_START_IDX;
     assert(syntPartIdx >= 0 && syntPartIdx < kSynthInstrumentsCount);
 
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
     synth->revertCurrentPatch(syntPartIdx, previousPatchName);
 #else
     synth->loadPatchFromWorkspace(syntPartIdx, previousPatchName);
@@ -1940,7 +1943,7 @@ void cInstrumentEditor::showSynthParamsScreen()
 
     display.setControlText(noteLabel, synthPatchPanelLabel(syntPartIdx));
     display.setControlStyle(noteLabel, controlStyleShow | controlStyleCenterY | controlStyleFont4);
-    display.setControlStyle2(noteLabel, controlStyleShow | controlStyleCenterY | controlStyleFont2);
+    display.setControlStyle2(noteLabel, controlStyleShow | controlStyleCenterY | controlStyleFont2 | controlStyleWrapText); // a long patch name runs on in the lines below
     display.setControlColors(noteLabel, display.getTheme().activeButtonLabelsColors);
     display.setControlValue(noteLabel, 1);
     display.setControlPosition(noteLabel, 625, 45);

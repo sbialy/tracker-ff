@@ -41,9 +41,9 @@ R_ARM_ABS32 = 2
 
 
 def toolchain():
-    if os.environ.get("TOOLCHAIN"):   # same variable as make: TOOLCHAIN=/path/agt/10.3/bin/arm-none-eabi-
+    if os.environ.get("TOOLCHAIN"):   # same variable as make: TOOLCHAIN=/path/agt/12.3.rel1/bin/arm-none-eabi-
         return os.environ["TOOLCHAIN"]
-    for c in [os.path.join(HERE, "..", "..", "agt", "10.3", "bin", "arm-none-eabi-"), "arm-none-eabi-"]:
+    for c in [os.path.join(HERE, "..", "..", "agt", "12.3.rel1", "bin", "arm-none-eabi-"), "arm-none-eabi-"]:
         if os.path.exists(c + "gcc") or c == "arm-none-eabi-":
             return os.path.abspath(c) if os.path.exists(c + "gcc") else c
     return "arm-none-eabi-"
@@ -180,7 +180,7 @@ def main():
         elf = os.path.join(tmp, "plugin.elf")
         libgcc = run([tc + "gcc"] + CPUS[a.cpu][1] + ["-print-libgcc-file-name"]).strip()
         defsym = [] if a.entry == "plug_entry" else ["--defsym=plug_entry=" + a.entry]
-        # binutils 2.39+ warns about the RWX segment (the plugin is one RWX blob by design, plug.ld). Older ld (10.3) has no such flag
+        # binutils 2.39+ warns about the RWX segment (the plugin is one RWX blob by design, plug.ld). Older ld (before 2.39) has no such flag
         ld_help = subprocess.run([tc + "ld", "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode()
         quiet = ["--no-warn-rwx-segments"] if "--no-warn-rwx-segments" in ld_help else []
         run([tc + "ld", "-T", os.path.join(HERE, "plug.ld"), "--gc-sections", "--emit-relocs"] + quiet + ["-o", elf] + defsym + objs + [libgcc])

@@ -1075,7 +1075,9 @@ void cTracker::notes()
                     actualColor = colors[2];
             }
 
-            String2Bitmaps(param_x, param_y, &fonts[text_font], text, param_length[0]);
+            // a 4 character name (a tuned "10.5") is 39 px wide: the 3 track layout has 39 px between the note and the instrument, so it starts 5 px to
+            // the left there (names of 3 characters stay where they were)
+            String2Bitmaps(vm && text[3] != 0 ? param_x - 5 : param_x, param_y, &fonts[text_font], text, param_length[0]);
         }
     }
     API_END();

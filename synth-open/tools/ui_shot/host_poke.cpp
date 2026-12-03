@@ -31,6 +31,10 @@
 //                                        own code (beginDelay, beginReverb), "same" or "DIFFER" (master_fx_sim.sh)
 //   patchvals [PART]                     the parameter values of the open patch of a synth part (default 0): "patchvals part 0 n 32 v v0,v1,..." (vary_sim.sh)
 //   slotfill P SLOT T                    (SYNTH_OPEN, and SYNTH_PATCHFX on Tracker+ / Mini) slot SLOT of part P at T % of every range, saved, slot 0 open again
+//   slotname P SLOT NAME                 (SYNTH_OPEN, PATCHFX) slot SLOT of part P saved under NAME and named in <P>.names, slot 0 open again
+//   slotopen P SLOT                      (SYNTH_OPEN, PATCHFX) Synth::selectPatchSlot: "slotopen part P slot S rc R"
+//   slotdel P SLOT                       (SYNTH_OPEN, PATCHFX) Synth::deletePatchSlot, the call of the Delete confirm: "slotdel part P slot S rc R open O name N"
+//   slotstate P                          (SYNTH_OPEN, PATCHFX) "slotstate part P open O has 1010...": the 16 slots the Patch FX can play (bank)
 //   rawvals P                            the values part P plays now and the Patch FX bank state (SYNTH_OPEN: with the Morph target, PATCHFX: applied slot, rows, target)
 //   slotsel P SLOT                       (PATCHFX) Synth::selectPatchSlot as Shift + Up / Down: "slotsel part P slot S rc R name N"
 //   slotnames P                          (PATCHFX) the slot names and Morph target of part P (<P>.names): "slotnames part P target T open S names 1=..|3=.."
@@ -1305,6 +1309,48 @@ void run(const char* line)
         const auto r2 = s->selectPatchSlot(part, 0);
         out("slotfill part %d slot %d t %d select %d saved %d back %d", part, sl, t, int(r1), int(saved), int(r2));
     }
+    else if (!strcmp(cmd, "slotname"))
+    {   // "slotname P SLOT NAME": open slot SLOT of part P, save it under NAME (the slot's name in <P>.names), slot 0 open again
+        Synth* s = instrumentEditor.getSynth();
+        const int part = atoi(a), sl = int(n);
+        char nm[40] = "";
+        sscanf(line, "%*s %*s %*s %39[^\n]", nm); // the rest of the line: a name may hold spaces
+        const auto r1 = s->selectPatchSlot(part, sl);
+        const bool saved = s->savePatch(part, nm);
+        s->persistSlotNames(part);
+        const auto r2 = s->selectPatchSlot(part, 0);
+        out("slotname part %d slot %d name %s select %d saved %d back %d", part, sl, nm, int(r1), int(saved), int(r2));
+    }
+    else if (!strcmp(cmd, "slotopen"))
+    {   // "slotopen P SLOT": Synth::selectPatchSlot (the slot selector of the Synth screen): "slotopen part P slot S rc R"
+        Synth* s = instrumentEditor.getSynth();
+        const int part = atoi(a);
+        const int rc = int(s->selectPatchSlot(part, int(n)));
+        out("slotopen part %d slot %d rc %d", part, s->getPatchSlot(part), rc);
+    }
+    else if (!strcmp(cmd, "slotdel"))
+    {   // "slotdel P SLOT": Synth::deletePatchSlot as the Delete confirm does it: "slotdel part P slot S rc R open O has H"
+        Synth* s = instrumentEditor.getSynth();
+        const int part = atoi(a), sl = int(n);
+        const bool rc = s->deletePatchSlot(part, sl);
+        out("slotdel part %d slot %d rc %d open %d name %s", part, sl, int(rc), s->getPatchSlot(part), s->getSlotName(part, sl));
+    }
+    else if (!strcmp(cmd, "slotstate"))
+    {   // "slotstate P": which slots the Patch FX can play (open slot or a row of the engine), the open slot and the applied one
+        Synth* s = instrumentEditor.getSynth();
+        const int part = atoi(a);
+        std::string l;
+        for (int sl = 0; sl < Synth::kPatchSlots; sl++)
+        {
+#ifdef FEATURE_SYNTH_OPEN
+            const bool has = polysynth::open::patchBankHas(part, sl);
+#else
+            const bool has = sl == s->getPatchSlot(part) || (s->patchBankFilled(part) & (1u << sl));
+#endif
+            l += has ? "1" : "0";
+        }
+        out("slotstate part %d open %d has %s", part, s->getPatchSlot(part), l.c_str());
+    }
 #endif
     else if (!strcmp(cmd, "heading"))
     {   // "heading": the patch panel label of the Synth screen ("Slot 0:", "Slot 0  Morph 3:" and the patch name)
@@ -1852,7 +1898,7 @@ void run(const char* line)
     {
         char verb[16] = {}, name[64] = {};
         int part = -1, idx = 0;
-        sscanf(line, "%*s %15s %d %63s", verb, &part, name);
+        sscanf(line, "%*s %15s %d %63[^\n]", verb, &part, name); // the rest of the line is the name, it may hold spaces
         Synth* sy = instrumentEditor.getSynth();
         if (part < 0 || part >= kSynthInstrumentsCount)
             out("synthlib: usage synthlib save|load|init|engine PART [NAME|N]");

@@ -1,3 +1,4 @@
+#include "CrashReport.h"
 #include "core/interface.h"
 #include "mtCapture.h"
 #include "mtSequencer.h"
@@ -418,6 +419,13 @@ void Interface::commonThingsUpdate()
                 fileManagerPopupState = 0;
                 fileManagerLastProgress = 0;
                 noProgressChangeCounter = 0;
+            }
+            // a crash report was written at this boot (CrashReport.h): once, any key dismisses it (Interface::buttonChange)
+            static char crashNotice[2][crashreport::kNoticeLen];
+            if (crashreport::takeNotice(crashNotice[0], sizeof(crashNotice[0]), crashNotice[1], sizeof(crashNotice[1])))
+            {
+                mtPopups.show(0, crashNotice[0], crashNotice[1], 60);
+                crashreport::noticeShown();
             }
 #ifdef FEATURE_PROJECT_STORE
             // a project open found a project.mtff of a newer FF (project.mtff versions): once, after the load popup is gone
