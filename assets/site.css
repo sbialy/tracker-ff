@@ -165,6 +165,14 @@ figure.video { margin: 0; }
 @media (max-width: 480px) { .vbadge { width: 4rem; height: 4rem; margin: -2rem 0 0 -2rem; } .vtri { margin-left: .3rem; border-left-width: 1.3rem; border-top-width: .85rem; border-bottom-width: .85rem; } }
 figure.video iframe { width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 6px; }
 figure.video figcaption { font-size: .85rem; color: var(--dim); margin-top: .35rem; }
+/* home videos: two compact facade embeds side by side */
+.hvideos { margin-top: 3rem; }
+.hvideos h2 { margin: 0 0 1rem; }
+.hvgrid { display: grid; gap: 1.2rem; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 40rem) { .hvgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hvgrid .vbadge { width: 4rem; height: 4rem; margin: -2rem 0 0 -2rem; }
+.hvgrid .vtri { margin-left: .3rem; border-left-width: 1.3rem; border-top-width: .85rem; border-bottom-width: .85rem; }
+.hvmore { margin: .8rem 0 0; }
 .waiting { columns: 2 16rem; padding-left: 1.2rem; max-width: 44rem; }
 .waiting li { margin: 0 0 .5rem; break-inside: avoid; }
 
@@ -195,6 +203,7 @@ details.full[open] > summary { border-bottom: 1px solid var(--line); border-radi
 details.full > .prose { padding: 1rem .95rem 1rem; max-width: none; }
 details.full > .prose > * { max-width: var(--prose); }
 details.full > .prose > table, details.full > .prose > pre { max-width: 100%; }
+details.full > .prose h4 { font-size: .95rem; margin: 1.1rem 0 .3rem; }
 details.full > .prose h3 { font-size: 1rem; margin: 1.4rem 0 .4rem; }
 
 /* install */
@@ -262,3 +271,27 @@ details.acc { margin-top: .6rem; }
 .rel-zips { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .4rem; }
 .rel-zips a { display: block; padding: .45rem .6rem; border: 1px solid var(--line, #2a3150); border-radius: 6px; font-size: .9rem; text-decoration: none; overflow-wrap: anywhere; }
 .rel-zips a span { display: block; font: .68rem var(--mono); color: var(--dim); overflow-wrap: anywhere; }
+
+/* synth editor page, app layout: the bar, a short intro, the frame and a one line footer fill exactly the viewport. The outer document never scrolls, the editor inside the frame has the only scrollbar. */
+.editor-page { height: 100vh; height: 100dvh; overflow: hidden; }
+.editor-page main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ed { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.foot-slim { margin-top: 0; padding: .35rem 0; font-size: .74rem; line-height: 1.35; flex: none; }
+.foot-slim p { margin: 0; max-width: none; }
+.ed-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem 2rem; padding-bottom: .9rem; }
+.ed-head h1 { font-size: var(--t2); margin: 1rem 0 0; }
+.ed-head .lede { font-size: 1.05rem; margin: .35rem 0 0; max-width: 72ch; }
+.nav-narrow { display: none; }
+.ed-open { margin: 0; flex: none; }
+.ed-open .btn { padding: .5rem .9rem; font-size: .92rem; }
+.ed-frame { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #cdd0c6; display: block; }
+@media (max-width: 38rem) {
+  .nav-wide { display: none; }
+  .nav-narrow { display: inline; }
+  .ed-head { flex-direction: column; align-items: flex-start; gap: .5rem; padding-bottom: .6rem; }
+  .ed-head h1 { font-size: 1.25rem; margin-top: .6rem; }
+  .ed-head .lede { font-size: .95rem; margin: .2rem 0 0; }
+  .ed-open .btn { padding: .35rem .7rem; font-size: .85rem; }
+}
+/* five nav entries on a phone */
+@media (max-width: 26rem) { .bar nav { gap: 0; } .bar nav a { padding: .4rem .24rem; font-size: .76rem; } .bar nav a.nav-install { padding: .25rem .4rem; margin-left: .15rem; } }

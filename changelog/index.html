@@ -13,31 +13,55 @@
 <header class="bar">
   <div class="wrap bar-in">
     <a class="brand" href="../" aria-label="tracker-ff home"><span class="brand-ff">FF</span><span class="brand-name">tracker-ff</span></a>
-    <nav aria-label="Main"><a href="../features/">Features</a><a href="../videos/">Videos</a><a href="../changelog/" aria-current="page">Changelog</a><a href="../install/" class="nav-install">Install</a></nav>
+    <nav aria-label="Main"><a href="../features/">Features</a><a href="../editor/"><span class="nav-wide">Synth editor</span><span class="nav-narrow">Editor</span></a><a href="../videos/">Videos</a><a href="../changelog/" aria-current="page">Changelog</a><a href="../install/" class="nav-install">Install</a></nav>
   </div>
 </header>
 <main id="main">
-<div class="wrap cl"><h1>Changelog</h1><p class="lede">Every release, newest first. The short version is on top and the full list opens under it.</p><nav class="toc" aria-label="Releases"><ul><li><a href="#v2.0.0-beta.4" class="is-pre">2.0.0 beta 4</a></li><li><a href="#v2.0.0-beta.3" class="is-pre">2.0.0 beta 3</a></li><li><a href="#v2.0.0-beta.2" class="is-pre">2.0.0 beta 2</a></li><li><a href="#v2.0.0-beta.1" class="is-pre">2.0.0 beta 1</a></li><li><a href="#v1.4.0-lnfx1" class="is-pre">1.4.0 line-in fix test 1</a></li><li><a href="#v1.4.0" class="is-latest">1.4.0</a></li><li><a href="#v1.3.1" class="">1.3.1</a></li><li><a href="#v1.3.0" class="">1.3.0</a></li><li><a href="#v1.2.0" class="">1.2.0</a></li><li><a href="#v1.1.0" class="">1.1.0</a></li><li><a href="#v1.0.0" class="">1.0.0</a></li></ul></nav><section class="rel" id="v2.0.0-beta.4">
-  <div class="rel-rail"><h2>2.0.0 beta 4</h2><p class="relmeta"><time datetime="2026-11-30">2026-11-30</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-beta.4" rel="noopener">Downloads on GitHub</a></p><ul class="rel-zips" aria-label="Direct downloads"><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-beta.4/PolyendTracker_FF_2.0.0.zip" rel="noopener">Original Tracker<span>PolyendTracker_FF_2.0.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-beta.4/TrackerPlus_FF_2.0.0.zip" rel="noopener">Tracker+<span>TrackerPlus_FF_2.0.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-beta.4/TrackerMini_FF_2.0.0.zip" rel="noopener">Tracker Mini<span>TrackerMini_FF_2.0.0.zip</span></a></li></ul></div>
-  <div class="rel-body"><div class="prose short"><p>2.0.0 is the first tracker-ff release for all three trackers: the original Tracker, the Tracker+ and the Tracker Mini.</p>
+<div class="wrap cl"><h1>Changelog</h1><p class="lede">Every release, newest first. The short version is on top and the full list opens under it.</p><nav class="toc" aria-label="Releases"><ul><li><a href="#v2.0.0-rc.1" class="is-pre">2.0.0 RC 1</a></li><li><a href="#v1.4.0" class="is-latest">1.4.0</a></li><li><a href="#v1.3.1" class="">1.3.1</a></li><li><a href="#v1.3.0" class="">1.3.0</a></li><li><a href="#v1.2.0" class="">1.2.0</a></li><li><a href="#v1.1.0" class="">1.1.0</a></li><li><a href="#v1.0.0" class="">1.0.0</a></li></ul></nav><section class="rel" id="v2.0.0-rc.1">
+  <div class="rel-rail"><span id="v2.0.0-pre"></span><h2>2.0.0 RC 1</h2><p class="relmeta"><time datetime="2026-12-03">2026-12-03</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-rc.1" rel="noopener">Downloads on GitHub</a></p><ul class="rel-zips" aria-label="Direct downloads"><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-rc.1/PolyendTracker_FF_2.0.0.zip" rel="noopener">Original Tracker<span>PolyendTracker_FF_2.0.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-rc.1/TrackerPlus_FF_2.0.0.zip" rel="noopener">Tracker+<span>TrackerPlus_FF_2.0.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-rc.1/TrackerMini_FF_2.0.0.zip" rel="noopener">Tracker Mini<span>TrackerMini_FF_2.0.0.zip</span></a></li></ul></div>
+  <div class="rel-body"><div class="prose short"><p>2.0.0 RC 1 is the release candidate for the final 2.0.0, for the original Tracker, the Tracker+ and the Tracker Mini.</p>
 <ul>
-<li>Capture keeps every note you play. Button 3 of the pattern editor writes them into the track on the steps you played them and one Undo takes it back.</li>
-<li>Tables give every sample instrument and synth part 16 rows of transpose, volume and FX.</li>
-<li>Tuning loads Scala files from <code>/Tunings</code> and sets the notes per period, the period size and the base pitch.</li>
-<li>The original Tracker gets stereo track pairs and records stereo takes from Line in, Radio and USB audio.</li>
-<li>Samples play in reverse or as an oscillator and Repitch fits a sample to a set number of steps.</li>
-<li>MIDI gets MPE out, MPE in on the Synth play page, Program Change in and nine more chords for the MIDI Chord FX.</li>
-<li>The Tracker+ and the Tracker Mini get the features of tracker-ff 1.4.0 and the new ones of this release, with the limits listed in the full notes. No fixed image for them has booted on real hardware yet, so back up your card first.</li>
+<li>A fault no longer freezes the unit. It mutes, restarts once and shows a notice on the next start.</li>
+<li>Synth Automation no longer crackles on the filter depths of the Tracker+ and the Mini.</li>
+<li>Delete a patch slot from the Synth screen. Patch FX and Random FX play only the slots that hold a patch.</li>
+<li>The Tracker+ and the Mini get the patch slot place, a wrapping Model list and the ST mark on stereo samples.</li>
+<li>Tuned note names, Oct keys in a tuning and the Parts delete popup behave on all three trackers.</li>
+<li>The original Tracker no longer stops when a plugin engine or a project load runs out of memory.</li>
+<li>No fixed image for the Tracker+ and the Tracker Mini has booted on real hardware yet, so back up your card first.</li>
 </ul>
-</div><details class="full" id="v2.0.0-beta.4-full"><summary>All changes in 2.0.0 beta 4</summary><div class="prose"><h3>Before you flash a Tracker+ or a Tracker Mini</h3>
+</div><details class="full" id="v2.0.0-rc.1-full"><summary>All changes in 2.0.0 RC 1</summary><div class="prose"><h3>Before you flash a Tracker+ or a Tracker Mini</h3>
 <ul>
-<li>The beta 1 images for the Tracker+ and the Tracker Mini could hang at 100 % after the update. Beta 2 fixed it and it stays fixed in this beta.</li>
+<li>The beta 1 images for the Tracker+ and the Tracker Mini could hang at 100 % after the update. Beta 2 fixed it and it stays fixed in this release candidate.</li>
 <li>The images pass every check the project has, including a start up check that flags the beta 1 images and passes the fixed ones and CE.</li>
 <li>No fixed image has booted on real hardware yet. The project has neither a Tracker+ nor a Tracker Mini to test on.</li>
 <li>Copy the whole card to your computer first and keep the CE 1.0.0 image for your model at hand.</li>
 <li>Please open an <a href="https://github.com/sbialy/tracker-ff/issues" rel="noopener">issue</a> either way. A boot that works is as useful as one that does not.</li>
 </ul>
-<h3>Changed since beta 3</h3>
+<h3>Changed since beta 4</h3>
+<ul>
+<li><strong>A fault restarts the unit (all three trackers).</strong> After a fault of the firmware or a hang the unit mutes the output and restarts once. A second fault within 60 seconds of that start leaves it halted and silent. A software watchdog restarts it when the main loop stops for 10 seconds or the audio interrupt hangs for half a second. The next start shows a notice once and keeps a short report on the card.</li>
+<li><strong>Tracker+ and Mini: no crackle from Synth Automation on the filter depths.</strong> The Env Amt and LFO Amt of the FAT, VAP and WTFM filter move in small steps now.</li>
+<li><strong>Delete a patch slot (all three trackers).</strong> Delete on the slot place of the Synth screen removes slot 1 to 15 after a confirm. Slot 0 stays.</li>
+<li><strong>Patch FX on an empty slot plays slot 0 (all three trackers).</strong> It no longer keeps the last patch.</li>
+<li><strong>Random FX next to a Patch FX plays only filled slots (all three trackers).</strong></li>
+<li><strong>The patch slot place (Tracker+ and Mini).</strong> The Synth screen shows the slot, the patch name and the Delete of a slot, as on the original Tracker.</li>
+<li><strong>Load cancel keeps the open slot (Tracker+ and Mini).</strong></li>
+<li><strong>The Model list wraps (Tracker+ and Mini).</strong></li>
+<li><strong>Shift + Left and Right, and the Morph target (Tracker+).</strong> They work as on the original Tracker. The Mini keeps Shift + Left and Right for the Morph target.</li>
+<li><strong>Tuning names (all three trackers).</strong> The pattern editor draws all four characters of a tuned note name and the Synth play page names a held key the same way.</li>
+<li><strong>Oct keys step one tuning period (all three trackers).</strong></li>
+<li><strong>ST mark on stereo samples (Tracker+ and Mini).</strong></li>
+<li><strong>V, m and FX bank marks in the horizontal pattern view (all three trackers).</strong></li>
+<li><strong>Synth Automation title (all three trackers).</strong> It shows the slot number and is no longer cut off.</li>
+<li><strong>Parts ask before Shift + Delete (all three trackers).</strong> The Parts Build page asks &quot;Delete Part N?&quot;.</li>
+<li><strong>Mini: note keyboard on Parts and Synth play.</strong> The labels no longer show through the keys.</li>
+<li><strong>Original Tracker: a failed allocation no longer stops the unit.</strong> A plugin engine, the patch editor lists, a project load or a recording save that runs out of memory falls back.</li>
+<li><strong>Long patch names (all three trackers).</strong> The Synth screen, the Load Patch list, the Bank columns and the slot delete popup show them whole.</li>
+<li><strong>More upstream fixes from tracker-ce.</strong> Shift + Insert jumps to the song start. The line out and the USB out are updated after the final mixer, about 2.9 ms less output latency. The next pattern starts loading about 200 ms early. On the Tracker+ and the Mini an undo in the Sample Editor brings back the right waveform and a USB audio host that sends no audio no longer mutes the line out in the In + Out mode.</li>
+</ul>
+<p>This list covers everything since 1.4.0, grouped by the beta that brought each change.</p>
+<h3 id="v2.0.0-beta.4">Beta 4</h3>
+
 <p>Most of this is for the Tracker+ and the Tracker Mini.</p>
 <ul>
 <li><strong>Tracker+ and Mini: no freeze in the engine list.</strong> Scrolling through the plugin engines no longer freezes the unit.</li>
@@ -46,49 +70,8 @@
 <li><strong>Original Tracker: no endless hang on a busy SD card.</strong> A write to a card that stays busy now fails instead of hanging the unit for good.</li>
 <li><strong>Tracker+ and Mini: fixed memory.</strong> Plugin engine parts, the patch editor lists, recording saves and project loads now run from fixed memory.</li>
 </ul>
-<h3>Tracker</h3>
-<ul>
-<li><strong>Tracker+ and Tracker Mini.</strong> Both get the features of tracker-ff 1.4.0 and the new ones of this release, with the limits under Known issues. The original Tracker gets stereo track pairs, the USB audio 8+3 mode and a USB drive mode of its own.</li>
-<li><strong>Capture.</strong> Every note you play is kept. Button 3 of the pattern editor writes what you played into the track you are on, on the steps you played it. One Undo takes it back. It is on by default on all three trackers.</li>
-<li><strong>Tables.</strong> Every sample instrument and synth part gets a Table page of 16 rows with a transpose, a volume and one FX. A note or the new <code>TBL</code> step FX starts a table and an FX picker sets the FX. On the Tracker+ and the Mini a part on a built-in engine takes the transpose up to 2 semitones and not the volume.</li>
-<li><strong>Stereo track pairs and stereo recording.</strong> New on the original Tracker. Linked track pairs play stereo samples as one voice. Line in, Radio and USB audio record stereo takes.</li>
-<li><strong>Reverse, Oscillator and Repitch for samples.</strong> Three new play modes and a <code>Repitch</code> row that fits the sample to a set number of steps.</li>
-<li><strong>MPE out.</strong> The MIDI instruments play through one MPE lower zone with every note on its own member channel.</li>
-<li><strong>MIDI Program Change in.</strong> A Program Change over USB or the MIDI In jack picks the bank slot of a synth part.</li>
-<li><strong>Nine more chords for the MIDI Chord FX.</strong> The table grows from 68 to 77 chords.</li>
-<li><strong>Tuning.</strong> The Project Settings page gets a Tuning group with notes per period, period size, base key and frequency and Scala files (<code>.scl</code>) from <code>/Tunings</code>. The Tracker+ and the Mini tune only synth parts on a plugin engine.</li>
-<li><strong>Shift + FX1 and Shift + FX2 select FX3 and FX4.</strong> With 4 FX Slots on, the two buttons go straight to FX3 or FX4 without the tap flip.</li>
-<li><strong>One Project Settings page.</strong> The nine project rows of Config &gt; Project Settings are on the File screen (F7) now, next to the other project rows.</li>
-<li><strong>Line in crackle at a slow tempo is fixed (original Tracker).</strong> An external synth on the Line in no longer crackles at a slow tempo. Its sound arrives 3 ms later. Reported by avemaria666.</li>
-</ul>
-<h3>Synth</h3>
-<ul>
-<li><strong>Part destinations for Synth Automation.</strong> A slot can drive the pan, gain, reverb send or delay send of its synth part.</li>
-<li><strong>MPE in on the Synth play page.</strong> Any MPE controller plays with a pitch bend and a pressure for each note and the slide on the Mod wheel macro.</li>
-<li><strong>New note action.</strong> A synth part gets a <code>New note</code> setting for what happens to the note a track still holds when the next one starts. It works on the original Tracker and for plugin engines on the Tracker+ and the Mini.</li>
-<li><strong>NNA step FX.</strong> A step FX that sets the New note action for the note on its step only.</li>
-</ul>
-<h3>Known issues</h3>
-<p>All of these are for the Tracker+ and the Tracker Mini. They are open in this beta.</p>
-<ul>
-<li><strong>Linked stereo pairs from the original Tracker.</strong> A project from the original Tracker with linked stereo pairs plays the even track&#39;s own notes.</li>
-<li><strong>Synth order list.</strong> The list holds 64 entries on the Tracker+ and the Tracker Mini and 256 on the original Tracker.</li>
-<li><strong>Mute does not save CPU.</strong> Muting the Delay or the Reverb in the Mixer silences it but the effect keeps running.</li>
-<li><strong>No note check for plugin engines.</strong> The original Tracker holds back a new plugin engine note when the audio load is too high. The Tracker+ and the Tracker Mini do not.</li>
-<li><strong>Built-in engine limits.</strong> A synth part on a built-in engine (ACD, FAT, VAP, WTFM, PERC, DIRT or CHIP) keeps Release for New note, stays in 12 notes, bends 2 semitones, ignores the Tape FX and MPE per note and has no Macro depth row. Plugin engines have those features except the Macro depth row.</li>
-</ul>
-</div></details></div>
-</section><section class="rel" id="v2.0.0-beta.3">
-  <div class="rel-rail"><h2>2.0.0 beta 3</h2><p class="relmeta"><time datetime="2026-11-29">2026-11-29</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-beta.3" rel="noopener">Downloads on GitHub</a></p></div>
-  <div class="rel-body"><div class="prose short"><p>Third beta of 2.0.0, mostly for the Tracker+ and the Tracker Mini.</p>
-<ul>
-<li>Synth Automation on the Tracker+ and the Mini drives any engine parameter, the macros M1 to M6 or a part destination.</li>
-<li>With the sequencer running, Capture writes each note on the step you played it and an empty pattern grows to hold the take.</li>
-<li>The note keyboard of the Mini sets Parts, captures a MIDI Chord and plays the Synth play page.</li>
-<li>Patch FX on the Tracker+ and the Mini switches the macros and automation of the slot too, so a song that relied on the old behaviour can sound different.</li>
-<li>No fixed Tracker+ or Tracker Mini image has booted on real hardware yet.</li>
-</ul>
-</div><details class="full" id="v2.0.0-beta.3-full"><summary>All changes in 2.0.0 beta 3</summary><div class="prose"><h3>Changed since beta 2</h3>
+<h3 id="v2.0.0-beta.3">Beta 3</h3>
+
 <p>Most of this is for the Tracker+ and the Tracker Mini.</p>
 <ul>
 <li><strong>Synth Automation takes every target (Tracker+ and Mini).</strong> A slot can drive any engine parameter, the macros M1 to M6 or a part destination and the patch saves it.</li>
@@ -103,26 +86,8 @@
 <li><strong>Plugin engines stay off in safe start (Tracker+ and Mini).</strong> Shift held at power on now leaves the synth parts with a plugin engine Missing.</li>
 <li><strong>Mono Sample Editor effects (Tracker+ and Mini).</strong> They now run once per channel on a stereo sample.</li>
 </ul>
-<h3>Known issues</h3>
-<p>Both are for the Tracker+ and the Tracker Mini.</p>
-<ul>
-<li><strong>Linked stereo pairs from the original Tracker.</strong> A project from the original Tracker with linked stereo pairs plays the even track&#39;s own notes.</li>
-<li><strong>Synth order list.</strong> The list holds 64 entries on the Tracker+ and the Tracker Mini and 256 on the original Tracker.</li>
-</ul>
-<p>The full 2.0.0 list is under <a href="#v2.0.0-beta.4">beta 4</a>.</p>
-</div></details></div>
-</section><section class="rel" id="v2.0.0-beta.2">
-  <div class="rel-rail"><h2>2.0.0 beta 2</h2><p class="relmeta"><time datetime="2026-11-26">2026-11-26</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-beta.2" rel="noopener">Downloads on GitHub</a></p></div>
-  <div class="rel-body"><div class="prose short"><p>Second beta of 2.0.0, with a fix for the Tracker+ and Tracker Mini images that could hang at 100 % after the update.</p>
-<ul>
-<li>Capture works with the sequencer stopped as well as running.</li>
-<li>The new <code>Q - NNA</code> step FX sets the New note action for the note on its step only.</li>
-<li>Shift + FX1 and Shift + FX2 go straight to FX3 and FX4.</li>
-<li>Plugin synth engines on the Tracker+ and the Mini follow the pitch bend and the project tuning.</li>
-<li>The nine project rows of Config &gt; Project Settings moved to the Project Settings page of the File screen (F7).</li>
-<li>No fixed Tracker+ or Tracker Mini image has booted on real hardware yet.</li>
-</ul>
-</div><details class="full" id="v2.0.0-beta.2-full"><summary>All changes in 2.0.0 beta 2</summary><div class="prose"><h3>Changed since beta 1</h3>
+<h3 id="v2.0.0-beta.2">Beta 2</h3>
+
 <ul>
 <li><strong>Capture works while stopped.</strong> Button 3 of the pattern editor writes the notes you played into the track with the sequencer stopped as well as running.</li>
 <li><strong>Stereo pairs show as L and R in the Mixer (original Tracker).</strong> A linked pair is drawn as two strips under one label with a left and a right meter. The pair has one volume and one mute.</li>
@@ -134,56 +99,41 @@
 <li><strong>Project Settings value column.</strong> The Stereo pairs row (original Tracker) and the Scale snap row no longer show the tuning text when a Scala file or a tuning is picked.</li>
 <li><strong>Tracker+ and Mini start up after the update.</strong> The beta 1 images could hang at 100 % after the update and only start again from the reset pinhole. The fixed images pass every check the project has, including a new start up check that flags the beta 1 images and passes the fixed ones and CE. No fixed image has booted on real hardware yet.</li>
 </ul>
-<p>The full 2.0.0 list is under <a href="#v2.0.0-beta.4">beta 4</a>.</p>
-</div></details></div>
-</section><section class="rel" id="v2.0.0-beta.1">
-  <div class="rel-rail"><h2>2.0.0 beta 1</h2><p class="relmeta"><time datetime="2026-11-25">2026-11-25</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-beta.1" rel="noopener">Downloads on GitHub</a></p></div>
-  <div class="rel-body"><div class="prose short"><p>First beta of 2.0.0 and the first tracker-ff build for the original Tracker, the Tracker+ and the Tracker Mini.</p>
+<h3 id="v2.0.0-beta.1">Beta 1</h3>
+
+<p>Beta 1 brought most of the list below. Beta 2, 3 and 4 added or changed some items and those are listed above under their own heading. The wording here is the current one.</p>
+<h4>Tracker</h4>
 <ul>
-<li>Capture keeps every note you play and button 3 of the pattern editor writes them into the track.</li>
-<li>Tables give every sample instrument and synth part 16 rows of transpose, volume and FX.</li>
-<li>Tuning loads Scala files from <code>/Tunings</code>.</li>
-<li>The original Tracker gets stereo track pairs and stereo recording.</li>
-<li>MPE out, MIDI Program Change in and nine more chords for the MIDI Chord FX.</li>
-<li>The Tracker+ and Tracker Mini images of this beta could hang at 100 % after the update. Beta 2 fixed it.</li>
-</ul>
-</div><details class="full" id="v2.0.0-beta.1-full"><summary>All changes in 2.0.0 beta 1</summary><div class="prose"><p>This is the list as beta 1 published it. Later betas changed some items.</p>
-<h3>Tracker</h3>
-<ul>
-<li><strong>Tracker+ and Tracker Mini.</strong> Beta 1 said both support everything of tracker-ff 1.4.0 and the new features of this release. Later betas list the limits. The original Tracker gets the stereo track pairs, the USB audio 8+3 mode and a USB drive mode of its own.</li>
-<li><strong>Capture.</strong> Every note you play is kept. Button 3 of the pattern editor writes what you played into the track you are on, with one Undo. It is on by default on all three trackers.</li>
-<li><strong>Tables.</strong> Every sample instrument and synth part gets a Table page of 16 rows with a transpose, a volume and one FX. A note or the new <code>TBL</code> step FX starts a table and an FX picker sets the FX.</li>
+<li><strong>Tracker+ and Tracker Mini.</strong> Both get the features of tracker-ff 1.4.0 and the new ones of this release, with the limits under Known issues. The original Tracker gets stereo track pairs, the USB audio 8+3 mode and a USB drive mode of its own.</li>
+<li><strong>Capture.</strong> Every note you play is kept. Button 3 of the pattern editor writes what you played into the track you are on, on the steps you played it. One Undo takes it back. It is on by default on all three trackers.</li>
+<li><strong>Tables.</strong> Every sample instrument and synth part gets a Table page of 16 rows with a transpose, a volume and one FX. A note or the new <code>TBL</code> step FX starts a table and an FX picker sets the FX. On the Tracker+ and the Mini a part on a built-in engine takes the transpose up to 2 semitones and not the volume.</li>
 <li><strong>Stereo track pairs and stereo recording.</strong> New on the original Tracker. Linked track pairs play stereo samples as one voice. Line in, Radio and USB audio record stereo takes.</li>
 <li><strong>Reverse, Oscillator and Repitch for samples.</strong> Three new play modes and a <code>Repitch</code> row that fits the sample to a set number of steps.</li>
 <li><strong>MPE out.</strong> The MIDI instruments play through one MPE lower zone with every note on its own member channel.</li>
 <li><strong>MIDI Program Change in.</strong> A Program Change over USB or the MIDI In jack picks the bank slot of a synth part.</li>
 <li><strong>Nine more chords for the MIDI Chord FX.</strong> The table grows from 68 to 77 chords.</li>
-<li><strong>Tuning.</strong> The Project Settings page gets a Tuning group with notes per period, period size, base key and frequency and Scala files (<code>.scl</code>) from <code>/Tunings</code>.</li>
-<li><strong>Line in crackle at a slow tempo is fixed (original Tracker).</strong> The sound of an external synth on the Line in could crackle or break up at a slow tempo, mostly after Stop then Play. It plays cleanly now. Reported by avemaria666.</li>
+<li><strong>Tuning.</strong> The Project Settings page gets a Tuning group with notes per period, period size, base key and frequency and Scala files (<code>.scl</code>) from <code>/Tunings</code>. The Tracker+ and the Mini tune only synth parts on a plugin engine.</li>
+<li><strong>Shift + FX1 and Shift + FX2 select FX3 and FX4.</strong> With 4 FX Slots on, the two buttons go straight to FX3 or FX4 without the tap flip.</li>
+<li><strong>One Project Settings page.</strong> The nine project rows of Config &gt; Project Settings are on the File screen (F7) now, next to the other project rows.</li>
+<li><strong>Line in crackle at a slow tempo is fixed (original Tracker).</strong> An external synth on the Line in no longer crackles at a slow tempo. Its sound arrives 3 ms later. Reported by Second Arrow.</li>
 </ul>
-<h3>Synth</h3>
+<h4>Synth</h4>
 <ul>
 <li><strong>Part destinations for Synth Automation.</strong> A slot can drive the pan, gain, reverb send or delay send of its synth part.</li>
 <li><strong>MPE in on the Synth play page.</strong> Any MPE controller plays with a pitch bend and a pressure for each note and the slide on the Mod wheel macro.</li>
-<li><strong>New note action (original Tracker).</strong> A synth part gets a <code>New note</code> setting for what happens to the note a track still holds when the next one starts.</li>
+<li><strong>New note action.</strong> A synth part gets a <code>New note</code> setting for what happens to the note a track still holds when the next one starts. It works on the original Tracker and for plugin engines on the Tracker+ and the Mini.</li>
+<li><strong>NNA step FX.</strong> A step FX that sets the New note action for the note on its step only.</li>
+<li><strong>Delete a patch slot.</strong> Delete on the slot place of the Synth screen removes slot 1 to 15 after a confirm, on all three trackers.</li>
+<li><strong>Patch FX and Random FX over the filled slots.</strong> A Patch FX step on an empty slot plays slot 0 and a Random FX next to a Patch FX rolls among the slots that hold a patch.</li>
 </ul>
-<p>The current 2.0.0 list is under <a href="#v2.0.0-beta.4">beta 4</a>.</p>
-</div></details></div>
-</section><section class="rel" id="v1.4.0-lnfx1">
-  <div class="rel-rail"><h2>1.4.0 line-in fix test 1</h2><p class="relmeta"><time datetime="2026-11-23">2026-11-23</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.4.0-lnfx1" rel="noopener">Downloads on GitHub</a></p></div>
-  <div class="rel-body"><div class="prose short"><p>A test build of 1.4.0 with one fix for Line in audio that breaks up at a slow tempo.</p>
+<h3>Known issues</h3>
+<p>All of these are for the Tracker+ and the Tracker Mini. They are open in this release candidate.</p>
 <ul>
-<li>Try it if you feed a synth into Line in and hear the audio break up at a slow tempo, mostly after Stop then Play.</li>
-<li>Nothing else is changed. To go back, flash 1.4.0 again the same way.</li>
-</ul>
-</div><details class="full" id="v1.4.0-lnfx1-full"><summary>All changes in 1.4.0 line-in fix test 1</summary><div class="prose"><h3>Fixed</h3>
-<ul>
-<li><strong>Line in crunch at a low tempo.</strong> This is the one change against 1.4.0.</li>
-</ul>
-<h3>Testing</h3>
-<ul>
-<li>The zip carries the matching MOD and IT file. Unzip it onto the card before you flash.</li>
-<li>Please report whether the crunch is gone and at what tempo. A short clip helps.</li>
+<li><strong>Linked stereo pairs from the original Tracker.</strong> A project from the original Tracker with linked stereo pairs plays the even track&#39;s own notes.</li>
+<li><strong>Synth order list.</strong> The list holds 64 entries on the Tracker+ and the Tracker Mini and 256 on the original Tracker.</li>
+<li><strong>Mute does not save CPU.</strong> Muting the Delay or the Reverb in the Mixer silences it but the effect keeps running.</li>
+<li><strong>No note check for plugin engines.</strong> The original Tracker holds back a new plugin engine note when the audio load is too high. The Tracker+ and the Tracker Mini do not.</li>
+<li><strong>Built-in engine limits.</strong> A synth part on a built-in engine (ACD, FAT, VAP, WTFM, PERC, DIRT or CHIP) keeps Release for New note, stays in 12 notes, bends 2 semitones, ignores the Tape FX and MPE per note and has no Macro depth row. Plugin engines have those features except the Macro depth row.</li>
 </ul>
 </div></details></div>
 </section><section class="rel" id="v1.4.0">
@@ -633,7 +583,7 @@
 </main>
 <footer class="foot">
   <div class="wrap foot-in">
-    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-beta.4/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-beta.4/NOTICE.md">NOTICE.md</a>.</p>
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-rc.1/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-rc.1/NOTICE.md">NOTICE.md</a>.</p>
     <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
     <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
   </div>
