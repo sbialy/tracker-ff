@@ -70,6 +70,41 @@ static inline __attribute__((always_inline)) void readPingPong(const int16_t* in
     }
 }
 
+// The loop modes never read past Loop End. loopEnd is the first frame after the loop, so the right neighbour of its last frame is not in[loopEnd]
+// (the first frame after the loop, a spike at the seam whenever the two differ): the loop forward ones take the first frame of the loop (the
+// playhead goes there next), the ping pong ones the frame itself (the playhead turns round there, dif 0)
+static inline __attribute__((always_inline)) void readLoopForward(const int16_t* in,
+                                                                  int32_t idx,
+                                                                  int32_t loopStart,
+                                                                  int32_t loopEnd,
+                                                                  uint32_t interpolationCondition,
+                                                                  int16_t& cur,
+                                                                  int32_t& dif)
+{
+    readForward(in, idx, interpolationCondition, cur, dif);
+    if (!interpolationCondition && idx + 1 == loopEnd)
+        dif = (int32_t)in[loopStart] - cur;
+}
+
+// the neighbour index of idx for the ping pong style loops (offset +1 right, -1 left): the frame itself where the right one would be Loop End
+static inline __attribute__((always_inline)) int32_t seamNeighbour(int32_t idx, int32_t offset, int32_t loopEnd)
+{
+    return (offset > 0 && idx + 1 == loopEnd) ? idx : idx + offset;
+}
+
+static inline __attribute__((always_inline)) void readLoopPingPong(const int16_t* in,
+                                                                   int32_t idx,
+                                                                   int32_t interpOffset,
+                                                                   int32_t loopEnd,
+                                                                   uint32_t interpolationCondition,
+                                                                   int16_t& cur,
+                                                                   int32_t& dif)
+{
+    readPingPong(in, idx, interpOffset, interpolationCondition, cur, dif);
+    if (interpOffset > 0 && idx + 1 == loopEnd)
+        dif = 0;
+}
+
 // One block of single shot, forward, not streamed and without glide: out[0..blockSamples) from the playhead. The state is in the
 // arguments (the class keeps it in members, the caller copies it into locals and back). Same results as the one loop it replaced:
 //  - integer pitch (no fraction, now or ever in the block): the interpolation term is ((0 >> 2) * dif) >> 14 = 0, so one read per sample

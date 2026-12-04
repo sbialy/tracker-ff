@@ -4,6 +4,9 @@
 #include "fsl_gpio.h"
 #include "fsl_i2c.h"
 #include "fsl_port.h"
+#include "HwHealth.h"
+#include "I2cBusRecovery.h"
+#include "wiring.h"
 
 i2c_master_handle_t handleI2c0;
 i2c_master_handle_t handleI2c2;
@@ -21,6 +24,62 @@ static void I2c_callback(I2C_Type* /*base*/,
         ((I2cBusControllerImplBase*)userData)->completionFlag = true;
     }
 }
+
+
+// Bus recovery on the two MK66 pins of a controller (I2cBusRecovery.h): the pins go to GPIO and are driven open drain style (output
+// register 0, the direction bit switches between "pull low" and "let go"), so the external pull ups and a stretching slave decide the
+// high level. The pins are given back to the controller (alt 2 or 5, open drain) before the function returns.
+namespace
+{
+struct GpioBusIo
+{
+    GPIO_Type* sclGpio;
+    uint32_t sclMask;
+    GPIO_Type* sdaGpio;
+    uint32_t sdaMask;
+    void sclLow() { sclGpio->PDDR |= sclMask; }
+    void sclRelease() { sclGpio->PDDR &= ~sclMask; }
+    void sdaLow() { sdaGpio->PDDR |= sdaMask; }
+    void sdaRelease() { sdaGpio->PDDR &= ~sdaMask; }
+    bool sclRead() { return (sclGpio->PDIR & sclMask) != 0; }
+    bool sdaRead() { return (sdaGpio->PDIR & sdaMask) != 0; }
+    void delayHalf() { delayMicroseconds(5); } // 100 kHz class clock, slower than the 400 kHz the controller runs
+};
+
+bool recoverBus(PORT_Type* sclPort, GPIO_Type* sclGpio, uint32_t sclPin, PORT_Type* sdaPort, GPIO_Type* sdaGpio, uint32_t sdaPin,
+                port_mux_t muxAlt)
+{
+    const port_pin_config_t gpioPin = { kPORT_PullDisable,          kPORT_FastSlewRate,
+                                        kPORT_PassiveFilterDisable, kPORT_OpenDrainDisable,
+                                        kPORT_LowDriveStrength,     kPORT_MuxAsGpio,
+                                        kPORT_UnlockRegister };
+    const port_pin_config_t i2cPin = { kPORT_PullDisable,          kPORT_SlowSlewRate,
+                                       kPORT_PassiveFilterDisable, kPORT_OpenDrainEnable,
+                                       kPORT_HighDriveStrength,    muxAlt,
+                                       kPORT_UnlockRegister };
+    GpioBusIo io = { sclGpio, 1u << sclPin, sdaGpio, 1u << sdaPin };
+    // output register low, direction input = released
+    sclGpio->PCOR = io.sclMask;
+    sdaGpio->PCOR = io.sdaMask;
+    sclGpio->PDDR &= ~io.sclMask;
+    sdaGpio->PDDR &= ~io.sdaMask;
+    PORT_SetPinConfig(sclPort, sclPin, &gpioPin);
+    PORT_SetPinConfig(sdaPort, sdaPin, &gpioPin);
+
+    const I2cRecoveryResult r = i2cBusRecover(io);
+
+    PORT_SetPinConfig(sclPort, sclPin, &i2cPin);
+    PORT_SetPinConfig(sdaPort, sdaPin, &i2cPin);
+
+    HwHealth& h = hwHealth();
+    h.i2cUnblock = h.i2cUnblock + 1;
+    if (!r.sdaReleased)
+    {
+        h.i2cStuck = h.i2cStuck + 1;
+    }
+    return r.sdaReleased;
+}
+} // namespace
 
 void I2cBusControllerImplBase::setTimeout(uint32_t timeoutUs)
 {
@@ -230,26 +289,9 @@ void I2cBusControllerImpl0::init()
       (I2C_Type*)baseAddr, (i2c_master_handle_t*)handle, I2c_callback, this);
 }
 
-void I2cBusControllerImpl0::unblockBus()
+bool I2cBusControllerImpl0::unblockBus()
 {
-    int kForcedEdgesCount = 16;
-    const port_pin_config_t scl_config = { kPORT_PullDisable,          kPORT_FastSlewRate,
-                                           kPORT_PassiveFilterDisable, kPORT_OpenDrainDisable,
-                                           kPORT_LowDriveStrength,     kPORT_MuxAsGpio,
-                                           kPORT_UnlockRegister };
-
-    PORT_SetPinConfig(PORTD, 8U, &scl_config);
-
-    gpio_pin_config_t gpio_config;
-    gpio_config.pinDirection = kGPIO_DigitalOutput;
-    gpio_config.outputLogic = 0;
-
-    GPIO_PinInit(GPIOD, 8, &gpio_config);
-
-    for (int bit = 0; bit < kForcedEdgesCount; bit++)
-    {
-        GPIO_PinWrite(GPIOD, 8, bit & 1);
-    }
+    return recoverBus(PORTD, GPIOD, 8, PORTD, GPIOD, 9, kPORT_MuxAlt2);
 }
 
 void I2cBusControllerImpl2::init()
@@ -287,24 +329,11 @@ void I2cBusControllerImpl2::init()
       (I2C_Type*)baseAddr, (i2c_master_handle_t*)handle, I2c_callback, this);
 }
 
-void I2cBusControllerImpl2::unblockBus()
+bool I2cBusControllerImpl2::unblockBus()
 {
-    int kForcedEdgesCount = 16;
-    const port_pin_config_t scl_config = { kPORT_PullDisable,          kPORT_FastSlewRate,
-                                           kPORT_PassiveFilterDisable, kPORT_OpenDrainDisable,
-                                           kPORT_LowDriveStrength,     kPORT_MuxAsGpio,
-                                           kPORT_UnlockRegister };
-
-    PORT_SetPinConfig(PORTA, 12U, &scl_config);
-
-    gpio_pin_config_t gpio_config;
-    gpio_config.pinDirection = kGPIO_DigitalOutput;
-    gpio_config.outputLogic = 0;
-
-    GPIO_PinInit(GPIOA, 12, &gpio_config);
-
-    for (int bit = 0; bit < kForcedEdgesCount; bit++)
-    {
-        GPIO_PinWrite(GPIOA, 12, bit & 1);
-    }
+#ifndef TRACKER_MINI
+    return recoverBus(PORTA, GPIOA, 12, PORTA, GPIOA, 13, kPORT_MuxAlt5);
+#else
+    return recoverBus(PORTA, GPIOA, 14, PORTA, GPIOA, 13, kPORT_MuxAlt5);
+#endif
 }

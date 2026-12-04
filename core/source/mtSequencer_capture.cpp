@@ -1,266 +1,303 @@
-// Capture (Ableton Move style, tracker-ff, phase 1: the transport runs). See ref/capture-feature.md.
-// The green mode of the pattern editor keeps what is played (pads and MIDI in) in a ring of 512 events. The under-screen button 3 writes
-// the events of the last pass of the pattern into the stock Copy/Paste buffer (copyPastePattern and Sequencer::copySelection, what Copy writes
-// and Shift + Copy pastes) as a block on the cursor track (the armed one when exactly one is armed), with the rules of the stock live record:
-// the record options (quantise, micro timing, velocity), the chord matcher and the record join windows. The pattern itself is not touched.
-#include "core/interface.h"
-#include "core/interfaceDefs.h"
-#include "core/interfacePopups.h"
+// Capture, the image's half (ref/capture-move-redesign.md, mtCapture.h): the ring in SDRAM, the tap that writes one event per played note,
+// and the forwarders of the take logic (mtSequencer_captureMod.cpp). In the release image (FEATURE_CAPTURE_MODULE) the take logic is the Capture
+// tenant of /Plugins/Ext/extras.plg: it is loaded with the bundle a few seconds after start (or by the first MOD/IT use, or a Capture press), the
+// indicator stays hidden while it is not loaded, and the tap keeps filling the ring meanwhile.
 #include "interruptsControl.h"
+#include "mtAudioEngine.h"
 #include "mtCapture.h"
-#include "mtChord.h"
-#include "mtRoll.h"
 #include "mtSequencer.h"
 #include "mtStructs.h"
-#include "patternEditor/patternEditor.h"
+#include "TrackerImpl.h"
+#ifdef FEATURE_CAPTURE_MODULE
+#include "core/interfacePopups.h"
+#include "ext_hooks.h"
+#endif
 
 #include <cr_section_macros.h>
-#include <stdio.h>
-#include <string.h>
 
 bool captureFeatureOn = false;
-uint8_t captureIdleSec = kCaptureIdleDefault;
-
-extern Sequencer::strPattern copyPastePattern; // mtSequencer_patternEdit.cpp: the stock Copy/Paste buffer (SDRAM, emptied at boot only)
+__NOINIT(EXTERNAL_RAM) CaptureScratch captureScratch;
+// SDRAM, no static constructor (a plain struct of integers: nothing runs at start, the sequence number below says what is valid)
+__NOINIT(EXTERNAL_RAM) CaptureEvent captureRing[kCaptureRing];
+volatile uint32_t captureSeq = 0; // events ever written: the next one goes to captureSeq % kCaptureRing
 
 namespace
 {
-constexpr uint16_t kNone = 0xFFFF;
 
-// SDRAM, no static constructor (a plain struct of integers: nothing runs at start, the head and count below say what is valid)
-__NOINIT(EXTERNAL_RAM) CaptureEvent s_ring[kCaptureRing];
-// the commit scratch: for every event the index of the note off that ends it, and the open note on of each note
-struct CaptureScratch
-{
-    uint16_t off[kCaptureRing];
-    uint16_t open[128];
-};
-__NOINIT(EXTERNAL_RAM) CaptureScratch s_scratch;
-
-volatile uint16_t s_head = 0;  // the next slot to write
-volatile uint16_t s_count = 0; // valid events, at most kCaptureRing
-volatile uint32_t s_lastTapUs = 0; // seqClockUs of the newest event (SRAM, so the idle test does not read the ring)
-
-// The popup keeps the pointers of its lines (InterfacePopups::show), so the text lives here
-char s_popTitle[24];
-char s_popLine[40];
+#ifdef FEATURE_CAPTURE_MODULE
+uint8_t s_ticks;   // indicator ticks since start, up to the load try
+bool s_tried;
+uint32_t call(uint32_t op) { return ext_hooks.capture ? ext_hooks.capture(op) : 0; }
+#else
+uint32_t call(uint32_t op) { return Sequencer::captureOp(op); }
+#endif
 } // namespace
 
 uint16_t captureRingCount()
 {
-    return s_count;
+    return uint16_t(call(CAPTURE_OP_COUNT));
 }
 
 bool captureRingGet(uint16_t back, CaptureEvent* out)
 {
-    if (back >= s_count)
+    if (back >= captureRingCount())
     {
         return false;
     }
-    *out = s_ring[uint16_t(s_head + kCaptureRing - 1u - back) & (kCaptureRing - 1u)];
+    *out = captureRingAt(captureSeq - 1u - back);
     return true;
 }
 
 void captureRingClear()
 {
-    DISABLE_AUDIO_INTERRUPTS();
-    s_count = 0;
-    ENABLE_AUDIO_INTERRUPTS();
+    call(CAPTURE_OP_END);
 }
 
-// The one funnel (handleNoteOn / handleNoteOff, before the selection test): the pattern editor in the green mode, not recording, not an
-// instrument pick. Pads come from the main loop, which the audio callback can preempt, so their push (and the read of the player position) is
-// guarded. MIDI in runs inside the audio callback itself and needs no guard.
-void Sequencer::captureTap(uint8_t channel, uint8_t note, uint8_t velocity, bool on, int16_t source)
+// The one funnel for every played note: Sequencer::handleNoteOn / handleNoteOff for the pads (main loop, which the audio callback can preempt,
+// so the push is guarded), mtMidi.cpp for every MIDI path (inside the audio callback itself, no guard needed). Four word stores to SDRAM.
+void Sequencer::captureTap(uint8_t note, uint8_t velocity, bool on, uint8_t src)
 {
-    if (channel == GRID_INSIDE_PATTERN_INSTRUMENT || note > 127 || isRec() || isEditMode() || !mtInterface.isPatternScreenActive())
+    if (!captureFeatureOn || note > 127)
     {
         return;
     }
-    const bool pad = source < 100;
+    const bool pad = (src & 7u) == kCapSrcPad;
     if (pad)
     {
         DISABLE_AUDIO_INTERRUPTS();
     }
-    // the 12 byte event as three words (little endian, the field order of CaptureEvent): every SDRAM access costs about 17 cycles, byte
-    // stores would be eight of them
+    // the 16 byte event as four words (little endian, the field order of CaptureEvent): every SDRAM access costs about 17 cycles
     typedef uint32_t __attribute__((may_alias)) word_t;
-    word_t* const d = reinterpret_cast<word_t*>(&s_ring[s_head]);
-    const uint32_t w[3] = {
-        seqClockUs,
-        uint32_t(note) | (uint32_t((velocity & 0x7F) | (on ? kCapOn : 0)) << 8) | (uint32_t(uint8_t(player.globalPos)) << 16) |
-          (uint32_t(uint8_t(player.uStep)) << 24),
-        uint32_t(mtProject.values.lastUsedInstrument) | (uint32_t(mtProject.values.actualPattern) << 8) |
-          (uint32_t((pad ? kCapFlagPads : 0) | (isPlay() ? kCapFlagRunning : 0)) << 16),
-    };
-    d[0] = w[0];
-    d[1] = w[1];
-    d[2] = w[2];
-    s_head = uint16_t((s_head + 1u) & (kCaptureRing - 1u));
-    s_lastTapUs = seqClockUs;
-    if (s_count < kCaptureRing)
-    {
-        s_count = uint16_t(s_count + 1u);
-    }
+    const uint32_t n = captureSeq;
+    word_t* const d = reinterpret_cast<word_t*>(&captureRing[n & (kCaptureRing - 1u)]);
+    d[0] = seqClockUs;
+    d[1] = uint32_t(note) | (uint32_t((velocity & 0x7F) | (on ? kCapOn : 0)) << 8) | (uint32_t(src) << 16) |
+           (uint32_t(mtProject.values.lastUsedInstrument) << 24);
+    d[2] = uint32_t(mtProject.values.actualPattern) | (uint32_t(uint8_t(player.globalPos)) << 8) | (uint32_t(uint8_t(player.uStep)) << 16) |
+           (uint32_t((isPlay() ? kCapFlagRunning : 0) | (isRec() ? kCapFlagRec : 0)) << 24);
+    d[3] = n & 0xFFFFu;
+    captureSeq = n + 1u;
     if (pad)
     {
         ENABLE_AUDIO_INTERRUPTS();
     }
 }
 
-// The track the block starts on (the only armed one, else the cursor track: a Paste puts it on the track of its own cursor) and the length
-// of one pass of it at the tempo now, the window of a capture.
-bool Sequencer::captureWindow(int& track, uint32_t& passUs)
-{
-    track = getSingleArmedTrack();
-    if (track < 0)
-    {
-        track = getActualTrack();
-    }
-    if (track < 0 || track >= kAllTracks)
-    {
-        return false;
-    }
-    passUs = uint32_t(float(getTrackLastStep(currentPattern, track) + 1) * getStepPeriodMs() * 1000.0f);
-    return true;
-}
-
-// Main loop, every 60 ms (Interface::commonThingsUpdate, so on every screen). The idle time empties the ring (an old phrase is not what a
-// Capture should take) and the return value is the state of the title bar indicator. "Ready": transport running, a usable note on of this
-// pattern inside the window of one pass. The scan runs from the newest event and stops at the first one outside the window, so the usual
-// cases (nothing played, or only old notes) read one event. Nothing is redrawn here, the title bar redraws only when the state changes.
+// Main loop, every 60 ms (Interface::commonThingsUpdate, so on every screen).
 uint8_t Sequencer::captureIndicator()
 {
     if (!captureFeatureOn)
     {
         return kCapIndHidden;
     }
-    uint16_t head, count;
-    uint32_t last;
-    DISABLE_AUDIO_INTERRUPTS();
-    head = s_head;
-    count = s_count;
-    last = s_lastTapUs;
-    ENABLE_AUDIO_INTERRUPTS();
-    if (count == 0)
+#ifdef FEATURE_CAPTURE_MODULE
+    // the bundle loads once the plugin host's key window is over (about 4.8 s after start): the image id and the card read are a stall of
+    // the main loop that should not land on the first played note. A missing or refused file is tried again by a Capture press only.
+    if (!ext_hooks.capture && !s_tried && ++s_ticks >= 80)
     {
-        return kCapIndEmpty;
+        s_tried = true;
+        ext_modit_check(nullptr, nullptr);
     }
-    const uint32_t now = seqClockUs;
-    if (now - last > uint32_t(captureIdleSec) * 1000000u)
-    {
-        captureRingClear();
-        return kCapIndEmpty;
-    }
-    int track;
-    uint32_t passUs;
-    if (!isPlay() || isRec() || player.preRecMetronomeActive || !captureWindow(track, passUs))
-    {
-        return kCapIndStale;
-    }
-    const uint8_t pattern = mtProject.values.actualPattern;
-    if (count > kCaptureReadMax)
-    {
-        count = kCaptureReadMax;
-    }
-    for (uint16_t back = 0; back < count; back++)
-    {
-        const CaptureEvent& e = s_ring[uint16_t(head + kCaptureRing - 1u - back) & (kCaptureRing - 1u)];
-        if (now - e.tUs > passUs)
-        {
-            break;
-        }
-        if ((e.vel & kCapOn) && e.pattern == pattern && (e.flags & kCapFlagRunning) != 0 && e.note <= 127)
-        {
-            return kCapIndReady;
-        }
-    }
-    return kCapIndStale;
+#endif
+    return uint8_t(call(CAPTURE_OP_TICK));
 }
 
-// The long press of button 3: nothing is captured, the ring is emptied and the indicator goes hollow at the next tick.
 void Sequencer::captureClear()
 {
-    if (!captureFeatureOn)
+    if (captureFeatureOn)
     {
-        return;
+        call(CAPTURE_OP_CLEAR);
     }
-    captureRingClear();
-    mtPopups.show(0, "Capture cleared");
 }
 
-// The button: the events of the last pass of the pattern become the content of the copy buffer. Main loop.
-void Sequencer::captureCommit()
+// Main loop, before the USB drive mode lends the card (Interface::handleFileTransferMode): the take file writer (extras.plg) writes what waits
+void Sequencer::captureFlushNow()
+{
+    if (captureFeatureOn)
+    {
+        call(CAPTURE_OP_FLUSHNOW);
+    }
+}
+
+#ifdef FEATURE_CAPTURE_MODULE
+// Image functions only the take logic calls (extras.plg): referenced here so --gc-sections keeps them (ext_module.cpp keepForModule takes the
+// address of this function), never called
+void Sequencer::captureKeep()
+{
+    static volatile uint8_t sink;
+    sink = sequencer.recVelocity();
+}
+#endif
+
+bool Sequencer::captureCommit()
 {
     if (!captureFeatureOn)
     {
-        return;
+        return false;
     }
-    if (isRec())
+#ifdef FEATURE_CAPTURE_MODULE
+    const char* line1 = nullptr;
+    const char* line2 = nullptr;
+    int st = 0;
+    if (!ext_hooks.capture && ((st = ext_modit_check(&line1, &line2)) != 0 || !ext_hooks.capture))
     {
-        mtPopups.show(0, "Stop recording first");
-        return;
-    }
-    if (!isPlay() || player.preRecMetronomeActive)
-    {
-        mtPopups.show(0, "Capture needs playback", "start the pattern first");
-        return;
-    }
-
-    uint16_t head, count;
-    DISABLE_AUDIO_INTERRUPTS();
-    head = s_head;
-    count = s_count;
-    ENABLE_AUDIO_INTERRUPTS();
-    if (count && seqClockUs - s_lastTapUs > uint32_t(captureIdleSec) * 1000000u)
-    {   // the idle time ran out since the last tick of the indicator
-        captureRingClear();
-        count = 0;
-    }
-    if (count > kCaptureReadMax)
-    {
-        count = kCaptureReadMax;
-    }
-
-    int track;
-    uint32_t passUs; // one pass at the tempo now
-    if (!captureWindow(track, passUs))
-    {
-        return;
-    }
-    const uint8_t len = uint8_t(getTrackLastStep(currentPattern, track) + 1);
-    const uint8_t pattern = mtProject.values.actualPattern;
-    const uint32_t now = seqClockUs;
-    const bool quant = !recMicrotiming();
-    const bool withVelocity = recVelocity() != 0;
-
-    // j counts from the oldest event the reader may see (0) to the newest (count - 1)
-    const auto ev = [&](uint16_t j) -> const CaptureEvent&
-    { return s_ring[uint16_t(head + kCaptureRing - count + j) & (kCaptureRing - 1u)]; };
-    const auto usable = [&](const CaptureEvent& e) { return e.pattern == pattern && (e.flags & kCapFlagRunning) != 0; };
-
-    // the window: events younger than one pass
-    uint16_t w0 = count;
-    while (w0 > 0 && now - ev(uint16_t(w0 - 1u)).tUs <= passUs)
-    {
-        w0--;
-    }
-
-    // every note on gets the index of the note off that ends it (kNone: still held, or the off is older than the window)
-    uint16_t* const off = s_scratch.off;
-    uint16_t* const open = s_scratch.open;
-    memset(open, 0xFF, sizeof(s_scratch.open));
-    uint16_t onsets = 0;
-    for (uint16_t j = w0; j < count; j++)
-    {
-        const CaptureEvent& e = ev(j);
-        off[j] = kNone;
-        if (!usable(e) || e.note > 127)
+        if (st == 1)   // ext::ModitState::kMissing: the loader's text names MOD/IT, a Capture press names Capture
         {
-            continue;
+            mtPopups.show(0, "Capture needs extras.plg", "Copy it to Plugins/Ext");
         }
+        else if (line2)
+        {
+            mtPopups.show(0, line1, line2);
+        }
+        else
+        {
+            mtPopups.show(0, line1 ? line1 : "Capture needs extras.plg");
+        }
+        return false;
+    }
+#endif
+    return call(CAPTURE_OP_COMMIT) == 1;
+}
+
+// ---- the spill (mtCapture.h capspill): the new patterns of a press longer than the pattern, the song slots they take and the one Undo
+#include "fileManager.h"
+#include "fileManagerDefs.h"
+#include "core/interfacePopups.h"
+#include "fx34_io.h"
+#include "ff_config.h"
+#ifdef FEATURE_PARTS
+#include "parts.h"
+#endif
+#include <stdio.h>
+#include <string.h>
+
+extern Sequencer::strPattern songTrackCopy[2]; // fileManagerSong.cpp: main loop scratch of the Song screen (it has its extra FX set)
+
+namespace capspill
+{
+namespace
+{
+// The group of the last spill: the Undo slot of the first pattern's snapshot (kNoSlot: that snapshot is gone, the block stays), the song slot of
+// that pattern, the song length after the press and the new patterns (the block), in song order. SRAM (zero at start, like the Undo ring's
+// counters it belongs to)
+constexpr uint8_t kNoSlot = 0xFF;
+// The other patterns of the song the press wrote into (the take was played over them): the number and the slot of the song Undo ring that holds
+// the file the press found. Pending until land() puts them into the group.
+struct Other
+{
+    uint8_t number;
+    uint8_t slot;
+};
+struct Group
+{
+    uint8_t slot;
+    uint8_t pos;
+    uint8_t len;
+    uint8_t n;     // new patterns, 0: none
+    uint8_t m;     // other patterns written, 0: none (n and m 0: no group)
+    Other other[kMaxOthers];
+    uint8_t number[kMaxPatterns - 1];
+} s_group;
+uint8_t s_lastSlot;
+Other s_pend[kMaxOthers];
+uint8_t s_pendN;
+
+// Pacing of the spill's file writes. A press writes up to 15 pattern files in the main loop, which also refills the sample streams: while it
+// writes, the streamed voices drain their rings (371 ms) and drop out. With a loaded audio ISR each pass (compute + write) takes much longer
+// (about 85 to 130 ms with 8 streamed voices, 29 ms without), so after a pass that took longer than kPaceOverMs the main loop serves the streams for as
+// long as that pass took (at most kPaceMaxMs) before the next file. A project with no streams never reaches the threshold, nothing is added.
+constexpr uint32_t kPaceOverMs = 45;
+constexpr uint32_t kPaceMaxMs = 400;
+uint32_t s_mark; // tickMs() when the last pass ended
+uint32_t tickMs() { return uint32_t(TrackerImpl::getInstance()->getPlatform()->getTimer()->millis()); }
+
+uint8_t songLength()
+{
+    uint8_t n = 0;
+    while (n < SONG_MAX && mtProject.song.playlist[n]) n++;
+    return n;
+}
+
+// the block of the last spill is still in the song after its pattern (the song was not edited since)
+bool intact()
+{
+    const Group& g = s_group;
+    const uint8_t* const pl = mtProject.song.playlist;
+    bool ok = g.n && songLength() == g.len;
+    for (uint8_t k = 0; k < g.n && ok; k++) ok = pl[g.pos + 1 + k] == g.number[k];
+    return ok;
+}
+
+// the size of the block when it follows the pattern on screen (a press on the same pattern reuses it), else 0
+uint8_t block()
+{
+    return intact() && sequencer.findSlotWithPattern() == s_group.pos ? s_group.n : 0;
+}
+
+// a press may change more than the pattern on screen: no Part plays (no Undo snapshot to tie to) and Performance does not mix tracks
+bool allowed()
+{
+#ifdef FEATURE_PARTS
+    if (parts::playing()) return false;
+#endif
+    return !sequencer.isPerformanceImageMixed();
+}
+
+bool s_running; // scan(): the first note of the take was played with the transport running (read by grow(), the extras ABI keeps both signatures)
+
+bool taken(uint8_t c)
+{
+#ifdef FEATURE_PARTS
+    return parts::patternTaken(c);
+#else
+    if (mtProject.values.allPatternsBitmask[c - 1] || mtProject.values.allPatternsBitmaskMidi[c - 1] || c == mtProject.values.actualPattern) return true;
+    for (uint8_t s = 0; s < SONG_MAX && mtProject.song.playlist[s]; s++)
+        if (mtProject.song.playlist[s] == c) return true;
+    return false;
+#endif
+}
+} // namespace
+
+#ifdef UI_SHOT_HOST
+bool paceAlways; // the host test: every pass counts as a slow one (capture_sim.sh counts them), the wait itself is as long as the pass took
+uint16_t pacedPasses;
+bool growOff; // the host test: the pattern never doubles (the spill rows of capture_sim.sh keep their 32 step patterns)
+#endif
+
+uint8_t freePatterns(uint8_t want, uint8_t* number)
+{
+    s_pendN = 0; // a new press: nothing written into other patterns yet
+    s_mark = tickMs(); // also when no spill follows: the passes into other patterns are paced from here, not from an older press
+    if (!allowed() || sequencer.findSlotWithPattern() < 0) return 0;
+    const uint8_t room = uint8_t(SONG_MAX - songLength());
+    // a second press on the same pattern writes the same block again (pattern numbers and song slots stay, one more slot or less is no matter)
+    const uint8_t old = block();
+    memcpy(number, s_group.number, old);
+    want = want < room + old ? want : uint8_t(room + old);
+    want = want > old ? want : old;
+    uint8_t n = old;
+    for (int c = PATTERN_INDEX_MIN; c <= PATTERN_INDEX_MAX && n < want; c++)
+        if (!taken(uint8_t(c))) number[n++] = uint8_t(c);
+    return n;
+}
+
+uint16_t scan(uint32_t first, uint16_t count, uint8_t cur, uint8_t* other, uint8_t* nOther, bool* playedHere, uint16_t* left)
+{
+    uint16_t* const off = captureScratch.off;
+    uint16_t* const open = captureScratch.open;
+    uint16_t* const ref = captureScratch.ref;
+    constexpr uint16_t kNone = 0xFFFF;
+    memset(open, 0xFF, sizeof(captureScratch.open));
+    uint16_t onsets = 0;
+    for (uint16_t j = 0; j < count; j++)
+    {
+        const CaptureEvent& e = captureRingAt(first + j);
+        off[j] = kNone;
+        ref[j] = kNone;
+        if (e.note > 127) continue;
         if (e.vel & kCapOn)
         {
+            if (!onsets) s_running = (e.flags & kCapFlagRunning) != 0; // the first note decides: played with the transport running or stopped
             open[e.note] = j;
             onsets++;
         }
@@ -270,239 +307,210 @@ void Sequencer::captureCommit()
             open[e.note] = kNone;
         }
     }
-    if (!onsets)
+    const auto keyOf = [&](const CaptureEvent& e) -> uint8_t { return (e.flags & kCapFlagRunning) ? e.pattern : cur; };
+    bool here = false;
+    for (uint16_t j = 0; j < count; j++)
     {
-        mtPopups.show(0, "Nothing to capture", "play, then press Capture");
-        return;
+        const CaptureEvent& e = captureRingAt(first + j);
+        here = here || ((e.vel & kCapOn) && e.note <= 127 && keyOf(e) == cur);
     }
-
-    // the buffer: a copy of the pattern as the stock Copy makes it (so a whole pattern Paste keeps length and the other tracks), the block
-    // (one pass, the start track and for a sample chord the sample tracks behind it) emptied, the notes go in below
-    copyPastePattern = *currentPattern;
-    strPattern* const pat = &copyPastePattern;
-    const auto wipe = [&](strPattern::strTrack::strStep& st)
+    *playedHere = here;
+    uint16_t runRef = kNone;
+    uint8_t runKey = 0;
+    *nOther = 0;
+    *left = 0;
+    for (uint16_t j = 0; j < count; j++)
     {
-        clearStep(&st);
-        st.fx[0].value = st.fx[1].value = 0; // the stock clear leaves the values of a removed FX behind
-    };
-    uint8_t lastTrack = uint8_t(track); // the last track of the block
-    for (uint8_t tr = uint8_t(track); tr <= (isSampleTrack(uint8_t(track)) ? kSampleTracks - 1 : track); tr++)
-    {
-        for (uint8_t s = 0; s < len; s++)
+        const CaptureEvent& e = captureRingAt(first + j);
+        if (!(e.vel & kCapOn) || e.note > 127) continue;
+        const uint8_t key = here ? keyOf(e) : cur;
+        if (runRef == kNone || key != runKey)
         {
-            wipe(pat->track[tr].step[s]);
+            runRef = j;
+            runKey = key;
         }
+        bool known = key == cur;
+        for (uint8_t k = 0; k < *nOther && !known; k++) known = other[k] == key;
+        if (!known && *nOther < kMaxOthers)
+        {
+            other[(*nOther)++] = key;
+            known = true;
+        }
+        ref[j] = known ? runRef : kNone;
+        *left = uint16_t(*left + (known ? 0 : 1));
     }
+    return onsets;
+}
 
-    // step of an event, the stock live record rules (getDestRecordingStep, handleNoteOn): quantised to the nearest step (the second half
-    // of a step goes to the next one), or the step it was played in with the micro move of the 48 sub steps
-    const auto stepOf = [&](const CaptureEvent& e, int8_t* micro) -> uint8_t
+uint16_t onsetsOver(uint32_t first, uint16_t count, uint8_t cur, uint8_t number)
+{
+    uint16_t n = 0;
+    for (uint16_t j = 0; j < count; j++)
     {
-        uint16_t s = e.pos;
-        *micro = -1;
-        if (quant)
-        {
-            s += (e.uStep > 24) ? 1u : 0u;
-        }
-        else
-        {
-            *micro = int8_t(clamp<int>(mapClamped<int>(e.uStep, 1, 48, 0, 100), getFxMin(fx.FX_TYPE_MICROMOVE), getFxMax(fx.FX_TYPE_MICROMOVE)));
-        }
-        return uint8_t(s % len);
-    };
-
-    uint16_t placed = 0, left = 0; // notes in the block, notes of a chord that could not be placed
-
-    // a note at a step of a track: the instrument as the stock record stamps it, the velocity and micro move the record options take
-    const auto putNote = [&](uint8_t tr, uint8_t stepIdx, uint8_t note, const CaptureEvent& e, int8_t micro)
-    {
-        strPattern::strTrack::strStep& st = pat->track[tr].step[stepIdx];
-        const int inst = changeInstrumentInSpecificOrder(int8_t(e.instrument), 0, !isSampleTrack(tr));
-        wipe(st); // a note played twice on one step: the later one wins, with its own velocity and micro move
-        st.note = int8_t(note);
-        st.instrument = uint8_t(inst);
-        if (!quant)
-        {
-            st.micromove = micro;
-        }
-        if (withVelocity)
-        {
-            st.volume = velocityToVolume(int8_t(mapClamped<int>(e.vel & 0x7F, 0, 127, 0, getInstrumentVelo(uint8_t(inst)))));
-        }
-        placed++;
-    };
-
-    // the release: the OFF goes to the step of the note off, only when that step is empty and not the step of the onset (as recGroupOff)
-    const auto putOff = [&](uint8_t tr, uint8_t onStep, const CaptureEvent& eo)
-    {
-        int8_t micro;
-        uint8_t s = stepOf(eo, &micro);
-        bool natural = true;
-        if (s == onStep)
-        {
-            s = uint8_t((s + 1u) % len);
-            natural = false;
-        }
-        strPattern::strTrack::strStep& st = pat->track[tr].step[s];
-        if (st.isNoteEmpty())
-        {
-            st.note = STEP_NOTE_OFF_DEFAULT;
-            if (!quant && natural)
-            {
-                st.micromove = micro;
-            }
-        }
-    };
-
-    // a group of onsets that belong together (the record join windows) lands on the step of its first note
-    uint16_t gIdx[8];
-    uint8_t gN = 0;
-    uint32_t gT0 = 0, gTLast = 0;
-
-    const auto flush = [&]()
-    {
-        if (!gN)
-        {
-            return;
-        }
-        const CaptureEvent& e0 = ev(gIdx[0]);
-        if (e0.instrument >= kTotalInstrumentsCount)
-        {
-            gN = 0;
-            return;
-        }
-        int8_t micro;
-        const uint8_t s0 = stepOf(e0, &micro);
-        const int inst0 = changeInstrumentInSpecificOrder(int8_t(e0.instrument), 0, !isSampleTrack(uint8_t(track)));
-        if (gN > 1 && isSampleInstrument(inst0))
-        {   // a chord on sample instruments: one note per track, the following free sample tracks, the surplus is dropped
-            uint8_t tr = uint8_t(track);
-            putNote(tr, s0, ev(gIdx[0]).note, e0, micro);
-            if (off[gIdx[0]] != kNone)
-            {
-                putOff(tr, s0, ev(off[gIdx[0]]));
-            }
-            for (uint8_t k = 1; k < gN; k++)
-            {
-                do
-                {
-                    tr++;
-                } while (tr < kSampleTracks &&
-                         !(pat->track[tr].step[s0].isNoteEmpty() && !pat->track[tr].step[s0].hasAnyFx()));
-                if (tr >= kSampleTracks)
-                {
-                    left = uint16_t(left + (gN - k));
-                    break;
-                }
-                lastTrack = tr > lastTrack ? tr : lastTrack;
-                const CaptureEvent& ek = ev(gIdx[k]);
-                putNote(tr, s0, ek.note, ek, micro);
-                if (off[gIdx[k]] != kNone)
-                {
-                    putOff(tr, s0, ev(off[gIdx[k]]));
-                }
-            }
-        }
-        else
-        {
-            putNote(uint8_t(track), s0, e0.note, e0, micro);
-            if (gN > 1)
-            {
-                uint8_t notes[8];
-                for (uint8_t k = 0; k < gN; k++)
-                {
-                    notes[k] = ev(gIdx[k]).note;
-                }
-                strPattern::strTrack::strStep& st = pat->track[track].step[s0];
-                const ChordMatch m = chordMatch(notes, gN);
-                const int8_t slot = chordSlot(st, -1);
-                if (m.found && m.idx != 0 && slot >= 0)
-                {
-                    st.note = int8_t(m.bass);
-                    st.fx[slot].type = strFxConsts::FX_TYPE_MIDI_CHORD;
-                    st.fx[slot].value = m.idx;
-                    handroll::strumWrite(st.fx,
-                                         slot,
-                                         handroll::strumValue(notes[0], notes[gN - 1], gN, gTLast - gT0, kStrumUnitUs),
-                                         false,
-                                         strFxConsts::FX_TYPE_STRUM);
-                    placed = uint16_t(placed + gN - 1);
-                }
-                else
-                {
-                    left = uint16_t(left + gN - 1); // no chord, or both FX slots busy: the first note alone, as the record join
-                }
-            }
-            // the release of the group: at its last note off, none when a note is still held at the press
-            uint16_t last = kNone;
-            bool allUp = true;
-            for (uint8_t k = 0; k < gN; k++)
-            {
-                const uint16_t o = off[gIdx[k]];
-                allUp = allUp && o != kNone;
-                if (o != kNone && (last == kNone || o > last))
-                {
-                    last = o;
-                }
-            }
-            if (allUp)
-            {
-                putOff(uint8_t(track), s0, ev(last));
-            }
-        }
-        gN = 0;
-    };
-
-    for (uint16_t j = w0; j < count; j++)
-    {
-        const CaptureEvent& e = ev(j);
-        if (!usable(e) || !(e.vel & kCapOn) || e.note > 127)
-        {
-            continue;
-        }
-        bool join = false;
-        if (gN && gN < sizeof(gIdx) / sizeof(gIdx[0]) && uint32_t(e.tUs - gTLast) <= Sequencer::kRecJoinWindowUs &&
-            uint32_t(e.tUs - gT0) <= Sequencer::kRecJoinSpanUs && e.instrument == ev(gIdx[0]).instrument)
-        {
-            // the first note is still held when this one starts (its note off comes later in the ring), and this note is not in the group yet
-            join = off[gIdx[0]] == kNone || off[gIdx[0]] > j;
-            for (uint8_t k = 0; k < gN && join; k++)
-            {
-                join = ev(gIdx[k]).note != e.note;
-            }
-        }
-        if (join)
-        {
-            gIdx[gN++] = j;
-            gTLast = e.tUs;
-        }
-        else
-        {
-            flush();
-            gIdx[0] = j;
-            gN = 1;
-            gT0 = e.tUs;
-            gTLast = e.tUs;
-        }
+        const CaptureEvent& e = captureRingAt(first + j);
+        const uint8_t key = (e.flags & kCapFlagRunning) ? e.pattern : cur;
+        n = uint16_t(n + (((e.vel & kCapOn) && e.note <= 127 && captureScratch.ref[j] != 0xFFFF && key == number) ? 1 : 0));
     }
-    flush();
+    return n;
+}
 
-    // the events are used up. Notes pushed meanwhile (a MIDI note during the commit) stay for the next press
-    DISABLE_AUDIO_INTERRUPTS();
-    s_count = uint16_t((s_head + kCaptureRing - head) & (kCaptureRing - 1u));
-    ENABLE_AUDIO_INTERRUPTS();
-
-    // the block is the selection a Paste takes: one pass tall, from the start track to the last track used
-    setCopySelection(0, uint8_t(track), uint8_t(len - 1), lastTrack);
-
-    snprintf(s_popTitle, sizeof(s_popTitle), placed == 1 ? "Captured %d note" : "Captured %d notes", int(placed));
+void announce(uint16_t placed, uint8_t extra, uint16_t left)
+{
+    // the popup keeps the pointers of its lines (InterfacePopups::show), so the text lives here
+    static char title[24];
+    static char line[40];
+    snprintf(title, sizeof(title), placed == 1 ? "Captured %d note" : "Captured %d notes", int(placed));
+    char* q = line;
+    *q = 0;
+    if (extra)
+    {
+        q += snprintf(q, sizeof(line), "%d patterns", 1 + int(extra));
+    }
     if (left)
     {
-        snprintf(s_popLine, sizeof(s_popLine), "%d left out", int(left));
-        mtPopups.show(0, s_popTitle, s_popLine);
+        snprintf(q, sizeof(line) - size_t(q - line), extra ? ", %d left out" : "%d left out", int(left));
     }
-    else
-    {
-        mtPopups.show(0, s_popTitle);
-    }
+    // the press leaves the pattern editor in the edit mode (functCapture), where Undo takes the whole press back: the popup says so, unless the
+    // line has to tell about the spill patterns and the notes left out
+    mtPopups.show(0, title, *line ? line : "Undo to revert");
 }
+
+Sequencer::strPattern* copyOf(const Sequencer::strPattern* like, int track)
+{
+    Sequencer::strPattern* p = &songTrackCopy[1];
+    fx34io::copyPattern(p, like); // every track, its effects (also the FX 3 and 4 of the 4 FX switch), the lengths and the polymeter mark
+    sequencer.clearSingleTrack(&p->track[track]);
+    return p;
+}
+
+int grow(int track, int need)
+{
+    const bool repeat = s_running; // the take that scan() just read: a running take repeats the tracks, a stopped one repeats nothing
+    Sequencer::strPattern* const p = sequencer.getActualPattern();
+    const int last = Sequencer::getTrackLastStep(p, track);
+    if (need <= last + 1 || last != p->track[0].length || !allowed()) return last + 1;
+#ifdef UI_SHOT_HOST
+    if (growOff) return last + 1;
+#endif
+    // doubles until the take fits, 128 steps at most (a length that cannot double is left to the spill)
+    fx34::Set* const set = fx34::setOf(p);
+    for (int l = last + 1; l < need && l * 2 <= Sequencer::MAXSTEP + 1; l *= 2)
+    {
+        for (int t = 0; t < kAllTracks && repeat; t++) // a running take: every track at the pattern length plays its steps again in the new half
+        {
+            if (Sequencer::getTrackLastStep(p, t) != l - 1) continue;
+            for (int s = 0; s < l; s++)
+            {
+                p->track[t].step[l + s] = p->track[t].step[s];
+                if (set) fx34::copyStep(set, uint8_t(t), uint8_t(l + s), set, uint8_t(t), uint8_t(s)); // the FX 3 and 4 of the 4 FX switch
+            }
+        }
+        sequencer.setPatternLastStep(p, 2 * l - 1);
+    }
+    return Sequencer::getTrackLastStep(p, track) + 1;
+}
+
+Sequencer::strPattern* otherOpen(uint8_t number)
+{
+    if (!allowed() || s_pendN >= kMaxOthers || number == 0) return nullptr;
+    Sequencer::strPattern* p = &songTrackCopy[0];
+    if (!newFileManager.readWorkspacePatternTo(number, p)) sequencer.clearPattern(p);
+    s_pend[s_pendN++] = Other{ number, newFileManager.captureBackup(number) };
+    return p;
+}
+
+void otherSave(uint8_t number, Sequencer::strPattern* p)
+{
+    save(number, p);
+    newFileManager.captureChanged(number);
+}
+
+void save(uint8_t number, Sequencer::strPattern* p)
+{
+    newFileManager.writeWorkspacePatternFrom(number, p);
+    newFileManager.updatePatternBitmask(number, p);
+    uint32_t now = tickMs();
+    const uint32_t spent = now - s_mark;
+#ifdef UI_SHOT_HOST
+    if (paceAlways) pacedPasses++;
+    if (spent > kPaceOverMs || paceAlways)
+#else
+    if (spent > kPaceOverMs)
+#endif
+    {
+        const uint32_t hold = spent < kPaceMaxMs ? spent : kPaceMaxMs;
+        while (tickMs() - now < hold) engine.updateSdStream();
+        now = tickMs();
+    }
+    s_mark = now;
+}
+
+void land(uint8_t n, const uint8_t* number)
+{
+    if (!n && !s_pendN) return;
+    int16_t pos = 0;
+    uint8_t len = 0;
+    if (n)
+    {
+        pos = sequencer.findSlotWithPattern();
+        uint8_t* const pl = mtProject.song.playlist;
+        len = songLength();
+        const uint8_t old = block(); // the first `old` numbers are in the song already
+        memmove(pl + pos + 1 + n, pl + pos + 1 + old, size_t(len - pos - 1 - old));
+        memcpy(pl + pos + 1 + old, number + old, n - old);
+        len = uint8_t(len + n - old);
+    }
+    s_group = Group{ s_lastSlot, uint8_t(pos), len, n, s_pendN, {}, {} };
+    memcpy(s_group.number, number, n);
+    memcpy(s_group.other, s_pend, sizeof(s_pend));
+    newFileManager.setProjectStructChanged();
+    newFileManager.autosaveProjectStruct_ASAP();
+}
+
+void undoStored(uint8_t slot)
+{
+    s_lastSlot = slot;
+    if (s_group.slot == slot) s_group.slot = kNoSlot; // the snapshot the group was tied to is overwritten, Undo leaves the block
+}
+
+// The new patterns were empty and unused before the press: their files go, their pattern bits clear. The song gets its order back when the
+// slots after the pattern still hold the new patterns (the song was not edited since), else the order is left as the user made it
+bool undone(uint8_t slot)
+{
+    Group& g = s_group;
+    if ((!g.n && !g.m) || g.slot != slot) return false;
+    const uint8_t n = g.n;
+    const bool run = intact();
+    g.n = 0;
+    for (uint8_t k = 0; k < g.m; k++) newFileManager.captureRestore(g.other[k].slot, g.other[k].number); // the other patterns: the files the press found
+    g.m = 0;
+    uint8_t* const pl = mtProject.song.playlist;
+    const uint8_t len = songLength();
+    if (run)
+    {
+        memmove(pl + g.pos + 1, pl + g.pos + 1 + n, size_t(len - g.pos - 1 - n));
+        memset(pl + len - n, 0, n);
+        uint8_t& at = mtProject.song.playlistPos;
+        at = uint8_t(at > g.pos + n ? at - n : (at > g.pos ? g.pos : at));
+    }
+    char path[PATCH_SIZE];
+    for (uint8_t k = 0; k < n; k++)
+    {
+        const uint8_t c = g.number[k];
+        snprintf(path, sizeof(path), cWorkspacePatternFileFormat, c);
+        newFileManager.getFileSystem()->remove(path);
+        newFileManager.clearPatternChanged(c);
+        mtProject.values.allPatternsBitmask[c - 1] = 0;
+        mtProject.values.allPatternsBitmaskMidi[c - 1] = 0;
+    }
+    newFileManager.setProjectStructChanged();
+    newFileManager.autosaveProjectStruct_ASAP();
+    return true;
+}
+
+void forget()
+{
+    s_group.n = 0;
+    s_group.m = 0;
+}
+} // namespace capspill

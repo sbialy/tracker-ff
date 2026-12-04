@@ -1,0 +1,57 @@
+# R5 M4: notes from the panel on the Synth play page of the Mini. The page's notes came from the pads (Tracker+) or the Middle key (C4 only). Now Shift + Note opens
+# the Mini note keyboard on the page: F1-F8 play 8 notes (the notes of the pads of the keyboard window), Shift shows Oct- Note- Note+ Oct+ on F1 F2 F7 F8.
+# Menu box 12 opens the page, Shift + Note the keyboard, F1 held plays the lowest note (the page's cells show it held), Shift + F8 (Oct+) moves the window one
+# octave up and F1 plays the note an octave above the first, Shift + Note closes it (the F-row is the page's columns again). The poke read: the held cells
+# (UISHOT_TRACE_SPLAY, plus_flows.sh poke_ok)
+title: Notes from the Mini note keyboard on the Synth play page (R5 M4)
+check: texts
+pause: 90ms
+
+wait 1500ms
+press Menu
+wait 400ms
+tap Up
+wait 300ms
+tap Left
+wait 300ms
+release Menu
+wait 1200ms
+expect text "Synth A"
+press Shift
+wait 200ms
+tap Note
+wait 500ms
+release Shift
+wait 500ms
+shot splaykeys-open
+press F1
+wait 600ms
+shot splaykeys-held
+release F1
+wait 500ms
+press Shift
+wait 300ms
+tap F8
+wait 300ms
+release Shift
+wait 400ms
+press F1
+wait 600ms
+release F1
+wait 500ms
+press Shift
+wait 200ms
+tap Note
+wait 500ms
+release Shift
+wait 600ms
+expect text "Bank A"
+shot splaykeys-closed
+press Menu
+wait 400ms
+tap Right
+wait 300ms
+tap Up x2
+wait 300ms
+release Menu
+wait 1200ms

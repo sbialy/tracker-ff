@@ -1,3 +1,4 @@
+#include "CrashReport.h"
 #include "core/interface.h"
 #include "core/interfacePopups.h"
 
@@ -26,6 +27,11 @@ void Interface::potChange(uint8_t n, int16_t value)
 //=======================================================================
 void Interface::buttonChange(uint8_t n, uint8_t value)
 {
+    if (value == buttonPress && crashreport::dismissOnKey())
+    {
+        mtPopups.hide(); // the crash report notice: any key closes it and the key is not used
+        return;
+    }
 #ifdef FEATURE_SKIPBACK
     // Skip-back on: Shift + Sample Rec saves the last seconds of the master output on every page
     if (skipback::uiButton(n, value))
@@ -53,7 +59,7 @@ void Interface::buttonChange(uint8_t n, uint8_t value)
     }
 #endif
 
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
     // Shift + Perform opens the Synth play page from every page except the Performance page (there Shift + Perform is the stock flip of
     // the two track pages with the mute buttons) and the pages that finish work of their own (see trySynthPlayEntry). The Perform press
     // of each page is a plain page switch, none tests Shift. The key release after the press is swallowed, the page then sees none of it.
@@ -147,6 +153,18 @@ void Interface::padHold(uint8_t n)
 
 //=======================================================================
 #ifdef TRACKER_MINI
+// A Fn key goes straight to the page, past Interface::buttonChange. Shift + the Song key (the shifted binding of a Fn key that is Song) has to
+// open the Parts view like on the Song key itself, and that check is in buttonChange (parity round 1, M5)
+static void fnToPage(uint8_t button, uint8_t state)
+{
+    if (button == interfaceButtonSong) // the Mini is an IMX product, every IMX build has the Parts (config/ff_release.mk)
+    {
+        mtInterface.buttonChange(button, state);
+        return;
+    }
+    mtInterface.ip->processButtonsInput(button, state);
+}
+
 static void functMiniFn1(uint8_t state)
 {
     if (state == buttonPress)
@@ -157,12 +175,12 @@ static void functMiniFn1(uint8_t state)
 
     if (fnButtonShiftPressed[0])
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[4]].button, state);
     }
     else
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[0]].button, state);
     }
 
@@ -182,12 +200,12 @@ static void functMiniFn2(uint8_t state)
 
     if (fnButtonShiftPressed[1])
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[5]].button, state);
     }
     else
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[1]].button, state);
     }
 
@@ -207,12 +225,12 @@ static void functMiniFn3(uint8_t state)
 
     if (fnButtonShiftPressed[2])
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[6]].button, state);
     }
     else
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[2]].button, state);
     }
 
@@ -232,12 +250,12 @@ static void functMiniFn4(uint8_t state)
 
     if (fnButtonShiftPressed[3])
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[7]].button, state);
     }
     else
     {
-        mtInterface.ip->processButtonsInput(
+        fnToPage(
           InterfaceMenuPopup::modules[mtConfig.interface.functionKeysBinding[3]].button, state);
     }
 

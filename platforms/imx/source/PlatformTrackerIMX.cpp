@@ -10,6 +10,7 @@
 #include "peripherals.h"
 #include "pin_mux.h"
 
+#include "CrashReport.h"
 #include "PlatformImpl.h"
 #include "Tracker.h"
 
@@ -64,13 +65,66 @@ extern "C" void updateUsbInputBuffers(void* data, int count);
 
 extern void* _malloc_r(struct _reent* r, size_t sz);
 
+extern "C" void ffWdogStart(); // FaultRestart.cpp
+extern "C" void ffWdogKick();  // FaultRestart.cpp
+
 bool enableMallocCheck = false;
+
+// A failed allocation after start-up stops the unit here (no caller of new or nothrow new on IMX copes with a null). Before it stops,
+// the failure is written down so a frozen unit or a Renode run can tell what failed: the size, the return address, a copy of the
+// stack above it (the caller of operator new or nothrow new is in there) and the free list of newlib-nano (bytes, pieces, the largest).
+// SRAM_ITC .noinit: not cleared at boot, nothing else writes it. magic kMallocFailMagic marks a record (count: failures seen).
+struct MallocFailRecord
+{
+    uint32_t magic;
+    uint32_t size;
+    uint32_t lr;
+    uint32_t sp;
+    uint32_t freeBytes;
+    uint32_t freePieces;
+    uint32_t freeLargest;
+    uint32_t count;
+    uint32_t stack[32];
+};
+constexpr uint32_t kMallocFailMagic = 0x4d414c46; // "MALF"
+struct NanoChunk
+{
+    long size;
+    NanoChunk* next;
+};
+extern "C" NanoChunk* __malloc_free_list;
+__attribute__((section(".noinit.$SRAM_ITC"), used)) MallocFailRecord g_mallocFail;
+
+__attribute__((noinline)) static void mallocFailed(size_t size, uint32_t lr)
+{
+    uint32_t sp;
+    asm volatile("mov %0, sp" : "=r"(sp));
+    MallocFailRecord& r = g_mallocFail;
+    r.count = r.magic == kMallocFailMagic ? r.count + 1 : 1;
+    r.size = uint32_t(size);
+    r.lr = lr;
+    r.sp = sp;
+    r.freeBytes = r.freePieces = r.freeLargest = 0;
+    for (const NanoChunk* c = __malloc_free_list; c && r.freePieces < 1024; c = c->next)
+    {
+        r.freeBytes += uint32_t(c->size);
+        r.freeLargest = uint32_t(c->size) > r.freeLargest ? uint32_t(c->size) : r.freeLargest;
+        r.freePieces++;
+    }
+    const uint32_t* const top = reinterpret_cast<const uint32_t*>(sp);
+    for (int i = 0; i < 32; i++)
+    {
+        r.stack[i] = top[i];
+    }
+    r.magic = kMallocFailMagic;
+}
 
 void* malloc(size_t size)
 {
     auto ptr = _malloc_r(0, size);
     if (ptr == nullptr && enableMallocCheck) [[unlikely]]
     {
+        mallocFailed(size, uint32_t(reinterpret_cast<uintptr_t>(__builtin_return_address(0))));
         assert(false);
         while (1)
         {
@@ -143,11 +197,16 @@ int main(void)
 
     platform.init();
     trackerInstance->init(&platform);
+    // a fault restart left a record: Crash/crash-<n>.txt on the card, once, and a notice on screen (the original does this in
+    // TrackerImpl::init, the shared core file stays untouched here so a Tracker+ and Mini only change keeps its test selection)
+    crashreport::bootReport(&platform);
     enableMallocCheck = true;
     DevConsole_Init(&platform);
+    ffWdogStart(); // FaultRestart.cpp: from here a main loop that stops coming round for 10 s restarts the unit
 
     while (1)
     {
+        ffWdogKick();
         usb->update();
         DevConsole_Update();
 #ifdef BLINK_LED_ENABLED

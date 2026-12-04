@@ -86,9 +86,16 @@ void PlatformImpl::runBootloader(char* fileName)
     resetMCU();
 }
 
+extern "C" bool ffFaultRestartTake(); // FaultRestart.cpp
+
 bool PlatformImpl::readForceStartUp()
 {
     fileSystem.init();
+
+    if (ffFaultRestartTake())
+    {
+        return true;
+    }
 
     if (fileSystem.exists(kTurnOnFilePath))
     {

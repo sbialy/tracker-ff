@@ -20,8 +20,11 @@
 
 #include "projectEditor/projectEditor.h"
 
-__NOINIT(EXTERNAL_RAM) uint8_t externalRamFileManagerSrcBuff[READ_WRITE_BUFOR_SIZE]; // 32768
-__NOINIT(EXTERNAL_RAM) uint8_t externalRamFileManagerBuffL[READ_WRITE_BUFOR_SIZE];   // 32768
+// SD read and write targets: the SD driver (fsl_sd.c SD_ReadBlocks / SD_WriteBlocks) falls back to one 512 B block per command through
+// a bounce buffer when the address is not word aligned, which made the project open 3x slower in the FW_LTO=ui image where the linker
+// happened to place these byte arrays on an odd address. Keep them 32 B aligned (the cache line of bigger parts, free here).
+__NOINIT(EXTERNAL_RAM) __attribute__((aligned(32))) uint8_t externalRamFileManagerSrcBuff[READ_WRITE_BUFOR_SIZE]; // 32768
+__NOINIT(EXTERNAL_RAM) __attribute__((aligned(32))) uint8_t externalRamFileManagerBuffL[READ_WRITE_BUFOR_SIZE];   // 32768
 //__NOINIT(EXTERNAL_RAM) uint8_t externalRamFileManagerBuffR[READ_WRITE_BUFOR_SIZE];   // 32768
 
 __NOINIT(EXTERNAL_RAM) char* cFileManager::projectsList[cFileManager::list_length_max];
@@ -336,6 +339,11 @@ void cFileManager::loadWorkspacePattern(uint8_t index)
 {
     assert(index > 0);
 
+    if (preloadedPattern == index && requestedPattern == 0)
+    {
+        return;
+    }
+
     preloadedPattern = 0;
     requestedPattern = index;
 }
@@ -347,11 +355,6 @@ void cFileManager::startRequestedPatternLoad()
         return;
     }
 
-    DISABLE_GLOBAL_INTERRUPTS();
-    uint8_t index = requestedPattern;
-    requestedPattern = 0;
-    ENABLE_GLOBAL_INTERRUPTS();
-
     stopAutosave(); // TODO: sprawdzic czy nie opoznia ladowania patternu
 
     // to wyjatek który moze byc wywolywany podczas exportu songa
@@ -361,6 +364,16 @@ void cFileManager::startRequestedPatternLoad()
     if (currentOperation != fmNoOperation && currentOperation != fmExportSound &&
         currentOperation != fmSaveWorkspaceProject)
         return;
+
+    DISABLE_GLOBAL_INTERRUPTS();
+    uint8_t index = requestedPattern;
+    requestedPattern = 0;
+    ENABLE_GLOBAL_INTERRUPTS();
+
+    if (index == 0)
+    {
+        return;
+    }
 
     currentPattern = index;
 
@@ -666,6 +679,19 @@ void cFileManager::startAudioEngine()
 bool cFileManager::isPatternPreloaded(uint8_t index)
 {
     return index > 0 && preloadedPattern == index;
+}
+
+bool cFileManager::isPatternReadyOrLoading(uint8_t index)
+{
+    if (index == 0)
+    {
+        return false;
+    }
+    if (preloadedPattern == index || requestedPattern == index)
+    {
+        return true;
+    }
+    return (currentOperation == fmLoadWorkspacePattern) && (currentPattern == index);
 }
 
 void cFileManager::forgetPreloadedPattern()

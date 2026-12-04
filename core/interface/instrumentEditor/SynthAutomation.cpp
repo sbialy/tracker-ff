@@ -1,8 +1,11 @@
-// Synth Automation 3/3: 4 slots per patch, each Off, an LFO or an envelope on one engine parameter or user macro (synth-open/open_mod.h).
+// Synth Automation 3/4 (3/3 without the Table page): 4 slots per patch, each Off, an LFO or an envelope on one engine parameter or user macro (synth-open/open_mod.h).
 // The sample automation page's look and controls with its wide destination column split in two: column 0 the slot, column 1 the
 // destination, columns 2-7 as the sample page (Type, then Attack Decay Sustain Release Amount, or Shape Speed Amount). Every edit goes
 // through Synth::setModSlot (audio interrupts off, patch dirty, never the project structure). Fixed buffers only: on the MK66 operator new
 // returns null on a short heap.
+// Tracker+ and Mini (no open synth stack): the same page on the stock synth parts with the same destinations (every eligible engine param,
+// M1..M6, the part's Pan, Gain, Reverb and Delay send). The slots of the open patch live in core/AudioEngine/partAuto.h and its .patch file
+// (field 64, as here), the run drives the stock patch through its public API (core/synth/Synth_auto_imx.inc).
 #include "instrumentEditor/instrumentEditor.h"
 #if GUI_SYNTH_AUTO
 
@@ -12,12 +15,19 @@
 #include "util_math.h"
 
 #include <cr_section_macros.h>
+#include "noinit_check.h"
+#include <new>
 #include <cstdio>
 #include <cstring>
 #include <type_traits>
 
+#ifdef FEATURE_SYNTH_OPEN
 using polysynth::open::EngineDef;
+#else
+#include "partAuto.h"
+#endif
 using polysynth::open::kModPickMacro;
+using polysynth::open::kModPickPart;
 using polysynth::open::kModSlots;
 using polysynth::open::ModKind;
 using polysynth::open::ModSlot;
@@ -33,17 +43,25 @@ static cInstrumentEditor* IE = &instrumentEditor;
 namespace
 {
 constexpr int kAutoNameLen = 24;
+#ifndef FEATURE_SYNTH_OPEN
+constexpr int kAutoPickMax = 128 + polysynth::open::kModMacros + polysynth::open::kModParts; // a stock patch has at most 84 params
+#endif
 struct AutoLists
 {
+#ifdef FEATURE_SYNTH_OPEN
     int16_t pick[polysynth::open::kModPickMax + 1];
     char* pickNames[polysynth::open::kModPickMax + 1];
+#else
+    int16_t pick[kAutoPickMax + 1];   // the stock patch's eligible params, M1..M6 and the part destinations
+    char* pickNames[kAutoPickMax + 1];
+#endif
     int16_t pickCount;
     char macroNames[polysynth::open::kModMacros][kAutoNameLen];
     char slotNames[kModSlots][kAutoNameLen];
     char* slotPtrs[kModSlots];
     char unresolved[kAutoNameLen];
 };
-static_assert(std::is_trivially_default_constructible_v<AutoLists>, "EXTERNAL_RAM: no static constructor may touch the SDRAM");
+NOINIT_PLAIN(AutoLists);
 __NOINIT(EXTERNAL_RAM) AutoLists gAuto;
 } // namespace
 
@@ -77,6 +95,7 @@ static int autoPart()
     return instrumentIdxToSynthIdx(mtProject.values.lastUsedInstrument);
 }
 
+#ifdef FEATURE_SYNTH_OPEN
 // The part's engine, nullptr when it is missing (a plugin not attached): the page shows the slots but edits nothing, the files of a
 // missing engine are never rewritten
 static const EngineDef* autoEngine()
@@ -94,6 +113,31 @@ static void autoWrite(const ModSlot& m)
 {
     IE->getSynth()->setModSlot(autoPart(), IE->autoSlot, m);
 }
+#define AUTO_EDITABLE_OR_RETURN()                                                                                                          \
+    const EngineDef* def = autoEngine();                                                                                                   \
+    if (!def)                                                                                                                              \
+    {                                                                                                                                      \
+        return;                                                                                                                            \
+    }
+#define AUTO_SET_DEST(m, code) polysynth::open::modSetDest(*def, m, code)
+#else
+// Tracker+ and Mini: the slots of the part's open patch live in partAuto.h (written into its .patch field 64 as on the original Tracker),
+// the picker and the names come from the part's stock patch metadata (core/synth/Synth_auto_imx.inc)
+static const ModSlot& autoCur()
+{
+    return partauto::full(autoPart(), IE->autoSlot);
+}
+
+static void autoWrite(const ModSlot& m)
+{
+    partauto::setFull(autoPart(), IE->autoSlot, m);
+    IE->getSynth()->setPatchDirty(autoPart()); // field 64 is written with the patch file (setModSlot on the original Tracker)
+}
+#define AUTO_EDITABLE_OR_RETURN()
+#define AUTO_SET_DEST(m, code) IE->getSynth()->autoSetDest(autoPart(), m, code)
+
+// the Params key (fIinstrEdit.cpp): synthPartMissingPopup is in SynthEditor.cpp (a Missing part keeps pages 2 and 3 closed)
+#endif
 
 void cInstrumentEditor::setSynthAutomationScreenFunct()
 {
@@ -296,11 +340,7 @@ void cInstrumentEditor::changeSynthAutomation(int place, int16_t delta, ValueCha
         return;
     }
 
-    const EngineDef* def = autoEngine();
-    if (!def)
-    {
-        return;
-    }
+    AUTO_EDITABLE_OR_RETURN()
     ModSlot m = autoCur();
     const ModType wasType = m.type;
     switch (place)
@@ -312,7 +352,7 @@ void cInstrumentEditor::changeSynthAutomation(int place, int16_t delta, ValueCha
             {
                 return; // the unresolved entry stays as it is
             }
-            polysynth::open::modSetDest(*def, m, gAuto.pick[pos]);
+            AUTO_SET_DEST(m, gAuto.pick[pos]);
             break;
         }
         case kPlaceType:
@@ -320,7 +360,7 @@ void cInstrumentEditor::changeSynthAutomation(int place, int16_t delta, ValueCha
             if (m.type != ModType::kOff && m.dest < 0 && !m.name[0] && gAuto.pickCount > 0)
             {
                 // no destination yet: the first of the list (a wave like param, or Macro 1)
-                polysynth::open::modSetDest(*def, m, gAuto.pick[autoPickPos()]);
+                AUTO_SET_DEST(m, gAuto.pick[autoPickPos()]);
             }
             break;
         case kPlaceAttack:
@@ -379,8 +419,8 @@ void cInstrumentEditor::changeSynthAutomation(int place, int16_t delta, ValueCha
 
 void cInstrumentEditor::setDefaultSynthAutomation(int place)
 {
-    const EngineDef* def = autoEngine();
-    if (!def || place == kPlaceSlot)
+    AUTO_EDITABLE_OR_RETURN()
+    if (place == kPlaceSlot)
     {
         return;
     }
@@ -393,7 +433,7 @@ void cInstrumentEditor::setDefaultSynthAutomation(int place)
             const int first = (gAuto.pickCount > 0 && gAuto.pick[0] < 0) ? 1 : 0;
             if (first < gAuto.pickCount)
             {
-                polysynth::open::modSetDest(*def, m, gAuto.pick[first]);
+                AUTO_SET_DEST(m, gAuto.pick[first]);
             }
             break;
         }
@@ -424,6 +464,64 @@ void cInstrumentEditor::setDefaultSynthAutomation(int place)
 // ------------------------------------------------------------------------------------------ GUI
 
 // The picker of the part's engine and the slot lines. Names point into flash (param names), the macro buffers or the "? name" buffer.
+#ifndef FEATURE_SYNTH_OPEN
+void cInstrumentEditor::buildSynthAutomationLists()
+{
+    const int part = autoPart();
+    Synth* s = getSynth();
+    const ModSlot& m = partauto::full(part, autoSlot);
+    int off = 0;
+    if (m.type != ModType::kOff && m.dest < 0 && m.name[0])
+    {
+        snprintf(gAuto.unresolved, sizeof(gAuto.unresolved), "? %s", m.name);
+        gAuto.pick[0] = -1;
+        gAuto.pickNames[0] = gAuto.unresolved;
+        off = 1;
+    }
+    const int n = s->autoDestinations(part, gAuto.pick + off, kAutoPickMax);
+    for (int i = off; i < off + n; i++)
+    {
+        const int code = gAuto.pick[i];
+        if (code >= kModPickMacro && code < kModPickPart)
+        {
+            const int mi = code - kModPickMacro;
+            snprintf(gAuto.macroNames[mi], sizeof(gAuto.macroNames[mi]), "M%d %s", mi + 1, s->autoDestName(part, code));
+            gAuto.pickNames[i] = gAuto.macroNames[mi];
+        }
+        else
+        {
+            gAuto.pickNames[i] = const_cast<char*>(s->autoDestName(part, code));
+        }
+    }
+    gAuto.pickCount = int16_t(off + n);
+
+    for (int k = 0; k < kModSlots; k++)
+    {
+        const ModSlot& sk = partauto::full(part, k);
+        if (sk.type == ModType::kOff)
+        {
+            snprintf(gAuto.slotNames[k], sizeof(gAuto.slotNames[k]), "%d Off", k + 1);
+        }
+        else if (sk.dest < 0)
+        {
+            snprintf(gAuto.slotNames[k], sizeof(gAuto.slotNames[k]), "%d ? %s", k + 1, sk.name);
+        }
+        else if (sk.kind == ModKind::kMacro)
+        {
+            snprintf(gAuto.slotNames[k], sizeof(gAuto.slotNames[k]), "%d M%d", k + 1, sk.dest + 1);
+        }
+        else if (sk.kind == ModKind::kPart)
+        {
+            snprintf(gAuto.slotNames[k], sizeof(gAuto.slotNames[k]), "%d %s", k + 1, s->autoDestName(part, kModPickPart + sk.dest));
+        }
+        else
+        {
+            snprintf(gAuto.slotNames[k], sizeof(gAuto.slotNames[k]), "%d %s", k + 1, s->autoDestName(part, sk.dest));
+        }
+        gAuto.slotPtrs[k] = gAuto.slotNames[k];
+    }
+}
+#else
 void cInstrumentEditor::buildSynthAutomationLists()
 {
     const int part = autoPart();
@@ -441,7 +539,7 @@ void cInstrumentEditor::buildSynthAutomationLists()
     for (int i = off; i < off + n; i++)
     {
         const int code = gAuto.pick[i];
-        if (code >= kModPickMacro)
+        if (code >= kModPickMacro && code < kModPickPart)
         {
             const int mi = code - kModPickMacro;
             snprintf(gAuto.macroNames[mi], sizeof(gAuto.macroNames[mi]), "M%d %s", mi + 1, s->modDestName(part, code));
@@ -469,6 +567,10 @@ void cInstrumentEditor::buildSynthAutomationLists()
         {
             snprintf(gAuto.slotNames[k], sizeof(gAuto.slotNames[k]), "%d M%d", k + 1, sk.dest + 1);
         }
+        else if (sk.kind == ModKind::kPart)
+        {
+            snprintf(gAuto.slotNames[k], sizeof(gAuto.slotNames[k]), "%d %s", k + 1, s->modDestName(part, kModPickPart + sk.dest));
+        }
         else
         {
             snprintf(gAuto.slotNames[k], sizeof(gAuto.slotNames[k]), "%d %s", k + 1, s->modDestName(part, sk.dest));
@@ -476,10 +578,16 @@ void cInstrumentEditor::buildSynthAutomationLists()
         gAuto.slotPtrs[k] = gAuto.slotNames[k];
     }
 }
+#endif
 
+#ifdef FEATURE_SYNTH_OPEN
 // The section short name of a param (the Synth page's section), "Macro" for a macro destination
 static const char* autoSectionOf(const EngineDef* def, int code)
 {
+    if (code >= kModPickPart)
+    {
+        return "Part";
+    }
     if (code >= kModPickMacro)
     {
         return "Macro";
@@ -501,6 +609,7 @@ static const char* autoSectionOf(const EngineDef* def, int code)
     }
     return "";
 }
+#endif
 
 static void autoBarColors(int col, bool on)
 {
@@ -555,7 +664,11 @@ void cInstrumentEditor::showSynthAutomationColumns()
     list2Data.data = gAuto.pickNames;
     display.setControlData(list2Control, &list2Data);
     display.setControlValue(list2Control, pos);
+#ifdef FEATURE_SYNTH_OPEN
     display.setControlText2(label[1], gAuto.pick[pos] < 0 ? "?" : autoSectionOf(getSynth()->getModEngine(autoPart()), gAuto.pick[pos]));
+#else
+    display.setControlText2(label[1], gAuto.pick[pos] < 0 ? "?" : getSynth()->autoSectionName(autoPart(), gAuto.pick[pos]));
+#endif
 
     // column 2: the type
     autoTypeList.start = int16_t(m.type);
@@ -690,6 +803,7 @@ void cInstrumentEditor::showSynthAutomationScreen()
     display.setControlHide(instrumentSynthCCListControl);
     display.setControlHide(instrumentListControl);
     display.setControlHide(noteLabel);
+    display.setControlHide(nnaLabel);
     display.setControlHide(paramsListControl);
     display.setControlHide(modelListControl);
     display.setControlHide(imgGridControl);

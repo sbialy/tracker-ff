@@ -1,0 +1,18 @@
+# parity R1 row 9 (1.4.0 Tracker, note ids): the delayed notes of a strummed chord keep the note id of their step on a plugin engine on the Mini. plus_flows.sh
+# stores the stored engine 7 (JU6, from the sim card) on Synth 1, saves and reopens the project, then gives track 1 step 1 a note on Synth 1 with a
+# MIDI Chord FX (slot 1) and a Strum FX (slot 2). Play runs the step, the Strum queue starts the chord notes one after the other, Play stops.
+# The trace (UISHOT_TRACE_PARITY strumid, host_poke.cpp) counts the sounding voices of Synth 1 and those that carry a note id: with the id out of
+# FEATURE_SYNTH_OPEN every chord voice has one (ON == TAGGED >= 3), before it only the first note did. Replayed with --wav (the audio callback runs the strum queue)
+# Replay: plus_flows.sh mini
+title: Strummed chord notes keep their note id on the Mini (parity R1 row 9)
+check: texts
+pause: 80ms
+
+wait 1500ms
+tap Fn1
+wait 13000ms
+tap Play
+wait 1500ms
+tap Play
+wait 800ms
+shot strumid-done

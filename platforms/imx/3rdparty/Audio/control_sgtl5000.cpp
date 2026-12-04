@@ -24,6 +24,7 @@
  * THE SOFTWARE.
  */
 #include "control_sgtl5000.h"
+#include "HwHealth.h"
 #include "TimeControl.h"
 #include "fsl_debug_console.h"
 #include "i2cBusController.h"
@@ -90,6 +91,7 @@ bool AudioControlSGTL5000::init(uint8_t i2c_addr)
     this->i2c_addr = i2c_addr;
 
     timeControl.delay(5);
+    const uint32_t failsBefore = hwHealth().codecWrFail; // write() counts every write without an ack
 
     write(CHIP_ANA_POWER, 0x4060); // VDDD is externally driven with 1.8V
 
@@ -121,7 +123,10 @@ bool AudioControlSGTL5000::init(uint8_t i2c_addr)
     eqSelect(GRAPHIC_EQUALIZER);
 
     semi_automated = true;
-    return true;
+    // the sequence runs to its end, the failures are counted (hwHealth codecEnFail, /.develop page) and returned
+    const uint32_t failed = hwHealth().codecWrFail - failsBefore;
+    hwHealth().codecEnFail = hwHealth().codecEnFail + failed;
+    return failed == 0;
 }
 
 unsigned int AudioControlSGTL5000::read(uint32_t reg)
@@ -163,6 +168,7 @@ bool AudioControlSGTL5000::write(uint32_t reg, uint32_t val)
 #ifdef HARDWARE_TEST
     PRINTF("Codec audio write error\n");
 #endif
+    hwHealth().codecWrFail = hwHealth().codecWrFail + 1;
     return false;
 }
 

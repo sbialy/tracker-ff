@@ -8,6 +8,19 @@
 #include "fsl_sd.h"
 
 /*******************************************************************************
+ * Definitions
+ ******************************************************************************/
+/*! @brief Longest wait for a busy card during a write or erase, in milliseconds.
+ *
+ * Generous on purpose: a slow but healthy card must never get a false error.
+ * Time source is the same millisecond counter the host port already uses. */
+#ifndef SD_CARD_WRITE_BUSY_TIMEOUT_MS
+#define SD_CARD_WRITE_BUSY_TIMEOUT_MS (2000U)
+#endif
+
+extern volatile uint32_t systick_millis_count;
+
+/*******************************************************************************
  * Prototypes
  ******************************************************************************/
 /*!
@@ -18,6 +31,7 @@
  * @retval kStatus_Success Operate successfully.
  */
 static status_t SD_WaitWriteComplete(sd_card_t* card);
+static status_t SD_WaitData0Idle(sd_card_t* card);
 
 /*!
  * @brief send write success blocks.
@@ -439,6 +453,7 @@ static status_t SD_WaitWriteComplete(sd_card_t* card)
     command.argument = card->relativeAddress << 16U;
     command.responseType = kCARD_ResponseTypeR1;
 
+    const uint32_t startMs = systick_millis_count;
     do
     {
         content.command = &command;
@@ -457,9 +472,32 @@ static status_t SD_WaitWriteComplete(sd_card_t* card)
         {
             break;
         }
+
+        if ((systick_millis_count - startMs) >= SD_CARD_WRITE_BUSY_TIMEOUT_MS)
+        {
+            /* card stuck in the programming state */
+            SDMMC_LOG("\r\nError: card still busy after %d ms", SD_CARD_WRITE_BUSY_TIMEOUT_MS);
+            error = kStatus_Timeout;
+            break;
+        }
     } while (true);
 
     return error;
+}
+
+/* Wait for the card's DATA0 line to release, bounded by SD_CARD_WRITE_BUSY_TIMEOUT_MS. */
+static status_t SD_WaitData0Idle(sd_card_t* card)
+{
+    const uint32_t startMs = systick_millis_count;
+
+    while ((GET_SDMMCHOST_STATUS(card->host.base) & CARD_DATA0_STATUS_MASK) != CARD_DATA0_NOT_BUSY)
+    {
+        if ((systick_millis_count - startMs) >= SD_CARD_WRITE_BUSY_TIMEOUT_MS)
+        {
+            return kStatus_Timeout;
+        }
+    }
+    return kStatus_Success;
 }
 
 static status_t SD_SendWriteSuccessBlocks(sd_card_t* card, uint32_t* blocks)
@@ -1480,8 +1518,9 @@ static status_t SD_Write(sd_card_t* card,
     }
 
     /* Wait for the card's buffer to be not full to write to improve the write performance. */
-    while ((GET_SDMMCHOST_STATUS(card->host.base) & CARD_DATA0_STATUS_MASK) != CARD_DATA0_NOT_BUSY)
+    if (kStatus_Success != SD_WaitData0Idle(card))
     {
+        return kStatus_SDMMC_WaitWriteCompleteFailed;
     }
 
     data.enableAutoCommand12 = true;
@@ -1541,8 +1580,9 @@ static status_t SD_Erase(sd_card_t* card, uint32_t startBlock, uint32_t blockCou
         return kStatus_SDMMC_WaitWriteCompleteFailed;
     }
     /* Wait for the card's buffer to be not full to write to improve the write performance. */
-    while ((GET_SDMMCHOST_STATUS(card->host.base) & CARD_DATA0_STATUS_MASK) != CARD_DATA0_NOT_BUSY)
+    if (kStatus_Success != SD_WaitData0Idle(card))
     {
+        return kStatus_SDMMC_WaitWriteCompleteFailed;
     }
 
     eraseBlockStart = startBlock;

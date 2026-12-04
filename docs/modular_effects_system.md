@@ -100,7 +100,7 @@ Or compile an individual plugin with `ptfx_builder.py`:
 ```bash
 python3 editor-fx-sdk/ptfx_builder.py editor-fx-sdk/effects/multimode_filter.c \
     -o editor-fx-sdk/build/Effects/multimode_filter.ptfx \
-    --toolchain agt/10.3/bin/arm-none-eabi-
+    --toolchain agt/12.3.rel1/bin/arm-none-eabi-
 ```
 
 #### `ptfx_builder.py` CLI Options
@@ -118,7 +118,7 @@ optional arguments:
   --name NAME           Override PTFX_NAME (max 31 chars)
   --flags FLAGS         Override PTFX_FLAGS (comma-separated)
   --scratch SCRATCH     Override PTFX_SCRATCH size in bytes
-  --toolchain TOOLCHAIN Toolchain prefix (e.g. agt/10.3/bin/arm-none-eabi-)
+  --toolchain TOOLCHAIN Toolchain prefix (e.g. agt/12.3.rel1/bin/arm-none-eabi-)
 ```
 
 ### Minimal Effect Template

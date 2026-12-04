@@ -22,7 +22,7 @@ LIMIT = 32 * 1024  # code + bss on MK66
 
 
 def toolchain():
-    p = os.path.join(ROOT, "agt", "10.3", "bin", "arm-none-eabi-")
+    p = os.path.join(ROOT, "agt", "12.3.rel1", "bin", "arm-none-eabi-")
     return p if os.path.exists(p + "gcc") else ""
 
 

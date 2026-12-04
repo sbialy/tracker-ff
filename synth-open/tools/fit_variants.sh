@@ -1,5 +1,5 @@
 #!/bin/bash
-# Flash fit table for `make original SYNTH_OPEN=1` (host toolchain ./agt/10.3).
+# Flash fit table for `make original SYNTH_OPEN=1` (host toolchain ./agt/12.3.rel1).
 # Usage: synth-open/tools/fit_variants.sh [variant...]    variants: a b c d (default: all)
 #   a  all engines, current flags (-O2)
 #   b  engine files -Os

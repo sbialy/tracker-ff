@@ -3,9 +3,7 @@
 #endif
 #include "WorkspaceProjectLoad.h"
 #include "mtFollowChord.h"
-#ifdef FEATURE_PLUG_HOST
-#include "plug_host.h"
-#endif
+#include "ff_hooks.h"
 
 #include "fileManager.h"
 #include "fileManagerDefs.h"
@@ -23,6 +21,10 @@
 
 #ifdef FEATURE_SYNTH_OPEN
 #include "mainLoopScratch.h"
+#include <type_traits>
+#elif defined(PLATFORM_IMX)
+#include "../synth/imx_scratch.h" // the SDRAM scratch of the main loop (Tracker+ and Mini)
+#include <memory>
 #include <type_traits>
 #endif
 
@@ -154,8 +156,12 @@ void WorkspaceProjectLoad::loadProjectFromWorkspaceInit()
     // jezeli np ladowany jest starsza wersja pliku i struktura jest modyfikwoana
     newFileManager.clearChangeFlags();
     fx34io::projectClosing(); // the 4 FX switch of the last project does not carry over: project.mtff turns it on again below
-#ifdef FEATURE_PLUG_HOST
-    plug::projectClosing(); // so does the macro depth mode: a patch the load adds is no patch of the last project
+    ffHookProjectClosing(); // so does the macro depth mode: a patch the load adds is no patch of the last project
+
+#if defined(FEATURE_PROJECT_STORE) && !defined(PLATFORM_IMX)
+    // project.mtff is read once more here, before any instrument loads: a project with a linked stereo pair loads the right channel of its
+    // stereo .pti files too (stereoPairs.h). No file, no key: left only, as before
+    newFileManager.setStereoSampleMode(ffProjectPairsPreload(cWorkspacePath) != 0);
 #endif
 
     currentInstrument = 0;
@@ -185,6 +191,13 @@ void WorkspaceProjectLoad::loadProjectFromWorkspaceFinish()
     newFileManager.getPatternsMetadata()->loadPatternsMetadata();
 
 #if FILEMANAGER_HANDLE_SYNTH == 1
+    // updateToSettings() hands the voice count from the project file to the synth as it is,
+    // and loadProjectValues() below validates the synth settings only after that.
+    for (int part = 0; part < kSynthParts; part++)
+    {
+        newFileManager.getSynth()->validateSynthPartSettings(part,
+                                                             mtProject.values.synthPart[part]);
+    }
     newFileManager.getSynth()->updateToSettings(mtProject.values, true);
     for (int part = 0; part < kSynthParts; part++)
     {
@@ -201,9 +214,7 @@ void WorkspaceProjectLoad::loadProjectFromWorkspaceFinish()
 #ifdef FEATURE_PARTS
     parts::projectLoaded(cWorkspacePath); // an empty Parts list: the Song screen plays the playlist, as stock (project.mtff fills it below)
 #endif
-#ifdef FEATURE_PLUG_HOST
-    plug::projectLoaded(cWorkspacePath); // the master insert plugins of plugins.txt and every setting of project.mtff (none without one, as stock)
-#endif
+    ffHookProjectLoaded(cWorkspacePath, false); // every setting of project.mtff and the master insert plugins of plugins.txt (none without one, as stock)
 
     if (newFileManager.needImportModFileAfterNewProject())
     {
@@ -254,6 +265,29 @@ void WorkspaceProjectLoad::loadProjectFileFromWorkspace()
                     sizeof(strProjectFile) <= kMainLoopScratchSize,
                   "the project file image must fit the main-loop scratch");
     strProjectFile* fileManagerProjectBuffer = new (g_mainLoopScratch) strProjectFile;
+#elif defined(PLATFORM_IMX)
+    // Tracker+ and Mini: the 2.3 KB file image in the SDRAM scratch (file region) for this call, not the DTCM heap, where a failed new
+    // spins in the malloc guard. loadFileToMemory and loadProjectFileFormFileStruct take no other scratch use. The heap only if the
+    // region is held, which no main loop path does here
+    static_assert(std::is_trivially_destructible<strProjectFile>::value && sizeof(strProjectFile) <= imxscratch::kFileBytes,
+                  "the project file image must fit the file region");
+    imxscratch::Lease lease(imxscratch::kFile);
+    std::unique_ptr<strProjectFile> heapImage;
+    strProjectFile* fileManagerProjectBuffer = nullptr;
+    if (lease.get())
+    {
+        fileManagerProjectBuffer = new (lease.get()) strProjectFile{};
+    }
+    else
+    {
+        heapImage.reset(new (std::nothrow) strProjectFile{});
+        fileManagerProjectBuffer = heapImage.get();
+    }
+    if (fileManagerProjectBuffer == nullptr)
+    {
+        stopOperationWithError(fmLoadError);
+        return;
+    }
 #else
     // operator new is a plain malloc on the MK66 and returns null on a short heap
     strProjectFile* fileManagerProjectBuffer = new (std::nothrow) strProjectFile{};
@@ -292,7 +326,7 @@ void WorkspaceProjectLoad::loadProjectFileFromWorkspace()
         stopOperationWithError(fmLoadError);
     }
 
-#ifndef FEATURE_SYNTH_OPEN
+#if !defined(FEATURE_SYNTH_OPEN) && !defined(PLATFORM_IMX)
     delete fileManagerProjectBuffer;
 #endif
 }
@@ -300,7 +334,7 @@ void WorkspaceProjectLoad::loadProjectFileFromWorkspace()
 //=================================================================================================
 //=================================================================================================
 // return value: true = success, false = fail
-bool WorkspaceProjectLoad::loadInstrStruct(int idx, uint32_t& instrumentFileDataOffsetOut)
+__attribute__((noinline)) bool WorkspaceProjectLoad::loadInstrStruct(int idx, uint32_t& instrumentFileDataOffsetOut)
 {
     if (idx >= kSampleInstrumentsCount)
     {
@@ -351,7 +385,7 @@ bool WorkspaceProjectLoad::loadInstrStruct(int idx, uint32_t& instrumentFileData
 
 //=================================================================================================
 //=================================================================================================
-uint32_t WorkspaceProjectLoad::calcWorkspaceInstrumentsSize()
+__attribute__((noinline)) uint32_t WorkspaceProjectLoad::calcWorkspaceInstrumentsSize()
 {
     char currentPatch[PATCH_SIZE];
     volatile int pathSize = sizeof(currentPatch);

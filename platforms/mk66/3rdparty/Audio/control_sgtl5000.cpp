@@ -25,6 +25,7 @@
  */
 
 #include "control_sgtl5000.h"
+#include "HwHealth.h"
 #include "core_pins.h"
 #include "i2cBusControllerNXP.h"
 #include "math.h"
@@ -517,6 +518,7 @@ void AudioControlSGTL5000::setAddress(uint8_t level)
 
 bool AudioControlSGTL5000::enable(void)
 {
+    const uint32_t failsBefore = hwHealth().codecWrFail; // write() counts every write without an ack
     muted = true;
 
     // Wire.setSCL(47);
@@ -552,7 +554,11 @@ bool AudioControlSGTL5000::enable(void)
     write(CHIP_ANA_CTRL, 0x0036);    // enable zero cross detectors
     // mute = false;
     semi_automated = true;
-    return true;
+    // the sequence always runs to its end (a codec that missed one write still gets the rest), the failures are counted
+    // (hwHealth codecEnFail, /.develop page) and the result says whether any write went unanswered
+    const uint32_t failed = hwHealth().codecWrFail - failsBefore;
+    hwHealth().codecEnFail = hwHealth().codecEnFail + failed;
+    return failed == 0;
 }
 
 unsigned int AudioControlSGTL5000::read(unsigned int reg)
@@ -605,6 +611,7 @@ bool AudioControlSGTL5000::write(unsigned int reg, unsigned int val)
 #ifdef SGTL5000_HARDWARE_TEST
     Serial.printf("Codec audio write error (%d)\n", error);
 #endif
+    hwHealth().codecWrFail = hwHealth().codecWrFail + 1;
     return false;
 }
 

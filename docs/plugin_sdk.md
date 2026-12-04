@@ -102,26 +102,26 @@ SD Card Root/
 
 ### What you need
 
-- **GNU Arm Embedded Toolchain 10.3-2021.10** (the pinned compiler). The repository carries it in `agt/10.3/` when you set it up as the top-level README describes. Any other location works through `TOOLCHAIN`.
+- **Arm GNU Toolchain 12.3.rel1** (the pinned compiler, gcc 12.3.1). The repository carries it in `agt/12.3.rel1/` when you set it up as the top-level README describes. Any other location works through `TOOLCHAIN`.
 - **Python 3**. The emulator tools also need the `unicorn` module (and `capstone` for the cycle benches):
   ```bash
   python3 -m venv .venv && .venv/bin/pip install unicorn capstone
   ```
 - `make` and a C++ compiler for the host tests in [section 14](#14-testing-on-the-mac).
 
-**Which toolchain the figures in this guide came from.** The pinned release toolchain is **GNU Arm 10.3-2021.10**, and it is the one to build release plugins with. The sizes, checksums and instruction counts printed in sections 8, 9 and 10 for the two examples and the shipped inserts were taken with **Arm GNU Toolchain 12.3.Rel1** (GCC 12.3.1, native arm64 host), because the 10.3 binaries are x86_64 only. The examples came out the same on both compilers: `tilt.plg` and `sawf.plg` have the same image sizes and rebase counts and the same render checksums. The worst block of `sawf.plg` is 23,243 instructions on 12.3 and was 23,258 on 10.3 (29,410 and 29,426 in scenario 1), so expect small differences in instruction counts between compilers. Checksums of the shipped inserts and engines can differ between compilers (Dirt's `3b1f3dc5` is the one that held on both), so compare them only between builds of the same compiler.
+**Which toolchain the figures in this guide came from.** The pinned release toolchain is **Arm GNU Toolchain 12.3.rel1** (GCC 12.3.1), and it is the one to build release plugins with. The sizes, checksums and instruction counts printed in sections 8, 9 and 10 for the two examples and the shipped inserts were taken with it (native arm64 host). Another compiler can change instruction counts a little and the render checksums of the shipped inserts and engines, so compare checksums only between builds of the same compiler.
 
 ### The build tool: `build_plug.py`
 
 [`synth-open/plug/build_plug.py`](../synth-open/plug/build_plug.py) compiles your sources, links them, checks the result and writes the `.plg`. It always rebuilds everything into a temporary folder, so it never reuses stale objects.
 
 ```bash
-export TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi-     # prefix, with the trailing dash
+export TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi-     # prefix, with the trailing dash
 python3 synth-open/plug/build_plug.py --id org.example.fx.gain --kind master \
     --version 1.0.0 --opt "-O2 -ffp-contract=off" --out gain.plg gain.c
 ```
 
-If `TOOLCHAIN` is unset the tool tries `agt/10.3/bin/arm-none-eabi-` next to the repository, then `arm-none-eabi-` on `PATH`.
+If `TOOLCHAIN` is unset the tool tries `agt/12.3.rel1/bin/arm-none-eabi-` next to the repository, then `arm-none-eabi-` on `PATH`.
 
 | Option | Meaning |
 | :--- | :--- |
@@ -151,7 +151,7 @@ It prints the sizes, for example `image 664 B (text 664, rw 0), bss 8 B, 16 reba
 
 ### Optimisation flags: `-O2` is the default
 
-New plugins use `-O2 -ffp-contract=off`. `-O2` matters: at `-Os` GCC 10.3 kept small per-sample helpers as calls with their state in memory, and moving the shipped engines from `-Os` to `-O2` saved up to about 28 points of CPU at four voices (CS-Type 74.9 to 46.3 percent worst case, see [section 10](#10-memory-and-cpu-budgets)). `-ffp-contract=off` stops GCC from fusing a multiply and an add into a `vfma`, which costs 3 cycles on the M4F against 2 for a multiply followed by an add.
+New plugins use `-O2 -ffp-contract=off`. `-O2` matters: at `-Os` GCC kept small per-sample helpers as calls with their state in memory, and moving the shipped engines from `-Os` to `-O2` saved up to about 28 points of CPU at four voices (CS-Type 74.9 to 46.3 percent worst case, see [section 10](#10-memory-and-cpu-budgets)). `-ffp-contract=off` stops GCC from fusing a multiply and an add into a `vfma`, which costs 3 cycles on the M4F against 2 for a multiply followed by an add.
 
 The shipped synth plugins are compiled with the **firmware's own flags per engine**: `-O2 -ffp-contract=off` for the OpenTracker modules, PHZ and PLK, `-O3 -ffp-contract=off` for FM4 and B-Type (the 1.2.0 release recipe, synth-open/README.md, "Release 1.2.0 lines"). They are the same sources the firmware compiled when those engines were built in, and they render bit identical to the built-in engine. The flags of each engine are in `engines/engines.json`. A new plugin has nothing to match, so it uses the defaults.
 
@@ -162,7 +162,7 @@ Two builds of one source are bit identical only with the same floating point con
 ### Building and checking everything: `build_plugs.sh`
 
 ```bash
-export TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi-
+export TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi-
 export PY=$PWD/.venv/bin/python
 synth-open/plug/build_plugs.sh build/plugins
 ```
@@ -589,14 +589,14 @@ Each patch has **4 automation slots** (Synth Automation, page 3 of 3 of the Synt
 A paraphonic engine sounds a whole chord in **one voice**: one filter, one set of envelopes and LFOs for every chord note, only the oscillators run per note. It takes one pool voice and one note-on instead of four. The built-in ACD does it (`Chord Mode` Para, up to 3 more oscillators). An engine opts in with two parameters and one query, nothing else changes:
 
 - **`Chord Mode`**, an enum with at least two values: 0 Poly (the engine as it was, the Chord is not sounded) and 1 Para. It is the patch's choice, so poly and paraphonic patches of one engine coexist.
-- **`Chord`**, an enum of exactly `PLUG_CHORD_COUNT` (68) values in the order of [`plug_chord.h`](../synth-open/plug/plug_chord.h). In Para every note plays this chord on top of itself.
+- **`Chord`**, an enum of `PLUG_CHORD_COUNT` (77) values, an older engine may have 68 to 76 in the order of [`plug_chord.h`](../synth-open/plug/plug_chord.h). In Para every note plays this chord on top of itself.
 - **Latch the chord in `note_on`.** Read `p->end[chord]` there and keep what it means in the voice. The host may change the value right after `note_on` returns, so never read it again in `render`.
 - Answer the query: build the plugin with `PLUG_SYNTH_PLUGIN_CHORD(NAME, DEF, STORED, PATCH_ENGINE, WORK_BYTES, SET_WORK, CHORD_PARAM, MODE_PARAM)` instead of `PLUG_SYNTH_PLUGIN_WORK`. It answers `query(PLUG_EXT_CHORD)` with `plug_ext_chord { struct_size, param_index, mode_param, strum_param }` (`strum_param` = `PLUG_CHORD_NO_STRUM`). A plugin built with the old macros answers `NULL` and is unchanged byte for byte.
 - **Strum (optional).** An integer parameter from -63 to 63 (`PLUG_FMT_INT`): the time between two successive chord notes in units of 2 ms, positive up (the step note first), negative down (the top note first), 0 all together. Build with `PLUG_SYNTH_PLUGIN_CHORD_STRUM(..., CHORD_PARAM, MODE_PARAM, STRUM_PARAM)`. A step with the `u - Strum` FX next to its MIDI Chord puts its strum into this parameter for that note-on only, like the chord (latch it in `note_on`). The host reads `strum_param` only when `struct_size` covers it, so a 12 byte answer of an earlier ABI 1.2 plugin stays valid and plays every chord unstrummed. The built-in ACD starts each chord note in its own block (2.9 ms steps), the JU6 plugin does the same.
 
 What the host does with it: a step with the stock **`0 - MIDI Chord` FX** on a part whose patch is at Para goes out as **one note-on** of the step note, and the host puts the step's chord value into `Chord` for that note-on only (a note-on that the CPU admission queues to the next block keeps its value). The note-off is the step note's alone. With Chord Mode at Poly, with `Arp` in the other FX slot, or for an engine without the query, the step keeps the stock path: one note-on per chord note. Live pads and MIDI in play one note-on per key as always, in Para each key sounds the patch's Chord. At attach the host checks the answer (`checkChord` in `plug_synth.cpp`): both indices in range and different, `Chord` an enum or integer from 0 to 67, `Chord Mode` an enum, integer or on/off from 0 with a maximum of at least 1. A failed check only switches the routing off, the engine still attaches.
 
-**The 68 entry order is a contract.** Value `i` is `PLUG_CHORD_MASKS[i]`: bit `k` set means a note `k` semitones above the step note, bit 0 is set in every entry, so the step note is the **lowest** note (the bass) and the inversion is part of the entry. Entry 0 is the note alone, 1 to 29 are the upstream (Polyend) chords in root position, 30 to 67 the inversions the community fork added. The order never changes and new entries may only be appended. `PLUG_CHORD_ROOT[i]` is the distance from the bass up to the chord root and `PLUG_CHORD_NAMES[i]` the name the firmware shows ("maj7 inv2", with the bass known "Fmaj7/C"). The firmware checks at compile time that its MIDI Chord table (`core/source/mtChordDefs.h`) is this one. The header is plain C with the tables as macros, so a plugin pays only for the tables it instantiates (`plugchord::kMasks`, `kRoot`, `kNames` in C++).
+**The 77 entry order is a contract.** Value `i` is `PLUG_CHORD_MASKS[i]`: bit `k` set means a note `k` semitones above the step note, bit 0 is set in every entry, so the step note is the **lowest** note (the bass) and the inversion is part of the entry. Entry 0 is the note alone, 1 to 29 are the upstream (Polyend) chords in root position, 30 to 67 the inversions the community fork added, 68 and 69 minor add9 and major add9, 70 to 76 the 9, m9, maj9, 6/9, 7#9, 7b9 and 7b5 (appended later, four notes each). An engine built against an earlier table (a `Chord` enum of 68 to 76 values, for example `PLUG_CHORD_COUNT_V1` = 68) is still accepted by the host: it gets every chord inside its enum as one paraphonic note and plays a step with a higher chord value as plain notes (one note-on per chord note, as on Poly). A mask can reach 16 bits now (`PLUG_CHORD_SPAN`, the 7#9 spans 15 semitones). The order never changes and new entries may only be appended. `PLUG_CHORD_ROOT[i]` is the distance from the bass up to the chord root and `PLUG_CHORD_NAMES[i]` the name the firmware shows ("maj7 inv2", with the bass known "Fmaj7/C"). The firmware checks at compile time that its MIDI Chord table (`core/source/mtChordDefs.h`) is this one. The header is plain C with the tables as macros, so a plugin pays only for the tables it instantiates (`plugchord::kMasks`, `kRoot`, `kNames` in C++).
 
 **Id 6, not 5.** `PLUG_EXT_CHORD` is 6. It was 5 in the first developer builds, which clashed with `PLUG_EXT_FILES = 5` of the host level 2 line (user wave files, `plug_host.query`). A plugin built before the renumbering answers on 5 only, so a host that asks for 6 gets `NULL` from it and plays its chords polyphonically until the plugin is rebuilt against the current `plug_abi.h` (the macros pick the id up, no source change).
 
@@ -717,7 +717,7 @@ PLUG_ENTRY const plug_desc* plug_entry(const plug_host* host, uint32_t abi)
 **Build and run it on the Mac:**
 
 ```bash
-export TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi-
+export TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi-
 python3 synth-open/plug/build_plug.py --id org.example.fx.tilt --kind master --version 1.0.0 \
     --opt "-O2 -ffp-contract=off" --out tilt.plg synth-open/plug/examples/tilt.c
 $PY -I synth-open/plug/emu_plug.py tilt.plg --param 1=4
@@ -855,7 +855,7 @@ PLUG_SYNTH_PLUGIN("SAWF", polysynth::open::kSawDef, kNumber, kNumber)
 **Build and check it:**
 
 ```bash
-export TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi-
+export TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi-
 cd synth-open
 python3 plug/build_plug.py --id org.example.synth.sawf --kind synth --version 1.0.0 \
     --opt "-O2 -ffp-contract=off" --synth 0x64880b9c,0x64880b9c,0x64880b9c \
@@ -1089,7 +1089,7 @@ A synth engine plugin gets the depth with `host->query(PLUG_EXT_STRUM)`, a `plug
 ### `validate_synth.py` is the acceptance gate for engines
 
 ```bash
-TOOLCHAIN=$PWD/agt/10.3/bin/arm-none-eabi- $PY -I synth-open/tools/validate_synth.py DIR_OR_PLG...
+TOOLCHAIN=$PWD/agt/12.3.rel1/bin/arm-none-eabi- $PY -I synth-open/tools/validate_synth.py DIR_OR_PLG...
 ```
 
 [`validate_synth.py`](../synth-open/tools/validate_synth.py) cuts the firmware's real `checkSynth` out of `plug_synth.cpp` as it is, cross compiles it for the MK66, loads each `.plg` the way the firmware's attach does (rebased for its FlexNVM home, rw in SRAM, entry, `init`, `query(PLUG_EXT_SYNTH)`) and runs the real check in the Unicorn emulator. No device is needed. **An engine it rejects is listed in the picker but shows `Missing` when picked (attach error 4), and no other test sees it**, because `emu_synth.py` and the render compare never call `checkSynth`. Exit code 0 only when every synth plugin passes.

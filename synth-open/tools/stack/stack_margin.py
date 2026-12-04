@@ -34,6 +34,7 @@ interrupt census, the dynamic frame bounds or the STACK_MARGIN check fail, or wh
 """
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -212,14 +213,33 @@ def check_rules(rules, img, toolchain, fails):
                 os.path.basename(rules), n, rx.pattern[:80]))
 
 
-def walker(img, su, extra_args, rules):
-    def w(*x):
+SLOT_RX = r"^plug::\(anonymous namespace\)::PlugSynth::(render|prepare|slotPost|setSendTap|setTempo|noteOn|noteOff|slotReset)\("
+
+
+def walker(img, su, extra_args, rules, pool=None):
+    """w(*args) runs one walker process and returns its output. The calls are independent and deterministic, so w.prefetch(*args) starts one on the
+    pool (STACK_MARGIN_JOBS threads, default the CPUs up to 8) and a later w(*args) takes the finished result, the same call is run once. Results,
+    order of output and the numbers do not depend on the pool (STACK_MARGIN_JOBS=1 is the serial run)."""
+    futs = {}
+
+    def run(x):
         cmd = [sys.executable, WALK, os.path.join(img, "PolyendTracker.axf"), "--map", os.path.join(img, "PolyendTracker.map"),
                "--resolve", rules]
         for s in su:
             cmd += ["--su", s]
         r = subprocess.run(cmd + extra_args + list(x), capture_output=True, text=True)
         return r.stdout + r.stderr
+
+    def prefetch(*x):
+        if x not in futs:
+            futs[x] = pool.submit(run, x)
+
+    def w(*x):
+        if pool is None:
+            return run(x)
+        prefetch(*x)
+        return futs[x].result()
+    w.prefetch = prefetch if pool is not None else (lambda *x: None)
     return w
 
 
@@ -307,8 +327,24 @@ def main():
         structural += ["--recur", "%s=%d" % (rx, st)]
     gate_args = structural if a.strict_recursion else assumed
     check_rules(a.resolve, a.image, tc, fails)
-    w = walker(a.image, a.su, gate_args, a.resolve)
-    ws = walker(a.image, a.su, structural, a.resolve)
+    njobs = int(os.environ.get("STACK_MARGIN_JOBS") or min(8, os.cpu_count() or 1))
+    pool = ThreadPoolExecutor(njobs) if njobs > 1 else None
+    w = walker(a.image, a.su, gate_args, a.resolve, pool)
+    ws = walker(a.image, a.su, structural, a.resolve, pool)
+    # every walker call the report needs, started up front (the deep chains first, they are the longest): the later w() calls take the results
+    isr_rx0 = [r for r in isr if r["name"] == "audio_out"][0]["rx"]
+    slot0 = SLOT_RX
+    for d in sorted({d for _, d, _ in plugs if d}, reverse=True):
+        w.prefetch("--extra", slot0 + "=%d" % d, "--root", isr_rx0)
+    w.prefetch("--extra", r"^AudioEffectPlug::update\(\)$=%d" % a.insert_depth, "--root", r"^AudioEffectPlug::update\(\)$")
+    w.prefetch("--root", r"^loop$"); w.prefetch("--root", r"^loop$", "--cut", r"^_printf_float$", "--cut", r"^restartMCU$")
+    if gate_args is not structural:
+        ws.prefetch("--root", r"^loop$")
+    w.prefetch("--root", r"^ResetHandler$", "--to", r"^Profiler::init\(\)$"); w.prefetch("--root", r"^Profiler::init\(\)$")
+    w.prefetch("--root", isr_rx0); w.prefetch("--dyn-list")
+    for r in isr:
+        if r["name"] != "audio_out":
+            w.prefetch("--root", r["rx"])
 
     # dynamic frames: every one needs a bound, every bound a dynamic frame
     dyn = w("--dyn-list")
@@ -349,7 +385,7 @@ def main():
     nest_static = max(n["static"] for n in nests.values())
 
     isr_rx = [r for r in isr if r["name"] == "audio_out"][0]["rx"]
-    slot = r"^plug::\(anonymous namespace\)::PlugSynth::(render|prepare|slotPost|setSendTap|setTempo|noteOn|noteOff|slotReset)\("
+    slot = SLOT_RX
     builtin = root_depth(w("--root", isr_rx))
     cache = {}
 

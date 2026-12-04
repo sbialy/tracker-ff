@@ -52,9 +52,10 @@ class cConfigEditor : public ModuleBase
 
     // menu
     void createConfigMenu();
-#ifdef FEATURE_PLUG_HOST
+#ifdef FEATURE_FF_CORE
     void projectPageSetup();
     void leaveProjectPage() { eventFunct(eventSwitchToPreviousModule, this, 0, 0); }
+    void openProjectPage() { start(kOpenProjectSettings); }   // Config > Project Settings > Open the page: the same start as File F7 gives (Back leaves to the screen before Config, as from F7)
 #endif
     bool projectPage = false; // opened by the File screen (kOpenProjectSettings): the Project Settings page, not the Config groups
     void hideConfigMenu();
@@ -163,6 +164,7 @@ class cConfigEditor : public ModuleBase
     hControl audioPerformanceLabelControl = -1;
     hControl memoryUsageLabelControl = -1;
     hControl usbStreamLabelControl = -1; // dev mode: USB audio mode and whether the computer records it now
+    hControl hwHealthLabelControl = -1;  // dev mode: HwHealth.h counters (display init, I2C recovery, codec writes, I2S FIFO)
 
     hControl configBasemenuListControl;
     hControl configSubmenuListControl;
@@ -206,8 +208,10 @@ class cConfigEditor : public ModuleBase
 #endif
     char audioPerformanceText[30];
     char audioPerformanceText2[30];
-    char usbStreamText[16];
-    char usbStreamText2[16];
+    char usbStreamText[24];   // also the line in counters (showDiagnosticInfo)
+    char usbStreamText2[24];
+    char hwHealthText[24];
+    char hwHealthText2[24];
     char heapUsageText[30];
     char stackUsageText[30];
     //----------------------------------

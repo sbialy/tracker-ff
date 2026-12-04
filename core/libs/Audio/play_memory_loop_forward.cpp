@@ -13,8 +13,8 @@ AUDIO_CORE_FLASH void AudioPlayMemory::playLoopForward(uint8_t instrIdx, int8_t 
 
     if (instrIdx > kSampleInstrumentsCount - 1)
         instrIdx = kSampleInstrumentsCount - 1;
-    if (note > MAX_NOTE)
-        note = MAX_NOTE;
+    if (note > keyLimit)
+        note = keyLimit;
 
     lastInstrIdxInPlay = currentInstrIdxInPlay;
     currentInstrIdxInPlay = instrIdx;
@@ -33,6 +33,7 @@ AUDIO_CORE_FLASH void AudioPlayMemory::playLoopForward(uint8_t instrIdx, int8_t 
     lastNote = note;
 
     uint16_t startPoint, endPoint, loopPoint1, loopPoint2;
+    const bool oscillator = mtProject.instrument[instrIdx].playMode == playModeOscillator;
 
     if (pointsForceFlag)
     {
@@ -47,6 +48,10 @@ AUDIO_CORE_FLASH void AudioPlayMemory::playLoopForward(uint8_t instrIdx, int8_t 
         endPoint = mtProject.instrument[instrIdx].endPoint;
         loopPoint1 = mtProject.instrument[instrIdx].loopPoint1;
         loopPoint2 = mtProject.instrument[instrIdx].loopPoint2;
+    }
+    if (oscillator)
+    {
+        startPoint = loopPoint1; // the Start point is ignored, the cycle starts at its loop start
     }
 
     if ((startPoint >= endPoint) || (startPoint > loopPoint1) || (startPoint > loopPoint2) ||
@@ -97,9 +102,34 @@ AUDIO_CORE_FLASH void AudioPlayMemory::playLoopForward(uint8_t instrIdx, int8_t 
     constrainsInSamples.loopLength = pointsInSamples.loop2 - pointsInSamples.loop1;
     constrainsInSamples.endPoint = pointsInSamples.end - pointsInSamples.start;
 
+    if (oscillator)
+    {
+        // C5 plays the cycle at the C5 of the wavetable tables (523.25 Hz at 44.1 kHz): one multiply per note-on, nothing per block
+        const float cycleScale = (float)std::max<uint32_t>(constrainsInSamples.loopLength, 1) * (523.2511306f / 44100.0f);
+        pitchControl *= cycleScale;
+        pitchSmoothingControl *= cycleScale;
+    }
+    else
+    {
+        applyRepitch();
+    }
+
     next = currentStartAddress + pointsInSamples.start;
     length = currentSampleLength - pointsInSamples.start;
     iPitchCounter = reverseDirectionFlag ? constrainsInSamples.endPoint - 1 : 0;
+
+    // Oscillator Scan: forward notes in RAM run their own kernel, which places the cycle by the Wavetable Position (a held or forced
+    // position from the sequencer or the performance mode counts from the first frame, the envelope and LFO from the first wrap).
+    // A streamed or reversed note plays the window at Loop Start with the loop kernels. A gliding note scans: the kernel runs the glide of
+    // updateLoopForwardNormal (pitchControl moves to the new note while the window keeps sweeping)
+    oscScan = (oscillator && !currentIsStreamed && !reverseDirectionFlag) ? 1 : 0;
+    if (oscScan)
+    {
+        currentWindow = wavetableWindowForceFlag ? forcedWavetableWindow : 0;
+        scanOff = scanTarget();
+        scanOldOff = scanOff;
+        scanFade = 0;
+    }
 
     if (currentIsStreamed && channel == 0 && voiceIndex >= 0)
     {
@@ -123,8 +153,152 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopForward()
 {
     if (reverseDirectionFlag)
         return updateLoopForwardReverse();
+    else if (oscScan)
+        return updateOscillator();
     else
         return updateLoopForwardNormal();
+}
+
+// The frames the Oscillator window sits right of its loop start for the Wavetable Position in currentWindow. The window moves in whole
+// cycles: position 0 is Loop Start, the last step the last whole cycle that ends at or before End (and the sample), the steps between
+// are spread evenly over those cycles. A move by a whole number of cycles leaves the phase of a periodic source untouched, so the
+// pitch of the note stays the loop length scale at any sweep speed (a move by a part of a cycle shifts the source phase on every wrap, a
+// sweep of 64 frames per cycle over a 655 frame cycle is 10 % sharp)
+int32_t AudioPlayMemory::scanTarget() const
+{
+    const int32_t cycle = (int32_t)constrainsInSamples.loopPoint2 - (int32_t)constrainsInSamples.loopPoint1;
+    const int32_t room = std::min<int32_t>((int32_t)constrainsInSamples.endPoint, (int32_t)length - 1) -
+                         (int32_t)constrainsInSamples.loopPoint2;
+    if (currentWindow == 0 || cycle <= 0 || room < cycle)
+        return 0;
+    const int32_t cycles = room / cycle;
+    const uint32_t w = std::min<uint32_t>(currentWindow, strInstrument::kScanSteps - 1);
+    const int32_t k = (int32_t)((float)cycles * (float)w * (1.0f / (float)(strInstrument::kScanSteps - 1)) + 0.5f);
+    return std::min<int32_t>(k, cycles) * cycle;
+}
+
+// Oscillator Scan kernel: the forward loop of updateLoopForwardNormal (same arithmetic, so a window that does not move plays the same
+// samples) with the window offset added to every read. The offset changes only where the cycle wraps, so the position of the cycle never
+// jumps in the middle of it, and then the old window fades into the new one over 32 samples: at a move the read of the window being left
+// and the read of the new one are blended, so a scan sweep adds no click to the one the loop seam already has.
+AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateOscillator()
+{
+    audio_block_t* block = allocate();
+    if (!block)
+        return nullptr;
+
+    if (!playing)
+    {
+        release(block);
+        return nullptr;
+    }
+    else if (playing == 1)
+    {
+        int16_t* out = block->data;
+        const int16_t* in = (const int16_t*)next;
+        const int32_t loopStart = constrainsInSamples.loopPoint1;
+        const int32_t loopEnd = std::min((int32_t)constrainsInSamples.loopPoint2,
+                                         (int32_t)std::min<int>(length, constrainsInSamples.endPoint));
+        const int32_t len = (int32_t)length;
+
+        int32_t castPitchControl = pitchControl;
+        float pitchFraction = pitchControl - (int32_t)pitchControl;
+        int32_t currentFractionPitchCounter = fPitchCounter * MAX_16BIT;
+        int32_t currentFractionPitchControl = pitchFraction * MAX_16BIT;
+
+        const uint32_t smoothing = constrainsInSamples.pitchSmoothing;
+        uint32_t smoothingCounter = pitchSmoothingControlCounter;
+        float pc = pitchControl;
+
+        int32_t ip = iPitchCounter;
+        int32_t off = scanOff;
+        int32_t oldOff = scanOldOff;
+        uint32_t fade = scanFade;
+        int16_t cur;
+        int32_t dif;
+
+        uint32_t interp = enableInterpolation ? ((((ip + off) + 128 * pitchControl) < length) ? 0 : 1) : 1;
+        uint8_t stillPlaying = 1;
+
+        for (int i = 0; i < AUDIO_BLOCK_SAMPLES; i++)
+        {
+            if (len > ip + off)
+            {
+                if (smoothing && smoothingCounter <= smoothing)
+                {
+                    // the glide of updateLoopForwardNormal
+                    pc += pitchSmoothingControl;
+                    if (pc > notes[keyLimit - 1])
+                    {
+                        pc = notes[keyLimit - 1];
+                        smoothingCounter = smoothing;
+                    }
+                    else if (pc < notes[MIN_NOTE])
+                    {
+                        pc = notes[MIN_NOTE];
+                        smoothingCounter = smoothing;
+                    }
+                    castPitchControl = (int32_t)pc;
+                    currentFractionPitchControl = (pc - (int32_t)pc) * MAX_16BIT;
+                    smoothingCounter++;
+                }
+                pm_read::readLoopForward(in, ip + off, loopStart + off, loopEnd + off, interp, cur, dif);
+                int32_t v = cur + (int32_t)(((currentFractionPitchCounter >> 2) * dif) >> 14);
+                if (fade)
+                {
+                    pm_read::readLoopForward(in, ip + oldOff, loopStart + oldOff, loopEnd + oldOff, interp, cur, dif);
+                    const int32_t vOld = cur + (int32_t)(((currentFractionPitchCounter >> 2) * dif) >> 14);
+                    v += ((vOld - v) * (int32_t)fade) >> kScanFadeShift;
+                    fade--;
+                }
+                *out++ = v;
+
+                ip += castPitchControl;
+                currentFractionPitchCounter += currentFractionPitchControl;
+                if (currentFractionPitchCounter >= MAX_16BIT)
+                {
+                    currentFractionPitchCounter -= MAX_16BIT;
+                    ip++;
+                }
+                if (ip >= loopEnd)
+                {
+                    ip = loopStart + (ip - loopEnd);
+                    if (!fade)
+                    {
+                        // the cycle wrapped: the place to move the window to the Wavetable Position
+                        const int32_t target = scanTarget();
+                        if (target != off)
+                        {
+                            oldOff = off;
+                            off = target;
+                            fade = 1u << kScanFadeShift;
+                            interp = enableInterpolation ? ((((ip + off) + 128 * pitchControl) < length) ? 0 : 1) : 1;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                *out++ = 0;
+                stillPlaying = 0;
+            }
+        }
+
+        pitchControl = pc;
+        pitchSmoothingControlCounter = smoothingCounter;
+        iPitchCounter = ip;
+        scanOff = off;
+        scanOldOff = oldOff;
+        scanFade = (uint8_t)fade;
+        interpolationCondition = interp;
+        if (!stillPlaying)
+            playing = 0;
+        next = currentStartAddress + pointsInSamples.start;
+        fPitchCounter = (float)currentFractionPitchCounter / MAX_16BIT;
+        return block;
+    }
+
+    return nullptr;
 }
 
 AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopForwardNormal()
@@ -177,7 +351,7 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopForwardNormal()
             {
                 if ((int32_t)length > iPitchCounter)
                 {
-                    pm_read::readForward(in, iPitchCounter, interpolationCondition, currentSampelValue, interpolationDif);
+                    pm_read::readLoopForward(in, iPitchCounter, constrainsInSamples.loopPoint1, loopEndPoint, interpolationCondition, currentSampelValue, interpolationDif);
                     *out++ = currentSampelValue +
                              (int32_t)(((currentFractionPitchCounter >> 2) * interpolationDif) >> 14);
                     iPitchCounter += castPitchControl;
@@ -217,9 +391,9 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopForwardNormal()
                         if (pitchSmoothingControlCounter <= constrainsInSamples.pitchSmoothing)
                         {
                             pitchControl += pitchSmoothingControl;
-                            if (pitchControl > notes[MAX_NOTE - 1])
+                            if (pitchControl > notes[keyLimit - 1])
                             {
-                                pitchControl = notes[MAX_NOTE - 1];
+                                pitchControl = notes[keyLimit - 1];
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
                             else if (pitchControl < notes[MIN_NOTE])
@@ -243,7 +417,8 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopForwardNormal()
                     if (interpolationCondition)
                         interpolationDif = 0;
                     else
-                        interpolationDif = (readSampleAtRel(in, iPitchCounter + 1) - currentSampelValue);
+                        interpolationDif = (readSampleAtRel(in, iPitchCounter + 1 == loopEndPoint ? (int32_t)constrainsInSamples.loopPoint1 : iPitchCounter + 1) -
+                                           currentSampelValue);
 
                     *out++ = currentSampelValue +
                              (int32_t)(((currentFractionPitchCounter >> 2) * interpolationDif) >> 14);
@@ -349,8 +524,10 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopForwardReverse()
                     }
                     if (iPitchCounter <= loopStartPoint)
                     {
-                        iPitchCounter =
-                          constrainsInSamples.loopPoint2 - (loopStartPoint - iPitchCounter);
+                        // the landing is at most the last frame of the loop (a landing on Loop End would read the frame after the loop)
+                        iPitchCounter = std::min<int32_t>(
+                          constrainsInSamples.loopPoint2 - (loopStartPoint - iPitchCounter),
+                          (int32_t)constrainsInSamples.loopPoint2 - 1);
                     }
                 }
                 else
@@ -378,9 +555,9 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopForwardReverse()
                         if (pitchSmoothingControlCounter <= constrainsInSamples.pitchSmoothing)
                         {
                             pitchControl += pitchSmoothingControl;
-                            if (pitchControl > notes[MAX_NOTE - 1])
+                            if (pitchControl > notes[keyLimit - 1])
                             {
-                                pitchControl = notes[MAX_NOTE - 1];
+                                pitchControl = notes[keyLimit - 1];
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
                             else if (pitchControl < notes[MIN_NOTE])
@@ -421,8 +598,10 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopForwardReverse()
                     // koniec przetwarzania pitchCountera
                     if (iPitchCounter <= loopStartPoint)
                     {
-                        iPitchCounter =
-                          constrainsInSamples.loopPoint2 - (loopStartPoint - iPitchCounter);
+                        // the landing is at most the last frame of the loop (a landing on Loop End would read the frame after the loop)
+                        iPitchCounter = std::min<int32_t>(
+                          constrainsInSamples.loopPoint2 - (loopStartPoint - iPitchCounter),
+                          (int32_t)constrainsInSamples.loopPoint2 - 1);
                     }
                     //***************************************************************************************
                     // warunki pętli

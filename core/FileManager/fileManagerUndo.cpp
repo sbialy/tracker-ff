@@ -3,6 +3,7 @@
 
 #include "core/interfacePopups.h"
 
+#include "ff_hooks.h"
 #include "fileManager.h"
 #include "fx34_io.h"
 #include "patternEditor/patternEditor.h"
@@ -116,6 +117,7 @@ void cFileManager::storePatternUndoRevision()
     fx34io::copyPattern(&undoPatternBuffer[undo.currentIndex], sequencer.getActualPattern());
     undoPatternBuffer_Indexes[undo.currentIndex] = mtProject.values.actualPattern;
     storePatternSelection(undo.currentIndex);
+    ffHookPatternUndoStored(undo.currentIndex);
 
     undo.redoPossibility = 0;
     if (undo.currentIndex >= (UNDO_CAPACITY - 1))
@@ -223,6 +225,48 @@ void cFileManager::undoSongPattern()
 #endif
 }
 
+// Capture (mtCapture.h capspill): the song Undo ring keeps the file of an other pattern a press wrote into, the one Undo of the press writes it back
+uint8_t cFileManager::captureBackup(uint8_t patternIndex)
+{
+    const uint8_t slot = undoSong.nextIndex;
+    storeSongUndoRevision(patternIndex);
+    return slot;
+}
+
+bool cFileManager::captureRestore(uint8_t slot, uint8_t patternIndex)
+{
+    if (slot >= UNDO_SONG_CAPACITY || undoSongBufferIndexes[slot] != patternIndex)
+    {
+        return false;
+    }
+    char filePath[PATCH_SIZE]{ 0 };
+    snprintf(filePath, PATCH_SIZE, "Workspace/patterns/pattern_%02d.mtp", patternIndex);
+    writePatternFile(filePath, &undoSongBuffer[slot]);
+    updatePatternBitmask(patternIndex, &undoSongBuffer[slot]);
+    captureChanged(patternIndex);
+    if (uint8_t((slot + 1) % UNDO_SONG_CAPACITY) == undoSong.nextIndex && undoSong.storedCount > 0)
+    {   // the newest entry of the song Undo: it is used up
+        undoSong.nextIndex = slot;
+        undoSong.storedCount--;
+    }
+    return true;
+}
+
+// the next pattern of the song waits in the buffer pattern, read from a file that has changed since: ask for it again (loadPerformanceTrackToBuffer)
+void cFileManager::captureChanged(uint8_t patternIndex)
+{
+    DISABLE_GLOBAL_INTERRUPTS();
+    if (preloadedPattern == patternIndex && requestedPattern == 0)
+    {
+        requestedPattern = patternIndex;
+    }
+    if (preloadedPattern == patternIndex)
+    {
+        preloadedPattern = 0;
+    }
+    ENABLE_GLOBAL_INTERRUPTS();
+}
+
 void cFileManager::undoPattern()
 {
 #ifdef FEATURE_PARTS
@@ -261,6 +305,7 @@ void cFileManager::undoPattern()
 
         setActualPatternStructChanged();
         undo.redoPossibility++;
+        if (ffHookPatternUndone(undo.currentIndex)) undo.redoPossibility = 0;
     }
 }
 void cFileManager::redoPattern()

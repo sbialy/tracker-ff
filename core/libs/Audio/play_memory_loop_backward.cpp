@@ -1,5 +1,6 @@
 #include "Audio.h"
 #include "play_memory.h"
+#include "play_memory_read.h"
 #include "utility/dspinst.h"
 #include <cmath>
 
@@ -78,7 +79,7 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopBackwardNormal()
                         interpolationDif = 0;
                     else
                         interpolationDif =
-                          (readRaw(in, iPitchCounter + interpOffset) - currentSampelValue);
+                          (readRaw(in, pm_read::seamNeighbour(iPitchCounter, interpOffset, loopEndPoint)) - currentSampelValue);
                     currentInterpolationFraction = (currentFractionPitchCounter < 0)
                                                      ? -currentFractionPitchCounter
                                                      : currentFractionPitchCounter;
@@ -109,6 +110,8 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopBackwardNormal()
                         iPitchCounter =
                           constrainsInSamples.loopPoint2 - (loopStartPoint - iPitchCounter);
                         iPitchCounter = keepInLoop(iPitchCounter, loopStartPoint, loopEndPoint);
+                        if (iPitchCounter >= loopEndPoint)
+                            iPitchCounter = loopEndPoint - 1; // never on Loop End itself
                     }
                     else if (iPitchCounter >= loopEndPoint)
                     {
@@ -146,9 +149,9 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopBackwardNormal()
                         if (pitchSmoothingControlCounter <= constrainsInSamples.pitchSmoothing)
                         {
                             pitchControl += pitchSmoothingControl;
-                            if (pitchControl > notes[MAX_NOTE - 1])
+                            if (pitchControl > notes[keyLimit - 1])
                             {
-                                pitchControl = notes[MAX_NOTE - 1];
+                                pitchControl = notes[keyLimit - 1];
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
                             else if (pitchControl < notes[MIN_NOTE])
@@ -172,7 +175,7 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopBackwardNormal()
                         interpolationDif = 0;
                     else
                         interpolationDif =
-                          (readSampleAtRel(in, iPitchCounter + interpOffset) - currentSampelValue);
+                          (readSampleAtRel(in, pm_read::seamNeighbour(iPitchCounter, interpOffset, loopEndPoint)) - currentSampelValue);
 
                     currentInterpolationFraction = (currentFractionPitchCounter < 0)
                                                      ? -currentFractionPitchCounter
@@ -211,6 +214,8 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopBackwardNormal()
                         iPitchCounter =
                           constrainsInSamples.loopPoint2 - (loopStartPoint - iPitchCounter);
                         iPitchCounter = keepInLoop(iPitchCounter, loopStartPoint, loopEndPoint);
+                        if (iPitchCounter >= loopEndPoint)
+                            iPitchCounter = loopEndPoint - 1; // never on Loop End itself
                     }
                     else if (iPitchCounter >= loopEndPoint)
                     {
@@ -302,7 +307,7 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopBackwardReverse()
                         interpolationDif = 0;
                     else
                         interpolationDif =
-                          (readRaw(in, iPitchCounter + interpOffset) - currentSampelValue);
+                          (readRaw(in, pm_read::seamNeighbour(iPitchCounter, interpOffset, loopEndPoint)) - currentSampelValue);
                     currentInterpolationFraction = (currentFractionPitchCounter < 0)
                                                      ? -currentFractionPitchCounter
                                                      : currentFractionPitchCounter;
@@ -373,9 +378,9 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopBackwardReverse()
                         if (pitchSmoothingControlCounter <= constrainsInSamples.pitchSmoothing)
                         {
                             pitchControl += pitchSmoothingControl;
-                            if (pitchControl > notes[MAX_NOTE - 1])
+                            if (pitchControl > notes[keyLimit - 1])
                             {
-                                pitchControl = notes[MAX_NOTE - 1];
+                                pitchControl = notes[keyLimit - 1];
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
                             else if (pitchControl < notes[MIN_NOTE])
@@ -399,7 +404,7 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopBackwardReverse()
                         interpolationDif = 0;
                     else
                         interpolationDif =
-                          (readSampleAtRel(in, iPitchCounter + interpOffset) - currentSampelValue);
+                          (readSampleAtRel(in, pm_read::seamNeighbour(iPitchCounter, interpOffset, loopEndPoint)) - currentSampelValue);
 
                     currentInterpolationFraction = (currentFractionPitchCounter < 0)
                                                      ? -currentFractionPitchCounter

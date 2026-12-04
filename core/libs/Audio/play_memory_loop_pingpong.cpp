@@ -73,7 +73,7 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopPingPongNormal()
             {
                 if ((int32_t)length > iPitchCounter)
                 {
-                    pm_read::readPingPong(in, iPitchCounter, interpOffset, interpolationCondition, currentSampelValue, interpolationDif);
+                    pm_read::readLoopPingPong(in, iPitchCounter, interpOffset, loopEndPoint, interpolationCondition, currentSampelValue, interpolationDif);
                     currentInterpolationFraction = (currentFractionPitchCounter < 0)
                                                      ? -currentFractionPitchCounter
                                                      : currentFractionPitchCounter;
@@ -146,9 +146,9 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopPingPongNormal()
                         if (pitchSmoothingControlCounter <= constrainsInSamples.pitchSmoothing)
                         {
                             pitchControl += pitchSmoothingControl;
-                            if (pitchControl > notes[MAX_NOTE - 1])
+                            if (pitchControl > notes[keyLimit - 1])
                             {
-                                pitchControl = notes[MAX_NOTE - 1];
+                                pitchControl = notes[keyLimit - 1];
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
                             else if (pitchControl < notes[MIN_NOTE])
@@ -171,7 +171,7 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopPingPongNormal()
                         interpolationDif = 0;
                     else
                         interpolationDif =
-                          (readSampleAtRel(in, iPitchCounter + interpOffset) - currentSampelValue);
+                          (readSampleAtRel(in, pm_read::seamNeighbour(iPitchCounter, interpOffset, loopEndPoint)) - currentSampelValue);
 
                     currentInterpolationFraction = (currentFractionPitchCounter < 0)
                                                      ? -currentFractionPitchCounter
@@ -303,7 +303,7 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopPingPongReverse()
                         interpolationDif = 0;
                     else
                         interpolationDif =
-                          (readRaw(in, iPitchCounter + interpOffset) - currentSampelValue);
+                          (readRaw(in, pm_read::seamNeighbour(iPitchCounter, interpOffset, loopEndPoint)) - currentSampelValue);
                     currentInterpolationFraction = (currentFractionPitchCounter < 0)
                                                      ? -currentFractionPitchCounter
                                                      : currentFractionPitchCounter;
@@ -377,9 +377,9 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopPingPongReverse()
                         if (pitchSmoothingControlCounter <= constrainsInSamples.pitchSmoothing)
                         {
                             pitchControl += pitchSmoothingControl;
-                            if (pitchControl > notes[MAX_NOTE - 1])
+                            if (pitchControl > notes[keyLimit - 1])
                             {
-                                pitchControl = notes[MAX_NOTE - 1];
+                                pitchControl = notes[keyLimit - 1];
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
                             else if (pitchControl < notes[MIN_NOTE])
@@ -399,7 +399,7 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopPingPongReverse()
                         interpolationDif = 0;
                     else
                         interpolationDif =
-                          (readSampleAtRel(in, iPitchCounter + interpOffset) - currentSampelValue);
+                          (readSampleAtRel(in, pm_read::seamNeighbour(iPitchCounter, interpOffset, loopEndPoint)) - currentSampelValue);
 
                     currentInterpolationFraction = (currentFractionPitchCounter < 0)
                                                      ? -currentFractionPitchCounter

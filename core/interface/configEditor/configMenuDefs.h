@@ -373,7 +373,7 @@ const char lineInChannelDesc[] = {
     "monitoring and recording can be in Stereo or use the selected Left / Right channel."
 #else
     "Sets physical Line Input channel configuration for Global Mixer and Sample Recorder: only "
-    "monitoring can be Stereo but recording will sum to mono. Mono settings use the selected Left "
+    "monitoring can be Stereo, a stereo take needs linked stereo pairs, else recording sums to mono. Mono settings use the selected Left "
     "/ Right channel for both monitoring and recording."
 #endif
 };

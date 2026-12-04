@@ -1,0 +1,36 @@
+# IMX round 4 (parity R4 row 32): the Table of a live note on a synth part that plays a plugin engine (ALCO, picked in the Model list) runs on through the
+# release tail and ends once the voice is silent, as on the original (tableVoiceSilent, Synth::plugPartActive). Before: it ended at the note release, the
+# stock library has no voice state. Setup (plus_flows.sh, poke file): Synth 1 plays step 1 of track 1, table 1 bound to it (4 rows, loop). The step plays
+# once so the track knows its instrument, then a MIDI keyboard note on the track (trackmidi on / off, 1 s apart) starts the table from row 0.
+# plus_flows.sh reads the trace (UISHOT_TRACE_PLUGPART): after the note off a line with the part still sounding AND the table still running, then the
+# table gone and the part silent.
+# Replay: plus_flows.sh mini
+title: Table runs through the release tail of a plugin engine (Tracker Mini, parity R4 row 32)
+check: texts
+pause: 80ms
+
+wait 1500ms
+press Instr
+wait 400ms
+tap Up x3
+wait 300ms
+release Instr
+wait 600ms
+press Menu
+wait 400ms
+tap Right
+wait 300ms
+release Menu
+wait 1500ms
+expect text "Synth 1"
+tap Down x5
+wait 1500ms
+expect text "ALCO"
+tap Fn1
+wait 1000ms
+tap Play
+wait 2500ms
+tap Play
+wait 500ms
+wait 3000ms
+expect text "ALCO"

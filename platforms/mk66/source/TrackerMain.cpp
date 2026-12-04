@@ -15,6 +15,7 @@ extern void updateHardware();
 Tracker* trackerInstance;
 PlatformImpl platform;
 
+extern "C" void ffWdogKick(); // PlatformImpl.cpp
 extern "C" void resetToOffState();    // PlatformImpl.cpp
 extern "C" void resetAfterPowerOff(); // PlatformImpl.cpp: the off state, or a start in the restart mode
 
@@ -49,7 +50,13 @@ void updateInputBuffers(void* data)
 {
     if (trackerInstance != nullptr)
     {
+#ifdef FEATURE_USB_AUDIO_IN
+        // computer -> Tracker (the recorder's USB source): the block the ring holds, nullptr while the recorder does not listen
+        trackerInstance->updateInputAudioBuffers(
+          data, const_cast<int16_t*>(ffUsbAudioInBlock()), kAudioBlockSamples);
+#else
         trackerInstance->updateInputAudioBuffers(data, nullptr, kAudioBlockSamples);
+#endif
     }
 }
 
@@ -72,6 +79,12 @@ void setup()
 //=======================================================================
 void loop()
 {
+    // the software watchdog (PlatformImpl.cpp ffWdogTick): a pass of the loop is the sign of life, not while the unit is off or in
+    // the power-off sequence (that has its own guard and sleeps without coming round)
+    if (platform.getPowerMode() && !platform.powerOffGuardArmed())
+    {
+        ffWdogKick();
+    }
     updateHardware();
 
     platform.update();

@@ -62,6 +62,10 @@ class Keys : public I2cDevice
     uint8_t isButtonPressed(uint8_t n);
     inline uint8_t isButtonHold(uint8_t n) { return buttonPush[n] && holdFactor[n] > 0; }
 
+    // The MIDI remote holds a button as a finger does. Returns true when the combined state (matrix or remote) changed, so the caller
+    // sends the press or release event. Same behaviour as the MK66 Keys.
+    bool setRemote(uint8_t button, bool down);
+
     uint8_t keyInt = 0;
 
   private:
@@ -80,6 +84,11 @@ class Keys : public I2cDevice
     uint8_t buttonPush[BUTTON_MAX] = { 0 };
     uint32_t holdTimeMs[BUTTON_MAX];
     uint8_t holdFactor[BUTTON_MAX] = { 0 };
+
+    uint64_t physHeld = 0;   // bit n: the matrix holds button n
+    uint64_t remoteHeld = 0; // bit n: the MIDI remote holds button n
+
+    void physical(uint8_t button, bool down);
 
     uint8_t getKeyEvent();
     uint8_t getKeyEventCount();

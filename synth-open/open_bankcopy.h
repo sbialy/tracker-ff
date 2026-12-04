@@ -33,8 +33,10 @@ inline std::string bankFileName(int part, int index)
 // `prune` false (project save, the destination is the project folder in Projects): nothing is ever removed there, a file the source lacks
 // leaves the destination's file as it is. False: some file could not be copied or removed, or the card could not say, the caller reports
 // it and nothing has been removed on a guess. The files that were not touched are as they were.
+// `forget` (project save): bit n is a slot 1..15 the user deleted. When the source lacks that file it is removed from the destination too
+// (with its .bak), the one removal a save makes. Everything else a save does is unchanged.
 template <class Ops>
-bool copyPartBank(Ops& ops, int part, const std::string& srcDir, const std::string& dstDir, bool prune)
+bool copyPartBank(Ops& ops, int part, const std::string& srcDir, const std::string& dstDir, bool prune, uint32_t forget = 0)
 {
     static_assert(kBankFiles <= 32, "one bit per file");
     uint32_t absent = 0;
@@ -76,9 +78,9 @@ bool copyPartBank(Ops& ops, int part, const std::string& srcDir, const std::stri
             return false;
         }
     }
-    for (int i = 1; prune && i < kBankFiles; i++)
+    for (int i = 1; (prune || forget) && i < kBankFiles; i++)
     {
-        if (!(absent & (1u << i)))
+        if (!(absent & (1u << i)) || !(prune || (forget & (1u << i))))
         {
             continue;
         }

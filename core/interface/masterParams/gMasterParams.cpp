@@ -2,6 +2,7 @@
 #include "mtAudioEngine.h"
 #endif
 #include "fx_auto_mute.h"
+#include "stereoPairs.h"
 #include "ampLogarythmicValues.h"
 #include "mtMasterEnhancer.h"
 #ifdef FEATURE_SYNTH
@@ -52,6 +53,8 @@ const char* const saturationListTexts[kSaturationTypeEnd] = { "Hard Clip",
                                                              "Soft Knee"
 #endif
 };
+
+#include "gMasterParams_ff.inc"
 
 void cMasterParams::initDisplayControls()
 {
@@ -259,10 +262,14 @@ void cMasterParams::initDisplayControls()
     propLimiterSidechain.colors = nullptr;
     limiterSidechainList = display.createControl<cList>(&propLimiterSidechain);
 
-    saturationListData.linesCount = 5;
+    saturationListData.linesCount = std::min<uint16_t>(kSatListCount, 14);
     saturationListData.start = 0;
-    saturationListData.length = kSaturationTypeEnd;
+    saturationListData.length = kSatListCount;
+#if defined(FEATURE_SAT_SOFTKNEE) && !defined(FEATURE_PLUG_HOST) && !defined(FEATURE_FF_DIRT)
+    saturationListData.data = (char**)saturationListNames;
+#else
     saturationListData.data = (char**)saturationListTexts;
+#endif
 
     strControlProperties saturationListProperties;
     saturationListProperties.style =
@@ -275,9 +282,7 @@ void cMasterParams::initDisplayControls()
     saturationListProperties.data = &saturationListData;
     saturationListProperties.colors = nullptr;
     saturationList = display.createControl<cList>(&saturationListProperties);
-#ifdef FEATURE_PLUG_HOST
-    plugUiInitControls(); // the Master Inserts page's two extra list columns, the page starts closed
-#endif
+    FF_GMP_PLUG_INIT_CONTROLS(); // the Master Inserts page's two extra list columns, the page starts closed
 }
 
 void cMasterParams::showMasterScreen()
@@ -861,56 +866,7 @@ void cMasterParams::showLimiterSidechain()
     display.refreshControl(label[4]);
 }
 
-#ifdef FEATURE_SEND_DUCK
-// Send ducking page (a second page of the limiter screen, same places: 0 depth, 1 release, 2 threshold, 3 meter, 4 source)
-void cMasterParams::showDuckDepth()
-{
-    const DuckParams& d = engine.getSendDuck();
-    snprintf(duckDepthVal, sizeof(duckDepthVal), "%d%%", d.depth);
-    display.setControlValue(barControl[0], d.depth);
-    display.refreshControl(barControl[0]);
-    display.setControlText2(label[0], duckDepthVal);
-    display.refreshControl(label[0]);
-}
-
-void cMasterParams::showDuckRelease()
-{
-    const DuckParams& d = engine.getSendDuck();
-    snprintf(duckReleaseVal, sizeof(duckReleaseVal), "%d ms", (int)(duckReleaseMs(d.release) + 0.5f));
-    display.setControlValue(barControl[1], d.release);
-    display.refreshControl(barControl[1]);
-    display.setControlText2(label[1], duckReleaseVal);
-    display.refreshControl(label[1]);
-}
-
-void cMasterParams::showDuckThreshold()
-{
-    const DuckParams& d = engine.getSendDuck();
-    snprintf(duckThresholdVal, sizeof(duckThresholdVal), "%d dB", (int)lroundf(duckThresholdDb(d.thresh)));
-    display.setControlValue(barControl[2], d.thresh);
-    display.setControlShow(barControl[2]);
-    display.refreshControl(barControl[2]);
-    display.setControlText2(label[2], duckThresholdVal);
-    display.refreshControl(label[2]);
-}
-
-void cMasterParams::showDuckMeter()
-{
-    display.setControlValue(barControl[3], duckMeterValue);
-    display.setControlShow(barControl[3]);
-    display.refreshControl(barControl[3]);
-}
-
-void cMasterParams::showDuckSource()
-{
-    const uint8_t src = engine.getSendDuck().source;
-    display.setControlValue(limiterSidechainList, src);
-    display.refreshControl(limiterSidechainList);
-
-    display.setControlText2(label[4], limiterSidechainListTxt[src]);
-    display.refreshControl(label[4]);
-}
-#endif
+#include "gMasterParams_duck.inc"
 
 // EQ
 
@@ -1131,6 +1087,25 @@ void cMasterParams::resizeBarControl(displayMode val)
     uint32_t shadow = (display.getTheme().bottomScreenShadow > 0 ? controlStyleBottomShadow : 0);
     uint32_t gradient = (display.getTheme().barShadow > 0 ? controlStyleGradient : 0);
 
+    // the track strips: Track N sits in slot N on every page. On the Mixer a linked stereo pair is two strips (L meter in the odd slot, R meter in
+    // the even one) under ONE header and ONE mute label that span both slots, the follower's own header and label are hidden
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        const bool span = val == displayMode::mixer && stereopairs::isLeader(i);
+        const int centre = span ? (800 / 8) * i + (800 / 8) : (800 / 8) * i + (800 / 16);
+        display.setControlPosition(trackNameLabel[i], centre, 32);
+        display.setControlSize(trackNameLabel[i], span ? 800 / 4 - 4 : 800 / 8 - 4, -1);
+        display.setControlPosition(label[i], centre, 424);
+        if (val == displayMode::mixer)
+            display.setControlSize(label[i], span ? 800 / 4 - 6 : 800 / 8 - 6, -1);
+        else if (val == displayMode::mixerDelayReverb)
+        {
+            // back from a Mixer with a pair: the labels are one slot wide again and the follower's one is there
+            display.setControlSize(label[i], 800 / 8 - 6, -1);
+            display.setControlShow(label[i]);
+        }
+    }
+
     if (val == displayMode::masterValues)
     {
         if (!isLimiterScreen)
@@ -1171,6 +1146,20 @@ void cMasterParams::resizeBarControl(displayMode val)
             display.setControlPosition(barControl[i], (800 / 8) * i + 2 + 800 / 16, 64);
             display.setControlSize(barControl[i], 800 / 16 - 3, 359);
             display.refreshControl(barControl[i]);
+
+            // a follower's header and mute label are covered by its leader's, its volume bar shows the pair's volume and its meter the R bus
+            if (stereopairs::isFollower(i))
+            {
+                display.setControlHide(trackNameLabel[i]);
+                display.setControlHide(label[i]);
+            }
+            else
+            {
+                display.setControlShow(trackNameLabel[i]);
+                display.setControlShow(label[i]);
+            }
+            display.refreshControl(trackNameLabel[i]);
+            display.refreshControl(label[i]);
         }
 #ifdef FEATURE_SYNTH
         for (uint8_t i = 8; i < 8 + kSynthParts; i++)
@@ -1300,17 +1289,8 @@ void cMasterParams::showVolume()
 
 void cMasterParams::showSaturationType()
 {
-#ifdef FEATURE_PLUG_HOST
-    // built-in entries plus the master insert plugins (synth-open/plug_ui.cpp)
-    plugUiSatList(&saturationListData);
-    display.setControlValue(saturationList, plugUiSatPos());
-    display.refreshControl(saturationList);
-
-    display.setControlText2(label[5], plugUiSatText());
-    display.refreshControl(label[5]);
-    return;
-#endif
-    display.setControlValue(saturationList, mtProject.values.saturationType);
+    FF_GMP_PLUG_SAT_SHOW_OR_RETURN(); // built-in entries plus the master insert plugins (synth-open/plug_ui.cpp)
+    display.setControlValue(saturationList, satListPos(mtProject.values.saturationType));
     display.refreshControl(saturationList);
 
     display.setControlText2(label[5], saturationListTexts[mtProject.values.saturationType]);
@@ -1412,6 +1392,11 @@ void cMasterParams::showDelaySyncEnable()
 void cMasterParams::showDelayRate()
 {
     uint8_t rateIdx = (mtProject.values.delayParams & (0b00111111));
+    // The index is six bits of a project value, and nothing checks it when a project is loaded.
+    // The delay uses its last rate for such a value, so show that one.
+    constexpr uint8_t kLastRateIdx = sizeof(delaySyncRates) / sizeof(delaySyncRates[0]) - 1;
+    if (rateIdx > kLastRateIdx)
+        rateIdx = kLastRateIdx;
 
     display.setControlValue(delaySyncRateList, rateIdx);
     display.refreshControl(delaySyncRateList);
@@ -1509,7 +1494,7 @@ void cMasterParams::showMixerScreen()
         showLevelBar(i, &trackLevel[i]);
         showTrackVolumeBar(i);
 
-        display.setControlText(trackNameLabel[i], &mtProject.values.TrackNames[i][0]);
+        display.setControlText(trackNameLabel[i], stereopairs::isLeader(i) ? (char*)stereopairs::label(i >> 1) : &mtProject.values.TrackNames[i][0]);
         display.setControlShow(trackNameLabel[i]);
         display.refreshControl(trackNameLabel[i]);
 
@@ -1524,7 +1509,7 @@ void cMasterParams::showMixerScreen()
     }
 
     display.refreshControl(bgLabel);
-    display.setControlValue(bgLabel, 255);
+    display.setControlValue(bgLabel, 255 & ~stereopairs::hiddenMask()); // no divider inside a pair's label
 
     display.setControlHide(frameControl);
     display.refreshControl(frameControl);
@@ -1844,22 +1829,26 @@ void cMasterParams::showLevelBar(uint8_t n, strTrackLevel* level)
 
 void cMasterParams::showTrackVolumeBar(uint8_t n)
 {
-    float trackVolumeInDecybels = calcLevelDecybelValue(mtProject.values.trackVolume[n]);
+    // a linked pair has one volume and one mute: both of its strips draw the leader's, the label under them is the leader's too
+    const uint8_t b = (uint8_t)stereopairs::base(n);
+    float trackVolumeInDecybels = calcLevelDecybelValue(mtProject.values.trackVolume[b]);
 
-    sprintf(mixerVolumeLabel[n], "%0.2f dB", trackVolumeInDecybels);
+    sprintf(mixerVolumeLabel[b], "%0.2f dB", trackVolumeInDecybels);
 
     display.setControlShow(trackVolumeBar[n]);
 
-    if (mtProject.values.trackMute[n])
+    if (mtProject.values.trackMute[b])
         display.setControlColors(trackVolumeBar[n], display.getTheme().inactiveBarColors);
     else
         display.setControlColors(trackVolumeBar[n], display.getTheme().activeBarColors);
 
-    display.setControlValue(trackVolumeBar[n], mtProject.values.trackVolume[n]);
+    display.setControlValue(trackVolumeBar[n], mtProject.values.trackVolume[b]);
 
-    display.setControlText(label[n], mixerVolumeLabel[n]);
-
-    display.refreshControl(label[n]);
+    if (n == b)
+    {
+        display.setControlText(label[n], mixerVolumeLabel[n]);
+        display.refreshControl(label[n]);
+    }
     display.refreshControl(trackVolumeBar[n]);
 
     display.synchronizeRefresh();

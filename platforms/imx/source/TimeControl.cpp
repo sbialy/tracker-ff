@@ -135,9 +135,29 @@ void delayMicroseconds(uint32_t valueUs)
 
 extern "C"
 {
-    void SysTick_Handler()
+    extern volatile uint32_t ff_audio_isr_ms;                  // output_i2s.cpp: the ms the audio interrupt was entered, 0 while it is not running
+    void ffImxAudioStuck(const uint32_t* frame);                // FaultRestart.cpp
+    constexpr uint32_t kAudioStuckMs = 500;                     // a block takes 3 ms at most
+
+    __attribute__((used)) void SysTickBody(const uint32_t* frame)
     {
-        msTicks++;
+        const uint32_t now = msTicks + 1;
+        msTicks = now;
         cyclesTicks = DWT->CYCCNT;
+        const uint32_t a = ff_audio_isr_ms;
+        if (a != 0 && now - a >= kAudioStuckMs)
+        {
+            ffImxAudioStuck(frame);
+        }
+    }
+
+    // naked: the stuck check needs the stacked frame (msp or psp by EXC_RETURN bit 2), the pc the audio interrupt hangs in
+    __attribute__((naked)) void SysTick_Handler()
+    {
+        __asm volatile("tst lr, #4\n\t"
+                       "ite eq\n\t"
+                       "mrseq r0, msp\n\t"
+                       "mrsne r0, psp\n\t"
+                       "b SysTickBody\n\t");
     }
 }

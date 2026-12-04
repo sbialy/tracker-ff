@@ -45,7 +45,8 @@ extern "C" unsigned f_stat(const char* path, void*)
 
 // ---- Profiler.cpp (stack watermark and CPU meter of the device)
 Profiler* Profiler::instance = nullptr;
-void Profiler::init() {}
+void hostHeapProfilerInit();   // host_heapmodel.cpp: the heap shape Profiler::init leaves on the unit (IMX heap model only)
+void Profiler::init() { hostHeapProfilerInit(); }
 long hostHeapFreeBytes();   // host_heapmodel.cpp: free bytes of the device heap model, -1 when it is off
 size_t Profiler::freeRamBytes() { const long f = hostHeapFreeBytes(); return f >= 0 ? size_t(f) : 40000; }
 size_t Profiler::maxStackBytes() { return 3000; }
@@ -95,6 +96,16 @@ bool nvmProgram(uint32_t, const uint8_t*) { return false; }
 const NvmStats& nvmStats() { static NvmStats s{}; return s; }
 void nvmStatsReset() {}
 void nvmLegacy(bool) {}
+}   // namespace plug
+#endif
+
+// ---- plug::syncCode on the plus and mini sims without BRIDGE=1: plug_host.cpp defines it for the MK66 only (the IMX loader's cache step
+// is plug_imx.cpp's imx::syncCode), the open stack's plug_synth.cpp start() still calls it. The host has no code cache, and with the empty
+// bank above start() never runs. BRIDGE=1 builds take start() from host_synthcheck.cpp and keep their link as it was
+#if defined(PLATFORM_IMX) && !defined(UISHOT_BRIDGE)
+namespace plug
+{
+void syncCode() {}
 }   // namespace plug
 #endif
 

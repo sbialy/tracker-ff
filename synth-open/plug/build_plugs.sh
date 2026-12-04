@@ -16,7 +16,7 @@ SO="$(cd "$HERE/.." && pwd)"
 mkdir -p "${1:?output dir}"
 OUT="$(cd "$1" && pwd)"
 PY="${PY:-$(sh "$SO/tools/pyenv.sh" python)}" || exit 2
-: "${TOOLCHAIN:?set TOOLCHAIN to the agt 10.3 prefix}"
+: "${TOOLCHAIN:?set TOOLCHAIN to the agt 12.3.rel1 prefix}"
 mkdir -p "$OUT"
 cd "$SO"
 # Worked examples of docs/plugin_sdk.md, in OUT/examples (kept apart from the shipped set: do not copy them to a card by accident)

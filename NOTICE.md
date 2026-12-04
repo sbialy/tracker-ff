@@ -13,6 +13,7 @@ tracker-ff (a fork of Polyend Tracker Community Edition, CE) incorporates or lin
 * **Location**: `platforms/imx/drivers/`, `platforms/imx/device/`, `platforms/imx/usb/`, `platforms/imx/sdmmc/`, `platforms/mk66/3rdparty/SD/`, `platforms/mk66/3rdparty/I2C/`, `platforms/mk66/3rdparty/SDRAM/`
 * **License**: BSD-3-Clause
 * **Copyright**: Copyright (c) Freescale Semiconductor, Inc. / Copyright 2016-2022 NXP.
+* **MCUXpresso IDE runtime, startup and linker scripts** (i.MX RT, Code Red Technologies / NXP): `platforms/imx/linker/libcr_newlib_nohost.a` (prebuilt newlib nohost syscall stubs from the NXP MCUXpresso IDE), the generated linker scripts in `platforms/imx/linker/`, `platforms/imx/startup/startup_mimxrt1051.cpp`, `core/include/cr_section_macros.h` and `core/include/cr_mtb_buffer.h`. They carry the Code Red Technologies header and are subject to the NXP MCUXpresso IDE End User License Agreement (binary distribution targeting NXP silicon). The earlier Code Red licensed `platforms/imx/source/cpp_config.cpp` was replaced by a clean-room file (upstream e849dad0), so it is no longer part of this list.
 
 ## 3. FatFs - Generic FAT Filesystem Module
 * **Location**: `platforms/imx/fatfs/`, `platforms/mk66/3rdparty/SD/fatfs/`
@@ -21,7 +22,7 @@ tracker-ff (a fork of Polyend Tracker Community Edition, CE) incorporates or lin
 
 ## 4. Teensy Cores & Teensy Audio Library (PJRC)
 * **Location**: `platforms/mk66/3rdparty/teensy_core/`, `platforms/mk66/3rdparty/Audio/`, `core/libs/Audio/`
-* **License**: MIT / PJRC Permissive License
+* **License**: MIT / PJRC Permissive License (note: `AudioStream.{h,cpp}` and the Teensyduino core headers include PJRC's clause 2, a target-device condition, see the file headers)
 * **Copyright**: Copyright (c) 2014-2018 Paul Stoffregen, PJRC.COM, LLC.
 * **Exception**: ten files of the Arduino core in `platforms/mk66/3rdparty/teensy_core/` are GNU Lesser General Public License 2.1 (David A. Mellis and the Arduino team, the license notice is in each file header): `Client.h`, `Printable.h`, `Server.h`, `Stream.cpp`, `Stream.h`, `WCharacter.h`, `WMath.cpp`, `WString.cpp`, `WString.h` and `wiring_private.h`. They are compiled with the core but none of their code is linked into the firmware image (the image has no `String` or `Stream` symbol).
 

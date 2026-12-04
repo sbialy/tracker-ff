@@ -397,8 +397,9 @@ void playerEngine::fxReversePlayback(uint8_t fx_val, uint8_t fx_n)
 //******* position
 void playerEngine::fxPosition(uint8_t fx_val, uint8_t fx_n)
 {
-    if ((mtProject.instrument[currentInstrument_idx].sample.type == mtSampleTypeWavetable) &&
-        (mtProject.instrument[currentInstrument_idx].playMode == playModeWavetable))
+    if (((mtProject.instrument[currentInstrument_idx].sample.type == mtSampleTypeWavetable) &&
+         (mtProject.instrument[currentInstrument_idx].playMode == playModeWavetable)) ||
+        mtProject.instrument[currentInstrument_idx].isScan())
     {
         fxPositionWavetable(fx_val, fx_n);
     }
@@ -450,7 +451,7 @@ void playerEngine::fxPositionWavetable(uint8_t fx_val, uint8_t fx_n)
                           minFxPosition,
                           maxFxPosition,
                           0,
-                          mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber);
+                          mtProject.instrument[currentInstrument_idx].wtWindowCount());
     }
     else if (fx_n != MOST_SIGNIFICANT_FX)
     {
@@ -461,7 +462,7 @@ void playerEngine::fxPositionWavetable(uint8_t fx_val, uint8_t fx_n)
               minFxPosition,
               maxFxPosition,
               0,
-              mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber);
+              mtProject.instrument[currentInstrument_idx].wtWindowCount());
         }
     }
 
@@ -932,7 +933,8 @@ void playerEngine::fxCutoffLFO(uint8_t fx_val, uint8_t fx_n)
 //******* position LFO
 void playerEngine::fxPositionLFO(uint8_t fx_val, uint8_t fx_n)
 {
-    if (mtProject.instrument[currentInstrument_idx].playMode == playModeWavetable)
+    if ((mtProject.instrument[currentInstrument_idx].playMode == playModeWavetable) ||
+        mtProject.instrument[currentInstrument_idx].isScan())
     {
         fxPositionWavetableLFO(fx_val, fx_n);
     }
@@ -1535,7 +1537,7 @@ void playerEngine::endFxPositionWavetable(uint8_t fx_n)
               minFxPosition,
               maxFxPosition,
               0,
-              mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber);
+              mtProject.instrument[currentInstrument_idx].wtWindowCount());
         }
     }
 
@@ -2476,9 +2478,9 @@ void playerEngine::clearFxPositionWavetable()
     }
     else
     {
-        int32_t localWtPos = mtProject.instrument[currentInstrument_idx].wavetableCurrentWindow;
+        int32_t localWtPos = mtProject.instrument[currentInstrument_idx].wtBasePos();
         int32_t localWtCount =
-          mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber;
+          mtProject.instrument[currentInstrument_idx].wtWindowCount();
         int32_t localWtMod = currentEnvelopeModification[envWtPos] * localWtCount;
 
         if (localWtPos + localWtMod > localWtCount - 1)
@@ -2742,6 +2744,7 @@ void playerEngine::clearFxAmpRateLFO()
 
 void playerEngine::syncFxAmpLFO()
 {
+    const uint32_t ampPairSeed = (pairFollower != nullptr) ? (timer->micros() | 1u) : 0u; // one seed for L and R of a linked pair
     for (int channel = 0; channel < (int)playMemPtr.size(); channel++)
     {
         playMemPtr[channel]->envelopeNoteOff();
@@ -2750,6 +2753,7 @@ void playerEngine::syncFxAmpLFO()
           (mtProject.instrument[currentInstrument_idx].envelope[envAmp].loop == 1) &&
           (mtProject.instrument[currentInstrument_idx].lfo[envAmp].shape == lfoShapeRandom);
         playMemPtr[channel]->envelopeSetIsRandom(isAmpRandom);
+        playMemPtr[channel]->envelopeSetPairSeed(isAmpRandom ? ampPairSeed : 0u);
         playMemPtr[channel]->envelopeNoteOn(currentInstrument_idx, currentNote);
     }
 }

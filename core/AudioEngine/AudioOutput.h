@@ -59,11 +59,15 @@ class AudioOutput
     AudioMux limiterSidechainMux;
 #else
     AudioMux limiterSidechainMux[OutputChannels::kChannelsCount];
-    UsbOutputStream usbOutput;
 #endif
     AudioEffectLimiter limiter[OutputChannels::kChannelsCount];
-    AudioOutputStream outputStream;
     AudioMixer<FinalMixInputs::kFinalMixerSize> finalMixer[OutputChannels::kChannelsCount];
+    // after the final mixer: the audio objects update in creation order, so the line out (and the
+    // USB out on IMX) reads this block of the mixer instead of the previous one, 128 samples (2.9 ms) earlier
+    AudioOutputStream outputStream;
+#ifdef PLATFORM_IMX
+    UsbOutputStream usbOutput;
+#endif
     std::vector<AudioConnection*> connections;
 };
 

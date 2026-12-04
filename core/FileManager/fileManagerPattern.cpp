@@ -31,13 +31,31 @@ static_assert(PatternFileValidation::k16TracksPatternSize == sizeof(Sequencer::s
 
 void cFileManager::updateLoadWorkspacePattern()
 {
-    switch (currentOperationStep)
+    if (currentOperationStep == 0)
     {
-        case 0: savePatternToWorkspace(); break;
-        case 1: loadPatternFromWorkspace(currentPattern); break;
-        case 2: loadPatternFromWorkspaceFinish(); break;
-        default: stopOperationWithError(fmLoadPatternError); break;
+        savePatternToWorkspace();
+        if (currentOperation != fmLoadWorkspacePattern)
+        {
+            return;
+        }
     }
+
+    if (currentOperationStep == 1)
+    {
+        loadPatternFromWorkspace(static_cast<uint8_t>(currentPattern));
+        if (currentOperation != fmLoadWorkspacePattern)
+        {
+            return;
+        }
+    }
+
+    if (currentOperationStep == 2)
+    {
+        loadPatternFromWorkspaceFinish();
+        return;
+    }
+
+    stopOperationWithError(fmLoadPatternError);
 }
 
 //----------------------------------------------------------------------------------------
@@ -71,6 +89,14 @@ void cFileManager::loadPatternFromWorkspace(uint8_t index)
                                                        (uint8_t*)&fileManagerPatternBuffer,
                                                        sizeof(Sequencer::strPattern),
                                                        fileWholeOnce);
+
+    // A pattern is saved by removing its file and writing a new one. When power is lost in
+    // between, a file of zero length is left behind. It holds nothing, so it is loaded like
+    // a pattern without a file instead of failing the load of the whole project.
+    if (loadStatus == fileTransferEnd && fileSystem->getFileSize(patternFilename) == 0)
+    {
+        loadStatus = fileTransferFileNoExist;
+    }
 
     if (loadStatus == fileTransferEnd)
     {
@@ -312,7 +338,6 @@ bool cFileManager::saveWorkspacePatternNow(uint8_t index)
 //-----------------------------------------------------------
 //------------------------------------------------------------------------------------------------------------------
 
-#ifdef FEATURE_PARTS
 bool cFileManager::readWorkspacePatternTo(uint8_t index, Sequencer::strPattern* dest)
 {
     char p[PATCH_SIZE];
@@ -330,7 +355,6 @@ bool cFileManager::writeWorkspacePatternFrom(uint8_t index, Sequencer::strPatter
     snprintf(p, PATCH_SIZE, cWorkspacePatternFileFormat, index);
     return writePatternFile(p, src);
 }
-#endif
 
 bool cFileManager::writePatternFile(const char* filePath, Sequencer::strPattern* sourcePattern)
 {
@@ -423,6 +447,19 @@ bool cFileManager::readPatternFile(const char* filePath, Sequencer::strPattern* 
     return true;
 }
 
+// The player, the editors and the translations below index the steps of a track with its
+// length, and nothing but the size of a pattern file is checked when it is read.
+static void limitTrackLengths(Sequencer::strPattern* pattern)
+{
+    for (Sequencer::strPattern::strTrack& track : pattern->track)
+    {
+        if (track.length > Sequencer::MAXSTEP)
+        {
+            track.length = Sequencer::MAXSTEP;
+        }
+    }
+}
+
 void cFileManager::checkVersionAndTranslate(Sequencer::strPattern* pattern)
 {
 
@@ -432,6 +469,8 @@ void cFileManager::checkVersionAndTranslate(Sequencer::strPattern* pattern)
         {
             translatePatternFromFileVersion5ToFileVersion6(pattern);
         }
+
+        limitTrackLengths(pattern);
 
         if (pattern->header.fileStructureVersion[0] <= 1)
         {
@@ -457,6 +496,10 @@ void cFileManager::checkVersionAndTranslate(Sequencer::strPattern* pattern)
         {
             pattern->header.fileStructureVersion[i] = PATTERN_FILE_VERSION;
         }
+    }
+    else
+    {
+        limitTrackLengths(pattern);
     }
 
     translatePatternWithDifferentTrackCount(pattern);
@@ -607,7 +650,7 @@ void cFileManager::translatePatternFromFileVersion4ToFileVersion5(
     }
 }
 
-void cFileManager::translatePatternFromFileVersion5ToFileVersion6(
+__attribute__((noinline)) void cFileManager::translatePatternFromFileVersion5ToFileVersion6(
   Sequencer::strPattern* patternToTranslate)
 {
     struct strTrack_v5

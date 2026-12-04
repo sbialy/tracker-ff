@@ -1182,12 +1182,14 @@ void OpenPatch::cfgFromData(const PatchData& d, SlotCfg& out) const
             }
         }
     }
+    ModSlot res[kModSlots];
     for (int i = 0; i < kModSlots; i++)
     {
         const ModSlot c = resolveMod(d.mod[i]);
+        res[i] = c;
         out.mod[i] = { c.type, c.kind, c.shape, c.speed, c.dest, c.amount, c.sustain, c.attack, c.decay, c.release };
     }
-    out.modOn = modAnyOn(d.mod) ? 1 : 0;
+    modFlags(res, out.modOn, out.partOn);
     out.macroScale = d.macroMode == kMacroModeScale ? 1 : 0;
 }
 
@@ -1223,7 +1225,7 @@ void OpenPatch::buildCfg(SlotCfg& out) const
         const ModSlot& c = mod[s];
         out.mod[s] = { c.type, c.kind, c.shape, c.speed, c.dest, c.amount, c.sustain, c.attack, c.decay, c.release };
     }
-    out.modOn = modAnyOn(mod) ? 1 : 0;
+    modFlags(mod, out.modOn, out.partOn);
     out.macroScale = macroScaleMode ? 1 : 0;
 }
 
@@ -1275,6 +1277,11 @@ const char* modDestName(const Patch& p, int code)
     if (code >= kModPickMacro && code < kModPickMacro + kModMacros)
     {
         return op.getMetadata().macros[code - kModPickMacro].displayName.c_str();
+    }
+    if (code >= kModPickPart && code < kModPickPart + kModParts)
+    {
+        static const char* const kPartNames[kModParts] = { "Part Pan", "Part Gain", "Part Reverb", "Part Delay" };
+        return kPartNames[code - kModPickPart];
     }
     const EngineDef* d = op.getDef();
     return d && code >= 0 && code < d->paramCount && d->params[code].name ? d->params[code].name : "";
@@ -1553,6 +1560,24 @@ class OpenPatchStore final : public PatchStore
         }
         return n;
     }
+    // The file `file` and its .bak (an interrupted replace) are gone. False: the card failed or would not remove it, the file may still
+    // be there. A file that is not there is gone.
+    bool removeRaw(const std::string& file)
+    {
+        if (!fs)
+        {
+            return false;
+        }
+        for (const std::string& path : { file + ".bak", file })
+        {
+            const Presence p = fs->presence(path.c_str());
+            if (p == Presence::kUnknown || (p == Presence::kPresent && !fs->remove(path.c_str())))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
     // The file `file` becomes exactly these bytes, or stays as it was: they go to <file>.tmp first and replace the old file only when
     // all of them are written (an SD error, a full card or a power loss never leaves half a project file).
     bool writeRaw(const std::string& file, const uint8_t* data, size_t n)
@@ -1647,6 +1672,7 @@ struct PartBank
     uint8_t cur = 0;       // the slot open in the editor: the live patch holds its values
     int8_t from = -1;      // cur has no file yet: it began as a copy of this slot (-1: it has a file)
     bool applied = false;  // the FX replaced the live values and the live config, the edited values wait in the last row of vals
+    int8_t appliedSlot = -1; // the slot whose row the Patch FX copied in (valid while applied, -1: a Morph blend), for the slot delete
     float* vals = nullptr; // gBankVals[part]: (kPatchBankSlots + 1) * nParams, the slot rows then the shadow row
     SlotCfg* cfgs = nullptr; // gBankCfg[part]: the macros and automation slots of every slot file (the open slot's own stay in the patch)
 };
@@ -2180,6 +2206,51 @@ bool patchBankHas(int part, int slot)
     return bankMatches(b, gLive[part]) && (slot == b.cur || (b.valid & (1u << slot)));
 }
 
+uint16_t patchBankMask(int part)
+{
+    if (!partOk(part))
+    {
+        return 0;
+    }
+    const PartBank& b = gBank[part];
+    return bankMatches(b, gLive[part]) ? uint16_t(b.valid | (1u << b.cur)) : uint16_t(0);
+}
+
+bool patchBankDelete(int part, int slot, Patch& live, PatchStore& workspace)
+{
+    if (!partOk(part) || slot < 1 || slot >= kPatchBankSlots || gBank[part].cur == slot)
+    {
+        return false; // slot 0 is the base patch, the open slot is left first (Synth::deletePatchSlot)
+    }
+    char base[8];
+    patchSlotName(part, slot, base);
+    if (!static_cast<OpenPatchStore&>(workspace).removeRaw(std::string(base) + ".patch"))
+    {
+        return false; // the card did not say the file is gone: the bank row stays
+    }
+    PartBank& b = gBank[part];
+    OpenPatch* p = gLive[part];
+    OPEN_LOCK_AUDIO();
+    b.valid &= uint16_t(~(1u << slot));
+    if (b.applied && b.appliedSlot == slot && p)
+    {
+        // the part plays the deleted slot's values: back to slot 0 (the edited values when slot 0 is open, else its row)
+        if (b.cur != 0 && (b.valid & 1u) && bankMatches(b, p))
+        {
+            p->setValuesRaw(b.vals);
+            p->adoptCfg(b.cfgs);
+            b.appliedSlot = 0;
+        }
+        else
+        {
+            bankRestoreLocked(b, p);
+        }
+    }
+    OPEN_UNLOCK_AUDIO();
+    (void)live;
+    return true;
+}
+
 bool patchBankApply(int part, int slot)
 {
     if (!partOk(part) || slot < 0 || slot >= kPatchBankSlots)
@@ -2215,6 +2286,7 @@ bool patchBankApply(int part, int slot)
     }
     p->setValuesRaw(b.vals + size_t(slot) * n);
     p->adoptCfg(b.cfgs + slot); // the slot's macros and automation: a pointer, the instrument keeps or restarts its modulators (modSwitch)
+    b.appliedSlot = int8_t(slot);
     return true;
 }
 
@@ -2366,6 +2438,7 @@ bool patchBankMorph(int part, int slot, int amount)
         p->getValuesRaw(shadow); // A: the edited values of the open slot, kept as the Patch FX keeps them
         b.applied = true;
     }
+    b.appliedSlot = -1; // a blend of two slots
     const float* to = slot == b.cur ? shadow : b.vals + size_t(slot) * n;
     p->setValuesMorph(shadow, to, amount);
     // macros and automation switch with the discrete parameters, at the half

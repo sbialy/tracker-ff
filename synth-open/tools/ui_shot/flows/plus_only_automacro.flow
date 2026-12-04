@@ -1,0 +1,59 @@
+# Parity R2 row 1 (macro destination) on the Tracker+: as *_autoparam.flow up to the LFO on the first picker entry, then F2 puts the frame on the
+# Destination column and Down x2 steps past Shape 1 and Shape 2 to M1 (the original Tracker's order: wave group, M1..M6, part, the rest). The LFO
+# moves the M1 knob through Patch::setMacroValue and with it the final value of M1's first target (Patch::getParamFinalValue). Ends on the poke
+# reads of plus_flows.sh: slot 1 is an LFO of kind 1 (macro) dest 0, the knob and the target's final value move, after Off the knob is back
+title: Synth Automation on a macro (Tracker+, parity R2)
+check: texts
+pause: 90ms
+
+wait 1500ms
+press Instr
+wait 400ms
+tap Up x3
+wait 300ms
+release Instr
+wait 600ms
+tap Params
+wait 1200ms
+tap Params
+wait 1200ms
+tap Params
+wait 1500ms
+expect text "Synth Automation 3/4"
+expect text "Destination"
+tap F3
+wait 400ms
+tap Down
+wait 600ms
+expect text "Shape"
+tap F2
+wait 300ms
+tap Down x2
+wait 600ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+shot automacro-lfo
+tap F3
+wait 300ms
+tap Delete
+wait 600ms
+expect no-text "Shape"
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+tap Shift
+wait 400ms
+shot automacro-off

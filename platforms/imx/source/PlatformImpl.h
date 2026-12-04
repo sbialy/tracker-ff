@@ -29,6 +29,8 @@ class PlatformImpl final : public Platform
     virtual void setPowerButtonCallback(PowerButtonCallback) override;
     virtual bool getPowerButtonState() override;
     virtual bool readForceStartUp();
+    virtual bool takeFaultRecord(crashreport::Record& record) override; // FaultRestart.cpp
+    virtual void ackFaultRecord() override;                              // FaultRestart.cpp
 
     virtual Sgtl5000* getCodecAudio() override;
     virtual Radio* getRadio() override;

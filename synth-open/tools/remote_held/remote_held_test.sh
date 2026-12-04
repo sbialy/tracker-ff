@@ -10,6 +10,7 @@ OUT="$(mktemp -d "${TMPDIR:-/tmp}/remote_held.XXXXXX")"
 trap 'rm -rf "$OUT"' EXIT
 FIX=""; grep -q "void physical" "$FW/platforms/mk66/3rdparty/Buttons/Keys.h" && FIX="-DREMOTE_HELD_FIX"
 grep -q "releaseSource" "$FW/core/source/midiRemote.h" && FIX="$FIX -DREMOTE_HELD_UNPLUG"
+[ "${REMOTE_HELD_MINI:-0}" = 1 ] && FIX="$FIX -DTRACKER_MINI"   # the 44 key map of the Mini (key ids 0..43), same Keys logic as the IMX driver
 CXX="${CXX:-c++}"
 FLAGS=(-std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra $FIX
        -I "$HERE/stubs" -I "$FW/platforms/mk66/3rdparty/Buttons" -I "$FW/platforms/mk66/3rdparty/I2C" -I "$FW/platforms/mk66/source"

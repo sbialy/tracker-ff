@@ -6,6 +6,8 @@ using namespace mtAudioEngineConstans;
 
 AUDIO_CORE_RAM void playerEngine::update()
 {
+    if (pairLeader != nullptr)
+        return; // follower of a linked stereo pair: its chain is the leader's channel 1, the leader's update drives it
     if (isBlockedInstrument[currentInstrument_idx])
         return;
     //**************HANDLE UPDATE END RELEASE
@@ -28,6 +30,7 @@ AUDIO_CORE_RAM void playerEngine::update()
     envelopeCondition[envWtPos] =
       (mtProject.instrument[currentInstrument_idx].sample.type == mtSampleTypeWavetable) ||
       (mtProject.instrument[currentInstrument_idx].playMode == playModeWavetable) ||
+      mtProject.instrument[currentInstrument_idx].isScan() ||
       ((mtProject.instrument[currentInstrument_idx].sample.type == mtSampleTypeWaveFile) &&
        (mtProject.instrument[currentInstrument_idx].playMode == playModeGranular));
     envelopeCondition[envGranPos] =
@@ -323,7 +326,10 @@ inline void playerEngine::handleUpdateRefreshVolume()
         uint8_t volume = getMostSignificantVolume();
         float localAmount = getMostSignificantAmount();
 
-        modVolume(ampLogValues[volume] * localAmount);
+        float gain = ampLogValues[volume] * localAmount;
+        if (tableVol != 100)
+            gain *= float(tableVol) * 0.01f; // a table row's V (only when a table changed it: the stock product stays bit exact)
+        modVolume(gain);
     }
 }
 inline void playerEngine::handleUpdateRefreshPanning()
@@ -557,7 +563,7 @@ inline void playerEngine::handleUpdateRefreshWtPos()
 
         int32_t localWtPosisionMod =
           currentEnvelopeModification[envWtPos] *
-          mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber;
+          mtProject.instrument[currentInstrument_idx].wtWindowCount();
         uint32_t localWtPos = 0;
 
         if (trackControlParameter[(int)controlType::performanceMode]
@@ -574,7 +580,7 @@ inline void playerEngine::handleUpdateRefreshWtPos()
         }
         else
         {
-            localWtPos = mtProject.instrument[currentInstrument_idx].wavetableCurrentWindow;
+            localWtPos = mtProject.instrument[currentInstrument_idx].wtBasePos();
         }
 
         if ((int)(localWtPos + localWtPosisionMod) < 0)
@@ -582,11 +588,11 @@ inline void playerEngine::handleUpdateRefreshWtPos()
             localWtPos = 0;
         }
         else if ((int)(localWtPos + localWtPosisionMod) >
-                 (int)(mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber -
+                 (int)(mtProject.instrument[currentInstrument_idx].wtWindowCount() -
                        1))
         {
             localWtPos =
-              mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber - 1;
+              mtProject.instrument[currentInstrument_idx].wtWindowCount() - 1;
         }
         else
             localWtPos += localWtPosisionMod;
@@ -738,9 +744,11 @@ inline void playerEngine::handleUpdateRefreshAmpLFO()
                 bool isRandom = (curAmpLoop == 1) &&
                   (mtProject.instrument[currentInstrument_idx].lfo[envAmp].shape == lfoShapeRandom);
 
+                const uint32_t ampPairSeed = (isRandom && pairFollower != nullptr) ? (timer->micros() | 1u) : 0u;
                 for (int channel = 0; channel < (int)playMemPtr.size(); channel++)
                 {
                     playMemPtr[channel]->envelopeSetIsRandom(isRandom);
+                    playMemPtr[channel]->envelopeSetPairSeed(ampPairSeed);
                 }
             }
             else
@@ -811,7 +819,8 @@ inline void playerEngine::handleUpdateRefreshWtPosLFO()
           (mtProject.instrument[currentInstrument_idx].playMode == playModeGranular);
         const bool isWavetable =
           (mtProject.instrument[currentInstrument_idx].sample.type == mtSampleTypeWavetable) ||
-          (mtProject.instrument[currentInstrument_idx].playMode == playModeWavetable);
+          (mtProject.instrument[currentInstrument_idx].playMode == playModeWavetable) ||
+          mtProject.instrument[currentInstrument_idx].isScan();
 
         if (isWavetable || isGranular)
         {

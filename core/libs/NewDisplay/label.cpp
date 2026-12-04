@@ -307,7 +307,42 @@ void cLabel::update()
         text_y = text_y + lines_step_y;
 
         API_COLOR(colors[3]);
-        API_CMD_TEXT(text_x, text_y, font2->handle, textStyle2, text2);
+        if (style2 & controlStyleWrapText)
+        {
+            // the second text runs on in lines of at most the control width: a line ends at the last space that still fits (a word wider than
+            // the control is cut at the width), the lines are one step apart, at most kWrapLines of them
+            const char* line = text2;
+            for (uint8_t k = 0; k < kWrapLines && *line != 0; k++)
+            {
+                uint16_t n = getMaxTextLengthThatFitSpecificWidth(font2, line, width);
+                const uint16_t all = strlen(line);
+                uint16_t next = n;
+                if (n < all)
+                {
+                    uint16_t cut = n;
+                    while (cut > 0 && line[cut] != ' ')
+                    {
+                        cut--;
+                    }
+                    if (cut > 0)
+                    {
+                        n = cut;
+                        next = cut + 1; // the space
+                    }
+                    else if (n == 0)
+                    {
+                        n = next = 1;
+                    }
+                }
+                API_CMD_TEXT(text_x, text_y, font2->handle, textStyle2, line, n);
+                line += next;
+                text_y += lines_step_y;
+            }
+        }
+        else
+        {
+            API_CMD_TEXT(text_x, text_y, font2->handle, textStyle2, text2);
+        }
 
         if (style & controlStyleUnderline && (style & controlStyleVerticalText) == 0)
         {

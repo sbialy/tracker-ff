@@ -16,8 +16,8 @@ import re
 import subprocess
 import sys
 
-OBJDUMP = os.environ.get("TOOLCHAIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../agt/10.3/bin/arm-none-eabi-")) + "objdump"
-CXXFILT = os.environ.get("TOOLCHAIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../agt/10.3/bin/arm-none-eabi-")) + "c++filt"
+OBJDUMP = os.environ.get("TOOLCHAIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../agt/12.3.rel1/bin/arm-none-eabi-")) + "objdump"
+CXXFILT = os.environ.get("TOOLCHAIN", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../agt/12.3.rel1/bin/arm-none-eabi-")) + "c++filt"
 
 FN_RE = re.compile(r"^([0-9a-f]+) <(.+)>:$")
 INS_RE = re.compile(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$")
@@ -444,13 +444,13 @@ def main():
         pstack.append(n)
         best, bpath = 0, []
         calls, tails = edges.get(n, (set(), set()))
-        for c in calls:
+        for c in sorted(calls):
             dd, p = depth(c, stack)
             if dd > best:
                 best, bpath = dd, p
         own = frames[n] + best
         path = [n] + bpath
-        for c in tails:
+        for c in sorted(tails):
             dd, p = depth(c, stack)
             if dd > own:
                 own, path = dd, [n + " (tail)"] + p
@@ -540,7 +540,7 @@ def main():
             best = None
             bp = []
             calls, tails = edges.get(n, (set(), set()))
-            for c in calls | tails:
+            for c in sorted(calls | tails):
                 if tx.search(dem[c]):
                     v, p = (0, [c])
                 else:

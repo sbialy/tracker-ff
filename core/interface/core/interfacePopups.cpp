@@ -1,8 +1,10 @@
 #include "core/interfacePopups.h"
+#include "mtNoteName.h"
 #include "core/interface.h"
 
 #include "core/songTimer.h"
 #include "mtPadBoard.h"
+#include "mtTuning.h"
 #include "mtPadsBacklight.h"
 
 #include "mtSequencer.h"
@@ -224,7 +226,7 @@ void InterfacePopups::reloadPadsNotes()
 {
     for (uint8_t i = 0; i < 48; i++)
     {
-        interfaceGlobals.padNamesPointer[i] = (char*)mtNotes[mtPadBoard.getNoteFromPad(i)];
+        interfaceGlobals.padNamesPointer[i] = (char*)padName(i, mtPadBoard.getNoteFromPad(i));
     }
 }
 
@@ -260,6 +262,11 @@ void InterfacePopups::showNotesPopup()
 }
 
 char* noteKeyboardNames[8];
+#ifdef TRACKER_MINI
+// the Parts page names the keys of the Mini note keyboard itself while it feeds the keyboard's pad numbers to its pads handler (fSongParts.cpp),
+// nullptr: the keyboard is the notes'
+const char* partsKeyboardLabel(int key, int pad);
+#endif
 
 void InterfacePopups::showNotesKeyboardPopup(bool showEditButtons)
 {
@@ -274,6 +281,9 @@ void InterfacePopups::showNotesKeyboardPopup(bool showEditButtons)
     {
         int padIdx = noteToPadIdx(firstNoteIdx + idx);
         noteKeyboardNames[idx] = interfaceGlobals.padNamesPointer[padIdx];
+#ifdef TRACKER_MINI
+        if (const char* t = partsKeyboardLabel(idx, padIdx)) noteKeyboardNames[idx] = const_cast<char*>(t);
+#endif
     }
 
     if (showEditButtons)
@@ -538,13 +548,15 @@ void InterfacePopups::modifyMiniKeyboardFirstPadIdx(int8_t& idx, int delta)
     delta = -delta;
 
     assert(idx >= 0 && idx < interfacePadsCount);
+    // Oct- / Oct+ move one period of the project tuning (12 keys in the default 12-EDO), on all three trackers
+    const int octave = tuning::octaveKeys();
     if (delta > 1)
     {
-        delta = 12;
+        delta = octave;
     }
     else if (delta < -1)
     {
-        delta = -12;
+        delta = -octave;
     }
     int noteIdx = idxToNoteOrder[idx];
 
@@ -556,6 +568,7 @@ void InterfacePopups::modifyMiniKeyboardFirstPadIdx(int8_t& idx, int delta)
         {
             miniKeyboardFirstPadIdx = pair.first;
             idx = pair.first;
+            return;
         }
     }
 
@@ -945,11 +958,13 @@ void InterfacePopups::lightUpPads()
 
 void InterfacePopups::showActualInstrument()
 {
-    static char actualInstrName[SAMPLE_NAME_SIZE + 4];
+    static char actualInstrName[SAMPLE_NAME_SIZE + 8];
 
     uint8_t i = mtProject.values.lastUsedInstrument;
 
     sprintf(actualInstrName, "%d.", i + 1);
+    if (i < kSampleInstrumentsCount && mtProject.sampleMemory[i].isStereo)
+        strcat(actualInstrName, "ST "); // a stereo sample (linked stereo pairs on the original Tracker, stereoPairs.h)
 
     strncat(actualInstrName, mtProject.instrument[i].sample.file_name, 25);
 
@@ -985,12 +1000,16 @@ int InterfacePopups::listInstruments(enumStepPopups mode)
         for (uint8_t i = 0; i < kSampleInstrumentsCount; i++)
         {
             sprintf(&interfaceGlobals.intrumentsNames[instrIdx][0], "%d. ", i + 1);
+            if (mtProject.sampleMemory[i].isStereo)
+                strcat(&interfaceGlobals.intrumentsNames[instrIdx][0], "ST "); // a stereo sample (linked stereo pairs on the original Tracker, stereoPairs.h)
 
             if (mtProject.instrument[i].isActive)
             {
+                // the row holds SAMPLE_NAME_SIZE + 6 chars with the end mark: the name gives way to the number and the ST mark
+                const size_t room = size_t(SAMPLE_NAME_SIZE + 5) - strlen(&interfaceGlobals.intrumentsNames[instrIdx][0]);
                 strncat(&interfaceGlobals.intrumentsNames[instrIdx][0],
                         mtProject.instrument[i].sample.file_name,
-                        SAMPLE_NAME_SIZE);
+                        room < SAMPLE_NAME_SIZE ? room : SAMPLE_NAME_SIZE);
                 interfaceGlobals.intrumentsNames[instrIdx][SAMPLE_NAME_SIZE + 5] = 0;
             }
 

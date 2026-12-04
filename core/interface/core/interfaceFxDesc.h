@@ -2,6 +2,10 @@
 #ifndef INTERFACE_INTERFACEFXDESC_H_
 #define INTERFACE_INTERFACEFXDESC_H_
 
+// The release image (FW_TRIM + FEATURE_SYNTH_OPEN) keeps these texts deflated, interfaceFxDescZ.cpp (generated data by
+// synth-open/tools/fxdesc_deflate.py from the table below, proof synth-open/tools/fxdesc_test.sh). Every other build uses the table.
+#if !(defined(FW_TRIM) && defined(FEATURE_SYNTH_OPEN))
+
 #ifdef FEATURE_SYNTH
 
 const char* const fxDescriptions[FX_COUNT] = {
@@ -317,12 +321,12 @@ const char* const fxDescriptions[FX_COUNT] = {
     "\n"
     "1 to 63: up, the lowest note first. 65 to 127: down, the highest first. Each unit is 2 ms between two notes"
     " (+10: 20 ms). 0 and 64: off.",
-#ifdef FEATURE_SYNTH_OPEN
+#if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
     // Sequencer::strFxConsts::enFxType::FX_TYPE_PATCH_CHANGE,
     "Destination: Synth \n\nSwitches the Synth instrument to another patch slot of the project."
     "\n"
     "\n"
-    "The value is the slot number from 0 to 15, as in the slot selector of the Synth screen. Slot 0 is the patch of the song."
+    "The value is the slot number from 0 to 15, as in the slot place of the Synth screen. Slot 0 is the patch of the song."
     " A slot with no patch of this engine is ignored.",
     // Sequencer::strFxConsts::enFxType::FX_TYPE_PATCH_MORPH,
     "Destination: Synth \n\nBlends the open patch slot with another slot of the project, from this step on."
@@ -330,7 +334,7 @@ const char* const fxDescriptions[FX_COUNT] = {
     "\n"
     "0: the open slot, 100: the other slot, in between a mix. Number settings glide, switches and lists"
     " change at 50. The other slot is the Patch FX in the other FX column, else the Morph target"
-    " (Synth screen, Shift + encoder on the slot).",
+    " (Synth screen, Shift + encoder on the slot place, on the Mini Shift + Left or Right).",
 #endif
     // Sequencer::strFxConsts::enFxType::FX_TYPE_COND,
     "Destination: Sample, Synth, MIDI \n\nA condition for the other FX of the step. When it fails the note still plays, only the"
@@ -348,7 +352,11 @@ const char* const fxDescriptions[FX_COUNT] = {
     "\n"
     "\n"
     "The run length is in quarters of a step (64 less than the value for a start): 4 is one step, 1 a quarter step, 64 sixteen steps. A stop on a step with a"
-    " note runs down at once, on an empty step it stops what still sounds. A start needs a note.",
+    " note runs down at once, on an empty step it stops what still sounds. A start needs a note."
+#ifdef PLATFORM_IMX
+    " A part on a built-in engine plays the note and ignores the Tape."
+#endif
+    ,
     // Sequencer::strFxConsts::enFxType::FX_TYPE_SNAP,
     "Destination: Sample, Synth, MIDI \n\nSets the scale snap of the track from this step on, until the next Snap FX or the end of the pattern."
     " Then the track goes back to its Scale snap setting (Project Settings > Scale snap)."
@@ -356,6 +364,27 @@ const char* const fxDescriptions[FX_COUNT] = {
     "\n"
     "0: off, 1: nearest scale note, 2: down, 3: up, 4: track (back to the Scale snap setting of the track). The note of this step is snapped too. The scale and the root note are the ones of"
     " Project Settings. Playback only, the pattern keeps the notes as written.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_TABLE,
+    "Destination: Sample, Synth \n\nStarts a table on the track: a sequence of up to 16 rows of transpose, volume and one FX, played"
+    " at the speed of the table while the note sounds. On a step with a note the table starts with the note (instead of the table"
+    " of the instrument), on an empty step it starts on the note that sounds."
+    "\n"
+    "\n"
+    "1-16: the table, 0: stop the table of the track. Synth tracks take the transpose, the volume and the Panning, Send and CC A-F FX of a row."
+#ifdef PLATFORM_IMX
+    " A part on a built-in engine takes the transpose up to 2 semitones and not the volume."
+#endif
+    ,
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_NNA,
+    "Destination: Synth \n\nNew note action of the note on this step: what happens to this note when the next note starts on the track, instead of the"
+    " New note setting of the part (Synth page). Only this note, the other steps keep the setting of the part."
+    "\n"
+    "\n"
+    "0: Release, 1: Continue (the note keeps sounding until the newest note of the track ends), 2: Cut, 3: Fade. Does nothing on sample and MIDI tracks."
+#ifdef PLATFORM_IMX
+    " A part on a built-in engine always keeps Release."
+#endif
+    ,
     // Sequencer::strFxConsts::enFxType::FX_TYPE_BREAK_PATTERN,
     "Destination: Pattern \n\n"
     "Breaks current pattern playback and jumps to the next pattern.",
@@ -662,10 +691,25 @@ const char* const fxDescriptions[FX_COUNT] = {
     "\n"
     "0: off, 1: nearest scale note, 2: down, 3: up, 4: track (back to the Scale snap setting of the track). The note of this step is snapped too. The scale and the root note are the ones of"
     " Project Settings. Playback only, the pattern keeps the notes as written.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_TABLE,
+    "Destination: Sample \n\nStarts a table on the track: a sequence of up to 16 rows of transpose, volume and one FX, played"
+    " at the speed of the table while the note sounds. On a step with a note the table starts with the note (instead of the table"
+    " of the instrument), on an empty step it starts on the note that sounds."
+    "\n"
+    "\n"
+    "1-16: the table, 0: stop the table of the track.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_NNA,
+    "Destination: Synth \n\nNew note action of the note on this step: what happens to this note when the next note starts on the track, instead of the"
+    " New note setting of the part (Synth page). Only this note, the other steps keep the setting of the part."
+    "\n"
+    "\n"
+    "0: Release, 1: Continue (the note keeps sounding until the newest note of the track ends), 2: Cut, 3: Fade. Does nothing on sample and MIDI tracks.",
     // Sequencer::strFxConsts::enFxType::FX_TYPE_BREAK_PATTERN,
     "Destination: Pattern \n\n"
     "Breaks current pattern playback and jumps to the next pattern.",
 };
 #endif
+
+#endif // !(FW_TRIM && FEATURE_SYNTH_OPEN)
 
 #endif /* INTERFACE_INTERFACEFXDESC_H_ */

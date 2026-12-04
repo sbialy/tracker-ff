@@ -1,0 +1,17 @@
+# Parity R1 row M5: Shift + Song opens the Parts view on the Mini too. The Mini has no Song key: the shifted binding of Fn1 is Song (the default of
+# Config > Function keys), and the Fn keys went straight to the page past Interface::buttonChange, where the Shift + Song check is. Shift + Fn1 on the
+# Pattern screen now opens the Song screen in its Parts view (the header says Parts - ARRANGE). Before the change it opened the Song screen only.
+# Replay: plus_flows.sh mini
+title: Shift + Fn1 (Song) opens the Parts view on the Mini (parity R1 M5)
+check: texts
+pause: 80ms
+
+wait 1500ms
+press Shift
+wait 200ms
+tap Fn1
+wait 250ms
+release Shift
+wait 1000ms
+expect text "Parts - ARRANGE"
+shot partsfn-arrange

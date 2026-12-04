@@ -8,6 +8,8 @@
 //#define LOW_VOLTAGE_DETECTION_ENABLED
 //#define LOW_VOLTAGE_DETECTION_TEST
 
+extern "C" void ffWdogKick(); // FaultRestart.cpp
+
 void PowerControl::init(int powerSetPin,
                         GPIO_Type* powerSetGpio,
                         int powerResetPin,
@@ -81,6 +83,7 @@ void PowerControl::turnPowerOff()
     // wait until power button released
     while (GPIO_PinRead(powerButtonGpio, powerButtonPin))
     {
+        ffWdogKick(); // a long press is no hang (the watchdog cannot be stopped once armed)
     }
 
     // reset power switch

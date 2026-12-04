@@ -1,0 +1,19 @@
+# parity R3 row 3: the Patch FX (O - Patch) switches the slot's macros and automation on Tracker+, as on the original Tracker, not only its values.
+# plus_flows.sh sets slot 1 of Synth 1 (M1 on param 5 at 60 %, bipolar, automation slot 1 an LFO) and slot 0 (M1 on param 2 at 30 %, slot 1 Off),
+# saves and opens the project (the bank reads the slot files), puts Patch 1 on step 1 and Patch 0 on step 17 of track 1, and reads the M1 table
+# and automation slot 1 of the part every 250 ms while this flow plays the pattern. Then Program in 1 and 0 (MIDI program change) do the same.
+# The check wants slot 0's, slot 1's, slot 0's ... in turn and B then A after the two program changes.
+# Before: the values switched, the M1 table and automation slot 1 stayed slot 0's (D4).
+# Replay: plus_flows.sh plus
+title: Patch FX switches macros and automation (Tracker+, parity R3 row 3)
+check: texts
+pause: 80ms
+
+use boot-to-pattern
+wait 9500ms
+tap Play
+wait 8000ms
+shot ptfxcfg-playing
+tap Play
+wait 9000ms
+shot ptfxcfg-progin

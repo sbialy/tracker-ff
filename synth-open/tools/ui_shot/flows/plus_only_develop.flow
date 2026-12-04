@@ -1,0 +1,47 @@
+# parity R1 rows 23 and 24 (Features rows Developer mode and Demo start): the Tracker+ lists them. Like the MK66 they are hidden unless the card
+# holds /.develop (plus_flows.sh seeds one for this flow, the plain *_features.flow card has none and expects neither row). Developer mode and
+# Demo start are switched on (Enter, Enter on State, encoder, Apply). plus_flows.sh reads featrows (UISHOT_TRACE_PARITY, host_poke.cpp):
+# both rows listed and off at the start (the card's /.develop already runs develop mode), then Developer mode on, then Demo start on.
+# Replay: plus_flows.sh plus
+title: Developer mode and Demo start rows on Tracker+ (parity R1 rows 23 and 24)
+check: texts
+pause: 90ms
+
+use boot-to-pattern
+use goto-config
+use open-config-group group="Features"
+use seek-row text="Developer mode"
+use expect-text text="Developer mode"
+shot develop-list
+tap Down
+wait 300ms
+use expect-text text="Chord names"
+tap Up
+wait 300ms
+tap F8
+wait 500ms
+tap F8
+wait 500ms
+use expect-text text="The extension module slot"
+enc +1
+wait 600ms
+shot develop-state
+tap F8
+wait 1500ms
+tap F7
+wait 500ms
+tap F7
+wait 500ms
+use seek-row text="Demo start"
+use expect-text text="Demo start"
+shot demo-list
+tap F8
+wait 500ms
+tap F8
+wait 500ms
+use expect-text text="On: the unit starts with an empty project"
+enc +1
+wait 600ms
+tap F8
+wait 1500ms
+shot demo-on

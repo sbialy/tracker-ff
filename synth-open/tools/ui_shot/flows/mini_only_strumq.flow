@@ -1,0 +1,31 @@
+# parity R1 row 8 (1.4.0 Synth 6 and 11): the Strum volume of the project reaches the plugin engines on the Tracker Mini through the IMX host's
+# PLUG_EXT_STRUM query (plug_imx.cpp hostQuery, a live pointer to strumramp::g_depth). Menu box 6 (File: Down, Right x2 from the Pattern box), F7 opens Project Settings, Down x7 to the Strum
+# volume row (no Macro depth row on IMX), F8 (Enter) opens the value list, Up takes it from the new project's 100 % to 90 %, F8 (Apply) sets it.
+# plus_flows.sh reads the query (UISHOT_TRACE_PARITY, host_poke.cpp strumq): it answered 100 and then 90, never NULL, and ends on 90.
+# Replay: plus_flows.sh mini
+title: Strum volume reaches the plugin host on the Tracker Mini (parity R1 row 8)
+check: texts
+pause: 80ms
+
+wait 1500ms
+press Menu
+wait 400ms
+tap Down
+wait 200ms
+tap Right x2
+wait 300ms
+release Menu
+wait 1000ms
+tap F7
+wait 1000ms
+expect text "4 FX Slots"
+tap Down x7
+wait 600ms
+shot strumq-row
+tap F8
+wait 600ms
+tap Up
+wait 600ms
+tap F8
+wait 1500ms
+shot strumq-90

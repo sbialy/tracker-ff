@@ -576,7 +576,7 @@ class PtiFs : public FileSystem
         if (!std::get<0>(r)) return false;
         uint8_t head[kHeader];
         const int32_t got = in_->readFile(head, kHeader, std::get<1>(r));
-        in_->closeFile(std::get<1>(r), false);
+        in_->closeFile(std::get<1>(r));   // deleteOnClose (default true): the pool slot goes back, the caller gets no handle to keep
         return got == int32_t(kHeader) && ptiIsDeviceHead(head, kHeader);
     }
     // the head of the file as the card must have it: the host's bytes translated, written at 0

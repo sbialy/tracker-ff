@@ -27,6 +27,7 @@
 #include "output_i2s.h"
 #include "config.h"
 #include "memcpy_audio.h"
+#include "HwHealth.h"
 
 #include <string.h>
 
@@ -124,10 +125,42 @@ void AudioOutputI2S::stop(void)
     NVIC_CLEAR_PENDING(IRQ_DMA_CH0 + (dma.channel & 15));
 }
 
+// fault_isr (mk20dx128.c, through PlatformImpl.cpp ffFaultRestart): the CPU is gone and nobody renders blocks any more, so the DMA would
+// replay the last 8 blocks of the ring (23 ms, a buzz of about 43 Hz) for ever. Zero the ring, let the DMA move the zeros into the TX
+// FIFO (about 200 us of busy wait, no timer: the fault handler cannot rely on one), then stop it. Runs inside the fault handler,
+// so nothing here allocates, locks or calls into a library.
+extern "C" void ff_audio_fault_mute(void)
+{
+    for (uint32_t i = 0; i < kRingBlocks * kAudioBlockSamples; i++) i2s_ring[i] = 0;
+    for (volatile uint32_t i = 0; i < 9000; i++) {}
+    AudioOutputI2S::stop();
+}
+
+// the watchdog (PlatformImpl.cpp ffWdogTick): the time the interrupt was entered, 0 while it is not running
+extern "C" volatile uint32_t systick_millis_count;
+extern "C" volatile uint32_t ff_audio_isr_ms;
+volatile uint32_t ff_audio_isr_ms = 0;
+
 void AudioOutputI2S::isr(void)
 {
+    ff_audio_isr_ms = systick_millis_count | 1u;
     const uint32_t c0 = *kCyc;
     dma.clearInterrupt();
+    {   // transmit FIFO flags (HwHealth, /.develop page): FEF = it ran empty and the transmitter had to send a word it did not have, FWF =
+        // it is empty now. One register read, one increment per flag set. FEF is cleared with a write of 1, the write keeps the
+        // other W1C flags (FWF, SEF, WSF) and the control bits as they are
+        const uint32_t tcsr = I2S0_TCSR;
+        if (tcsr & (I2S_TCSR_FEF | I2S_TCSR_FWF))
+        {
+            HwHealth& h = hwHealth();
+            if (tcsr & I2S_TCSR_FWF) h.i2sFwf = h.i2sFwf + 1;
+            if (tcsr & I2S_TCSR_FEF)
+            {
+                h.i2sFef = h.i2sFef + 1;
+                I2S0_TCSR = (tcsr & ~(I2S_TCSR_FWF | I2S_TCSR_SEF | I2S_TCSR_WSF | I2S_TCSR_FR | I2S_TCSR_SR)) | I2S_TCSR_FEF;
+            }
+        }
+    }
     const uint32_t rb = ringBlock(dma);   // the block the DMA plays now
     if (!s_started)
     {   // the first block ended: the DMA plays block rb (zeros), writing starts after it
@@ -174,6 +207,7 @@ void AudioOutputI2S::isr(void)
     }
     ff_audio_lead = uint32_t(ahead);
     ff_audio_blocks = ff_audio_blocks + 1;
+    ff_audio_isr_ms = 0;
 }
 
 // MCLK needs to be 48e6 / 1088 * 256 = 11.29411765 MHz -> 44.117647 kHz sample rate

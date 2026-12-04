@@ -1,0 +1,17 @@
+# parity R3 row 3: the Patch FX (O - Patch) switches the slot's macros and automation on the Tracker Mini, as on the original Tracker, not
+# only its values. The same setup and check as plus_only_ptfxcfg.flow (plus_flows.sh), the Mini starts on the pattern screen by Fn1.
+# Before: the values switched, the M1 table and automation slot 1 stayed slot 0's (D4).
+# Replay: plus_flows.sh mini
+title: Patch FX switches macros and automation (Tracker Mini, parity R3 row 3)
+check: texts
+pause: 80ms
+
+wait 1500ms
+tap Fn1
+wait 9500ms
+tap Play
+wait 8000ms
+shot ptfxcfg-playing
+tap Play
+wait 9000ms
+shot ptfxcfg-progin

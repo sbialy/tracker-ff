@@ -72,7 +72,7 @@ void cSamplePlayback::initDisplayControls()
     prop2.h = 54;
     bgLabel = display.createControl<cBgLabel>(&prop2);
 
-    playModeList.linesCount = 8;
+    playModeList.linesCount = std::min<uint16_t>(playModeCount, 14);
     // start() picks the instrument, and it runs after this on the first visit to the screen.
     // showPlayModeList() sets the real position before the list is drawn.
     playModeList.start = (editorInstrument != nullptr) ? editorInstrument->playMode : 0;
@@ -270,7 +270,7 @@ void cSamplePlayback::showDefaultScreen()
             display.refreshControl(granularCursor);
 
             display.setControlText(label[0], "Preview");
-            display.setControlText(label[1], "Start");
+            display.setControlText(label[1], editorInstrument->isScan() ? "" : "Start");
             display.setControlText(label[2], "");
             display.setControlText(label[3], "");
             display.setControlText(label[4], "End");
@@ -279,7 +279,7 @@ void cSamplePlayback::showDefaultScreen()
             display.setControlShow(pointsControl);
             display.refreshControl(pointsControl);
 
-            if ((editorInstrument->playMode == playModeSingleShot) ||
+            if ((isSingleShotMode(editorInstrument->playMode)) ||
                 (editorInstrument->playMode == playModeWavetable))
             {
                 hideLoopPoints();
@@ -452,7 +452,7 @@ void cSamplePlayback::showPlayModeList()
 {
     playModeList.start = editorInstrument->playMode;
     playModeList.length = playModeCount;
-    playModeList.linesCount = 9;
+    playModeList.linesCount = std::min<uint16_t>(playModeCount, 14);
     playModeList.data = playModeNames;
 
     display.setControlData(playModeListControl, &playModeList);
@@ -479,7 +479,7 @@ void cSamplePlayback::showStartPointValue()
 
     formatTimeSeconds(startPointValueText, sizeof(startPointValueText), localStartPoint);
 
-    display.setControlText2(label[1], startPointValueText);
+    display.setControlText2(label[1], editorInstrument->isScan() ? "" : startPointValueText);
     display.setControlShow(label[1]);
     display.refreshControl(label[1]);
     display.refreshControl(pointsControl);
@@ -510,7 +510,7 @@ void cSamplePlayback::showEndPointValue()
 
 void cSamplePlayback::showLoopPoint1Value()
 {
-    if (editorInstrument->playMode == playModeSingleShot)
+    if (isSingleShotMode(editorInstrument->playMode))
     {
         return;
     }
@@ -539,7 +539,7 @@ void cSamplePlayback::showLoopPoint1Value()
 
 void cSamplePlayback::showLoopPoint2Value()
 {
-    if (editorInstrument->playMode == playModeSingleShot)
+    if (isSingleShotMode(editorInstrument->playMode))
     {
         return;
     }
@@ -733,9 +733,10 @@ void cSamplePlayback::showGranularPositionValue()
     uint32_t effectiveGrainLength =
       (currentEnvelopeGranLen > 0) ? currentEnvelopeGranLen
                                    : static_cast<uint32_t>(editorInstrument->granular.grainLength);
+    // An empty instrument has no sample to measure the grain against.
+    uint32_t sampleLength = editorInstrument->sample.length;
     uint16_t granularDisplayedLength =
-      ((uint32_t)(effectiveGrainLength * 600)) /
-      editorInstrument->sample.length;
+      sampleLength > 0 ? ((uint32_t)(effectiveGrainLength * 600)) / sampleLength : 0;
 
     granularPositionInSpectrum = currentEnvelopeGranPos * (600.0 / MAX_16BIT);
 

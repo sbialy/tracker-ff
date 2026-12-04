@@ -23,6 +23,9 @@
 //   Length and Repeats are separate fields: a Part of 3 bars x 5 plays 240 steps, no repeat is hidden in the length
 //   Hold a track button + Shift + encoder: the start step of that track in its source pattern (+-1), + Shift + pad 12-19: start at bar 1-8.
 //   A track plays its source from the start step to the end of the pattern, and tiles that window, not the whole pattern
+//   Mini (no encoder, no pads): held track + Shift + Down / Up = the start step +-1 (the encoder path). Shift + Note opens the note keyboard: F1-F8 are
+//   the pads (labels Pat N, with Shift Bank 1-6 and Bar 1-8), Shift shows Oct- Note- Note+ Oct+ on F1 F2 F7 F8, held tracks stay held, Shift + Note
+//   closes it (Auto Length is the Length field, pad 12 is out of reach under Shift)
 //   Shift + Copy: Unlink, the cursor track of the selected Part becomes a pattern of its own (its window, tiled, from step 1)
 //   Copy: copy the selected Part(s)   Insert / Shift + Insert: paste after / before (nothing copied: a duplicate of the selected
 //   Part, an empty list: Part 1 from the pattern on screen, tracks with no notes Off)   Delete: cells Off, Shift + Delete: Part(s)
@@ -37,6 +40,7 @@
 #include "mtPadsBacklight.h"
 #include "mtSequencer.h"
 #include "parts.h"
+#include "stereoPairs.h"
 #include "partsTableControl.h"
 
 #include <cr_section_macros.h>
@@ -69,6 +73,12 @@ struct Ui
     uint32_t flashMs;         // snapshot tint start
     char title[32];
     char patt[8][12];         // Build F-row second lines
+    uint8_t confirm;          // Shift + Delete asked "Delete Part N?" and waits for F7 (Cancel) or F8 (Yes)
+    char confirmLine[24];     // the question, the popup keeps the pointer
+#ifdef TRACKER_MINI
+    uint8_t kbd;              // Mini: the note keyboard is open on the Build page (1), with Shift down (2): its keys are the pads
+    char kbLab[8][8];         // Mini: the labels of its 8 keys
+#endif
 };
 constexpr uint32_t kMagic = 0x50554931;   // "PUI1"
 __NOINIT(EXTERNAL_RAM) Ui s_ui;
@@ -161,10 +171,43 @@ void key()
     s_ui.lastKeyMs = now();
 }
 
-// the track a Build F-button stands for: the half the cursor is in
+// The 16 tracks as the grid shows them: the follower of a linked stereo pair has no column (its Part cells stay in the list untouched), the
+// tracks after it move left. A column is 0..ncols()-1, the cursor and the F-row work in columns, every list edit in real tracks
+int colOf(int track)
+{
+    return track - __builtin_popcount(stereopairs::hiddenMask() & ((1u << track) - 1u));
+}
+int ncols()
+{
+    return 16 - __builtin_popcount(stereopairs::hiddenMask());
+}
+// -1 past the last column
+int trackAtCol(int col)
+{
+    const uint16_t h = stereopairs::hiddenMask();
+    for (int t = 0; t < 16; t++)
+        if (!(h & (1u << t)) && col-- == 0) return t;
+    return -1;
+}
+// the half of the grid (8 columns) the cursor is in
+int half()
+{
+    return colOf(s_ui.cursor) >= 8 ? 8 : 0;
+}
+// a link made while the view was away: the cursor and the held buttons leave a hidden follower
+void syncHidden()
+{
+    const uint16_t h = stereopairs::hiddenMask();
+    s_ui.table.hidden = h;
+    s_ui.held &= uint16_t(~h);
+    s_ui.heldUsed &= uint16_t(~h);
+    if (s_ui.cursor < 16 && (h & (1u << s_ui.cursor))) s_ui.cursor = uint8_t(s_ui.cursor - 1);
+}
+
+// the track a Build F-button stands for: the half the cursor is in, -1 where the half has no track (fewer than 8 columns)
 int trackOf(uint8_t button)
 {
-    return (s_ui.cursor >= 8 ? 8 : 0) + (button - interfaceButton0);
+    return trackAtCol(half() + (button - interfaceButton0));
 }
 
 // a track of the pattern on screen that holds at least one note
@@ -352,16 +395,17 @@ void lightPads()
     const parts::Part& p = L().part[s_ui.sel];
     const int base = padBank() * 48;
     const uint16_t tg = targets();
+    const uint16_t hid = stereopairs::hiddenMask();
     for (int t = 0; t < parts::kTracks; t++)
     {
         const int v = p.src[t] - 1 - base;
-        if (p.src[t] == 0 || v < 0 || v >= 48 || (tg & (1u << t))) continue;
+        if (p.src[t] == 0 || v < 0 || v >= 48 || (tg & (1u << t)) || (hid & (1u << t))) continue;
         padsBacklight.setBackLayer(1, mtConfig.values.padsLightBackDim, uint8_t(v));
     }
     for (int t = 0; t < parts::kTracks; t++)
     {
         const int v = p.src[t] - 1 - base;
-        if (p.src[t] == 0 || v < 0 || v >= 48 || !(tg & (1u << t))) continue;
+        if (p.src[t] == 0 || v < 0 || v >= 48 || !(tg & (1u << t)) || (hid & (1u << t))) continue;
         padsBacklight.setBackLayer(1, mtConfig.values.padsLightBack, uint8_t(v));
     }
 }
@@ -376,6 +420,7 @@ void fKey(uint8_t button, uint8_t state)
     if (build())
     {
         const int t = trackOf(button);
+        if (t < 0) return;   // this half has fewer than 8 tracks: the button has none
         const uint16_t bit = uint16_t(1u << t);
         if (state == buttonPress)
         {
@@ -536,6 +581,15 @@ void upDown(int d)
         return;
     }
     if (L().count == 0) return;
+#ifdef TRACKER_MINI
+    if (build() && s_ui.held && selectionValid() && shift())
+    {   // the Mini has no encoder: held tracks + Shift + Up / Down is the start step of those tracks, -1 / +1 per press (the encoder path above)
+        setStart(s_ui.held, d, true);
+        s_ui.heldUsed |= s_ui.held;
+        edited();
+        return;
+    }
+#endif
     if (shift())
     {   // a range for Copy / Delete: grows down from the selected Part
         int rows = s_ui.selRows + d;
@@ -583,17 +637,17 @@ void leftRight(int d)
         SE->partsRefresh();
         return;
     }
-    if (d > 0 && s_ui.cursor == 15)
+    if (d > 0 && colOf(s_ui.cursor) == ncols() - 1)
     {   // past track 16: the Length field
         s_ui.field = 1;
         SE->partsRefresh();
         return;
     }
-    int c = s_ui.cursor + d;
+    int c = colOf(s_ui.cursor) + d;   // in columns, a hidden follower is skipped
     if (c < 0) c = 0;
-    if (c > 15) c = 15;
-    if ((c >= 8) != (s_ui.cursor >= 8)) s_ui.held = 0;   // the F-row flips to the other half
-    s_ui.cursor = uint8_t(c);
+    if (c > ncols() - 1) c = ncols() - 1;
+    if ((c >= 8) != (colOf(s_ui.cursor) >= 8)) s_ui.held = 0;   // the F-row flips to the other half
+    s_ui.cursor = uint8_t(trackAtCol(c));
     s_ui.bank = 0xFF;
     SE->partsRefresh();
 }
@@ -676,14 +730,78 @@ void fInsert()
     }
 }
 
+#ifdef TRACKER_MINI
+void closeKeyboard();
+#endif
+
+// Deleting Parts asks first (the same pattern as the Init Patch confirm of the patch editor): the info popup names the Parts, F7 Cancel and F8 Yes
+// are the only keys, the other labels are blank while it is up
+void closeDeleteConfirm()
+{
+    if (!s_ui.confirm) return;
+    s_ui.confirm = 0;
+    SE->ip->unblockAllInputs();
+    mtPopups.hideInfoPopup();
+    for (int i = 6; i < 8; i++) display.setRemoveControlStyle(SE->label[i], controlStyleBackground);
+    SE->lastPartsLabels = 0xFF;
+    SE->partsBind();
+    SE->partsRefresh();
+}
+
+void fDeleteCancel()
+{
+    closeDeleteConfirm();
+}
+
+void fDeleteYes()
+{
+    if (!s_ui.confirm) return;
+    closeDeleteConfirm();
+    if (!selectionValid()) return;
+    deleteParts();
+    SE->partsReadList();
+    edited();
+}
+
+void openDeleteConfirm()
+{
+#ifdef TRACKER_MINI
+    closeKeyboard();   // its keys are the F-row
+#endif
+    s_ui.confirm = 1;
+    if (rangeRows() == 1)
+        snprintf(s_ui.confirmLine, sizeof(s_ui.confirmLine), "Delete Part %d?", s_ui.sel + 1);
+    else
+        snprintf(s_ui.confirmLine, sizeof(s_ui.confirmLine), "Delete Parts %d-%d?", s_ui.sel + 1, s_ui.sel + rangeRows());
+    for (int i = 0; i < 8; i++)
+    {
+        display.setControlText(SE->label[i], i == 6 ? "Cancel" : i == 7 ? "Yes" : "");
+        display.setControlText2(SE->label[i], "");
+        if (i >= 6)
+        {
+            display.setControlColors(SE->label[i], display.getTheme().highlightedButtonLabelsColors);
+            display.setAddControlStyle(SE->label[i], controlStyleBackground);
+        }
+        display.refreshControl(SE->label[i]);
+    }
+    SE->ip->clearButtonsRange(interfaceButton0, interfaceButton7);   // only the F-row, Rec, Shift and the rest stay bound for the way back
+    SE->ip->blockAllInputsExcept(interfaceButton6, interfaceButton7);
+    SE->ip->setButtonObj(interfaceButton6, buttonPress, fDeleteCancel);
+    SE->ip->setButtonObj(interfaceButton7, buttonPress, fDeleteYes);
+    mtPopups.showInfoPopup(s_ui.confirmLine, nullptr);
+    display.synchronizeRefresh();
+}
+
 void fDelete()
 {
     if (SE->isBusy || !build() || !selectionValid()) return;
     key();
     if (shift())
-        deleteParts();
-    else
-        setCells(targets(), 0);
+    {
+        openDeleteConfirm();
+        return;
+    }
+    setCells(targets(), 0);
     SE->partsReadList();
     edited();
 }
@@ -726,7 +844,101 @@ void pads(uint8_t pad, uint8_t state, int16_t)
     edited();
 }
 
+#ifdef TRACKER_MINI
+// ---- the Mini has no pads: Shift + Note opens the note keyboard on the Build page and its 8 keys send their pad numbers to pads() (R5 M2).
+// F1-F8 are the keyboard while it is open (Shift shows Oct- / Note- / Note+ / Oct+ on F1 F2 F7 F8, as on the Pattern page, F3-F6 stay pads),
+// held tracks stay held. Shift + Note again, Rec or leaving the page closes it
+void closeKeyboard()
+{
+    if (!s_ui.kbd) return;
+    s_ui.kbd = 0;
+    if (mtPopups.isNoteKeyboardPopupActive()) mtPopups.toggleNoteKeyboardPopup();
+    s_ui.held = 0;
+    s_ui.heldUsed = 0;
+    SE->setDefaultScreenFunct();
+    SE->lastPartsLabels = 0xFF;
+    SE->partsRefresh();
+}
+
+void fNote(uint8_t state)
+{
+    if (SE->isBusy || state != buttonPress || !build() || !shift()) return;
+    key();
+    if (s_ui.kbd)
+    {
+        closeKeyboard();
+        return;
+    }
+    s_ui.kbd = 2;   // Shift is down
+    mtPopups.toggleNoteKeyboardPopup();
+    // the track labels still hold their text and showed through the keys (Track 1 / Pat 37 / Off on top of each other): blank them, closeKeyboard() redraws them
+    for (int i = 0; i < 8; i++)
+    {
+        display.setControlText(SE->label[i], "");
+        display.setControlText2(SE->label[i], "");
+        display.refreshControl(SE->label[i]);
+    }
+}
+
+// Shift with the keyboard open: the edit keys come and go as on the Pattern page, the labels follow (Bank / Bar names while it is down)
+void fShift(uint8_t state)
+{
+    if (!s_ui.kbd) return;
+    if (state == buttonPress)
+    {
+        s_ui.kbd = 2;
+        mtPopups.toggleNoteKeyboardPopup(InterfacePopups::noteKeyboardOption::kShowEditButtons);
+    }
+    else if (state == buttonRelease)
+    {
+        s_ui.kbd = 1;
+        mtPopups.toggleNoteKeyboardPopup(InterfacePopups::noteKeyboardOption::kForceShow);
+    }
+}
+#endif
+
 }   // namespace
+
+#ifdef TRACKER_MINI
+// the text of key `key` of the note keyboard (interfacePopups.cpp), nullptr when the keyboard is not the Parts page's. A pad is a pattern of
+// the bank, with Shift a bank (pads 1-6) or a Length of bars (pads 12-19)
+const char* partsKeyboardLabel(int key, int pad)
+{
+    if (!s_ui.kbd || key < 0 || key > 7) return nullptr;
+    char* t = s_ui.kbLab[key];
+    if (s_ui.kbd == 2)
+    {
+        if (pad < 6)
+            snprintf(t, sizeof(s_ui.kbLab[0]), "Bank %d", pad + 1);
+        else if (pad == 11)
+            snprintf(t, sizeof(s_ui.kbLab[0]), "Auto");
+        else if (pad >= 12 && pad < 20)
+            snprintf(t, sizeof(s_ui.kbLab[0]), "Bar %d", pad - 11);
+        else
+            snprintf(t, sizeof(s_ui.kbLab[0]), "-");
+    }
+    else
+    {
+        const int pattern = padBank() * 48 + pad + 1;
+        if (pattern > PATTERN_INDEX_MAX)
+            snprintf(t, sizeof(s_ui.kbLab[0]), "-");
+        else
+            snprintf(t, sizeof(s_ui.kbLab[0]), "Pat %d", pattern);
+    }
+    return t;
+}
+
+void cSongEditor::partsStop()
+{
+    if (s_ui.magic == kMagic && s_ui.kbd)
+    {
+        s_ui.kbd = 0;
+        if (mtPopups.isNoteKeyboardPopupActive()) mtPopups.toggleNoteKeyboardPopup();
+        s_ui.held = 0;
+        s_ui.heldUsed = 0;
+    }
+}
+#endif
 
 // a source pattern's length, as the assembly or the pattern on screen saw it (the Auto lengths of the song map). pat 0: forget all
 void partsNoteSourceLength(uint8_t pat, uint8_t len)
@@ -756,10 +968,21 @@ void cSongEditor::partsBind()
     ip->setButtonObj(interfaceButtonInsert, buttonPress, fInsert);
     ip->setButtonObj(interfaceButtonCopy, buttonPress, fCopy);
     ip->setButtonObj(interfaceButtonDelete, buttonPress, fDelete);
+#ifdef TRACKER_MINI
+    if (editMode)
+    {
+        ip->setButtonObj(interfaceButtonNote, fNote);
+        ip->setButtonObj(interfaceButtonShift, fShift);
+    }
+#endif
 }
 
 void cSongEditor::partsModeChanged()
 {
+#ifdef TRACKER_MINI
+    s_ui.kbd = 0;
+    if (mtPopups.isNoteKeyboardPopupActive()) mtPopups.toggleNoteKeyboardPopup();
+#endif
     s_ui.held = 0;
     s_ui.heldUsed = 0;
     s_ui.bank = 0xFF;
@@ -801,6 +1024,7 @@ void cSongEditor::partsReadList()
 void cSongEditor::partsRefresh()
 {
     uiInit();
+    syncHidden();
     parts_table_data_t& d = s_ui.table;
     d.count = L().count;
     d.top = s_ui.top;
@@ -879,13 +1103,26 @@ void cSongEditor::partsShowLabels()
         snprintf(s_ui.title, sizeof(s_ui.title), "Parts - %s", mode);
     titleBar->setTitle(s_ui.title);
 
+#ifdef TRACKER_MINI
+    if (s_ui.kbd) return;   // the note keyboard is on the F-row, the labels come back when it closes
+#endif
+    if (s_ui.confirm) return;   // the Delete confirm owns the F-row
     if (editMode)
     {   // Build: track buttons, name over the pattern of the selected Part ("Off"), held = red. F8 is track 8 / 16 here, in the style of
         // the other labels (the Tempo field is not in this mode)
         display.setControlStyle2(label[7], controlStyleCenterX | controlStyleCenterY | controlStyleFont3);
         for (int i = 0; i < 8; i++)
         {
-            const int t = (s_ui.cursor >= 8 ? 8 : 0) + i;
+            const int t = trackAtCol(half() + i);
+            if (t < 0)
+            {   // fewer than 8 tracks in this half: the button is blank
+                display.setControlText(label[i], "");
+                display.setControlText2(label[i], "");
+                display.setControlColors(label[i], display.getTheme().activeButtonLabelsColors);
+                display.refreshControl(label[i]);
+                continue;
+            }
+            const bool pairLead = t < 8 && stereopairs::isLeader(t);
             char* name = t < kSampleTracks ? &mtProject.values.TrackNames[t][0] : &mtProject.values.midiTrackNames[t - kSampleTracks][0];
             name[7] = 0;
             const int v = selectionValid() ? L().part[s_ui.sel].src[t] : 0;
@@ -893,7 +1130,7 @@ void cSongEditor::partsShowLabels()
                 snprintf(s_ui.patt[i], sizeof(s_ui.patt[i]), "Patt: %d", v);
             else
                 snprintf(s_ui.patt[i], sizeof(s_ui.patt[i]), "Off");
-            display.setControlText(label[i], name);
+            display.setControlText(label[i], pairLead ? stereopairs::label(t >> 1) : name);
             display.setControlText2(label[i], s_ui.patt[i]);
             display.setControlColors(label[i], (s_ui.held & (1u << t)) ? display.getTheme().performActiveTrackLabelsColors
                                                                        : display.getTheme().activeButtonLabelsColors);
@@ -951,6 +1188,7 @@ void cSongEditor::partsShowLabels()
 void cSongEditor::partsUpdate()
 {
     uiInit();
+    syncHidden();
     parts_table_data_t& d = s_ui.table;
     const int cur = parts::currentPart();
     if (cur >= 0) s_ui.lastPlayed = int16_t(cur);

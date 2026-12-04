@@ -13,7 +13,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 SAN="${SAN:-}"
 BUILD="$ROOT/build/ui-shot${SAN:+-san}"
-BIN="$BUILD/ui_shot"
+BIN="${UI_SHOT_BIN:-$BUILD/ui_shot}"  # UI_SHOT_BIN: a prebuilt binary of this flavour, no make (run_tests)
 PNG_DIR="${1:-}"
 [ -n "$PNG_DIR" ] && mkdir -p "$PNG_DIR"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/fx34_ui_sim.XXXXXX")"
@@ -21,13 +21,13 @@ trap 'rm -rf "$WORK"' EXIT
 GOLD="$HERE/goldens/fx34"          # byte equal PNGs of the pages, UPDATE=1 writes them
 SHOTS="$WORK/png"; mkdir -p "$SHOTS"
 mkdir -p "$BUILD"
-make -s -C "$HERE" -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)" ${SAN:+SAN=$SAN} >"$BUILD.make.log" 2>&1 || { tail -30 "$BUILD.make.log"; exit 2; }
+[ -n "${UI_SHOT_BIN:-}" ] || make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" ${SAN:+SAN=$SAN} >"$BUILD.make.log" 2>&1 || { tail -30 "$BUILD.make.log"; exit 2; }
 
 fails=0; checks=0
 expect() { checks=$((checks+1)); if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$1"; else fails=$((fails+1)); printf 'FAIL  %s\n      expected: %s\n      got:      %s\n' "$1" "$2" "$3"; fi; }
 run() {   # run NAME "script": the lines of the script that read back
     mkdir -p "$WORK/$1/Plugins/Master" "$WORK/$1/Plugins/Synth"
-    ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$WORK/$1" "wait 500; $2" 2>"$WORK/$1.err" | grep -E '^(step|stepv|fx34|title|ltitle|cursor|lens|setfx) '
+    ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$WORK/$1" "wait 500; $2" 2>"$WORK/$1.err" | grep -E '^(step|stepv|fx34|title|ltitle|cursor|lens|setfx|steppopup) '
 }
 shot() { echo "shot $SHOTS/$1.png"; }
 line() { grep -E "^$2 " <<<"$1" | sed -n "${3:-1}p"; }
@@ -47,6 +47,28 @@ out=$(run b_mod "$P; fx34on 1; tap Vol; hold Vol; pad 3; unhold Vol; title")
 expect "B5 hold FX1 + pad is a modifier: it does not flip the bank (still bank 1/2 after the hold)" "title P - Panning" "$(line "$out" title 1)"
 out=$(run b_mv "$P; fx34on 1; tap Note; tap Vol; tap Vol; title; fx34 0 0")
 expect "B6 the Mic/Vol view has no bank (a tap there flips nothing)" "title Micro-move" "$(line "$out" title 1)"
+
+echo "-- S: Shift + FX1 / FX2 select FX3 / FX4 (issue 2)"
+out=$(run s_l "$P; fx34on 1; hold Shift; tap Vol; unhold Shift; title; hold Vol; pad 3; unhold Vol; fx34 0 0")
+expect "S1 Shift + FX1 lands on FX3 (title) and the pad edit writes rank 3 (Panning 31)" "title FX3: - - None|fx34 0 0 r2 0:0 r3 31:50 n 1" "$(line "$out" title 1)|$(line "$out" fx34 1)"
+out=$(run s_r "$P; fx34on 1; hold Shift; tap Fx; unhold Shift; title; hold Fx; pad 5; unhold Fx; fx34 0 0")
+expect "S2 Shift + FX2 lands on FX4 (title) and the pad edit writes rank 2 (Glide 19)" "title FX4: - - None|fx34 0 0 r2 19:0 r3 0:0 n 1" "$(line "$out" title 1)|$(line "$out" fx34 1)"
+out=$(run s_ll "$P; fx34on 1; hold Shift; tap Vol; tap Vol; unhold Shift; title")
+expect "S3 Shift + FX1 again stays on FX3 (it selects, it does not flip)" "title FX3: - - None" "$(line "$out" title 1)"
+out=$(run s_x "$P; fx34on 1; hold Shift; tap Fx; tap Vol; unhold Shift; title; hold Vol; pad 3; unhold Vol; fx34 0 0")
+expect "S4 Shift + FX2 then Shift + FX1: FX3 on the left column, the bank is shared" "title FX3: - - None|fx34 0 0 r2 0:0 r3 31:50 n 1" "$(line "$out" title 1)|$(line "$out" fx34 1)"
+out=$(run s_plain "$P; fx34on 1; tap Vol; title; tap Fx; title; hold Vol; pad 3; unhold Vol; fx34 0 0")
+expect "S5 plain FX1 and FX2 stay on the bank 1/2 (FX1, FX2) and write the stored slot, no extra FX" "title - - None|title - - None|fx34 0 0 r2 0:0 r3 0:0 n 0" "$(line "$out" title 1)|$(line "$out" title 2)|$(line "$out" fx34 1)"
+out=$(run s_back "$P; fx34on 1; hold Shift; tap Vol; unhold Shift; tap Vol; title; tap Vol; title")
+expect "S6 after Shift + FX1 the plain tap on FX1 still flips (back to FX1, then to FX3)" "title - - None|title FX3: - - None" "$(line "$out" title 1)|$(line "$out" title 2)"
+out=$(run s_hold "$P; fx34on 1; hold Vol; wait 400; steppopup; unhold Vol; wait 100; steppopup; title")
+expect "S7 a plain hold opens the FX list (and cancels the flip), releasing closes it, the bank stays 1/2" "steppopup 1|steppopup 0|title - - None" "$(grep -E '^steppopup' <<<"$out" | sed -n 1p | sed 's/steppopup [1-9][0-9]*/steppopup 1/')|$(line "$out" steppopup 2)|$(line "$out" title 1)"
+out=$(run s_shold "$P; fx34on 1; hold Shift; hold Vol; wait 400; steppopup; title; unhold Vol; unhold Shift; wait 100; steppopup; title")
+expect "S7b a held Shift + FX1 opens no list, selects FX3 and the release leaves it there (no late flip)" "steppopup 0|title FX3: - - None|steppopup 0|title FX3: - - None" "$(line "$out" steppopup 1)|$(line "$out" title 1)|$(line "$out" steppopup 2)|$(line "$out" title 2)"
+out=$(run s_off "$P; hold Shift; tap Vol; unhold Shift; title; hold Shift; tap Fx; unhold Shift; title; hold Vol; pad 3; unhold Vol; fx34 0 0; step 0 0")
+expect "S8 switch off: Shift + FX1 and Shift + FX2 are the plain column select (no bank, no extra FX)" "title - - None|title - - None|fx34 0 0 r2 0:0 r3 0:0 n 0" "$(line "$out" title 1)|$(line "$out" title 2)|$(line "$out" fx34 1)"
+out=$(run s_mv "$P; fx34on 1; tap Note; hold Shift; tap Vol; unhold Shift; title; tap Note; tap Note; tap Vol; title")
+expect "S9 Mic/Vol view: Shift + FX1 is the plain select there, no bank 3/4 is left behind for the normal view" "title Micro-move|title - - None" "$(line "$out" title 1)|$(line "$out" title 2)"
 
 echo "-- E: editing FX3 and FX4"
 out=$(run e_type "$P; fx34on 1; tap Vol; tap Vol; hold Vol; pad 3; unhold Vol; fx34 0 0; step 0 0")
@@ -101,6 +123,21 @@ expect "V3 (screenshot only) the V / m columns layout renders, 3 tracks" "" "$(g
 out=$(run v_bank "$V; fx34on 1; setfx 0 0 3 31 50; setfx 0 0 2 19 40; setfx 0 1 3 14 3; tap Fx; tap Fx; $(shot fx34-bank34); title")
 expect "V4 bank 3/4 title names the slot" "title FX4: G - Glide" "$(line "$out" title 1)"
 
+echo "-- H: the horizontal pattern view draws the V / m / other FX bank marks (V / m whatever the switch says, the + with the switch on)"
+HV="instr 48; setstep 0 0 48 48 0 0 0 0; setstep 0 1 50 48 0 0 0 0; setstep 0 2 52 48 18 70 0 0; setstep 1 1 55 48 0 0 0 0; setmm 0 0 30; setmm 1 1 60; tap Rec; tap Note; tap Fx; pad 24; tap Up; tap Note; tap Note"
+# a step with V 51 and m 30 (FX3 in the same step), a step with FX4 only, a step with m 60 on track 2. arrange 2 = Config > General > Pattern arrangement: horizontal
+out=$(run h_marks "$HV; arrange 2; fx34on 1; setfx 0 0 3 31 50; setfx 0 1 2 19 40; wait 200; $(shot fx34-hview-on); fx34on 0; wait 200; $(shot fx34-hview-off)")
+expect "H1 (screenshots) the horizontal view renders with the switch on and off" "" "$(grep -c FAIL <<<"$out" | sed 's/^0$//')"
+if [ -f "$SHOTS/fx34-hview-on.png" ] && [ -f "$SHOTS/fx34-hview-off.png" ] && cmp -s "$SHOTS/fx34-hview-on.png" "$SHOTS/fx34-hview-off.png"; then same=same; else same=differ; fi
+expect "H2 the + marks of the FX3 / FX4 steps are there with the switch on and gone with it off (the two pictures differ)" "differ" "$same"
+out=$(run h_off "$HV; arrange 2; fx34on 0; wait 200; $(shot fx34-hview-off-vm)")
+expect "H4 (screenshot) the horizontal view with the switch off and V / m data draws the V bar and the m tick" "" "$(grep -c FAIL <<<"$out" | sed 's/^0$//')"
+out=$(run h_plain "instr 48; setstep 0 0 48 48 0 0 0 0; setstep 0 1 50 48 0 0 0 0; setstep 1 1 55 48 0 0 0 0; tap Rec; arrange 2; fx34on 0; wait 200; $(shot fx34-hview-off-plain)")
+if [ -f "$SHOTS/fx34-hview-off-vm.png" ] && [ -f "$SHOTS/fx34-hview-off-plain.png" ] && cmp -s "$SHOTS/fx34-hview-off-vm.png" "$SHOTS/fx34-hview-off-plain.png"; then same=same; else same=differ; fi
+expect "H5 switch off: the steps with V / m data differ from the same steps without (the marks show without the switch)" "differ" "$same"
+out=$(run h_8 "$HV; arrange 2 1 2; fx34on 1; setfx 0 0 3 31 50; wait 200; $(shot fx34-hview-8trk)")
+expect "H3 (screenshot) the 8 track horizontal view (Note + Instr values only) carries the marks too" "" "$(grep -c FAIL <<<"$out" | sed 's/^0$//')"
+
 echo "-- D: the manual V/m FX to fields action"
 out=$(run d_move "instr 48; setstep 0 0 48 48 18 80 2 12; setstep 0 1 -1 0 18 60 0 0; setstep 0 2 52 48 18 40 16 5; setstep 0 3 53 48 2 9 0 0; tap Rec; tap F8; tap F8; tap F6; wait 200; step 0 0; stepv 0 0; step 0 1; stepv 0 1; step 0 2; stepv 0 2; step 0 3; stepv 0 3; $(shot fx34-move-vm)")
 expect "D1 a note step: V and m FX go to the fields, the FX are cleared" "step 0 0 note 48 instr 48 fx0 0:0 fx1 0:0|stepv 0 0 vol 80 move 12" "$(line "$out" step 1)|$(line "$out" stepv 1)"
@@ -110,7 +147,7 @@ expect "D4 an m FX alone: moved" "step 0 3 note 53 instr 48 fx0 0:0 fx1 0:0|step
 
 echo "-- G: goldens (goldens/fx34, byte equal)"
 mkdir -p "$GOLD"
-for g in fx34-marks fx34-vm-columns fx34-bank34 fx34-cap-popup fx34-move-vm; do
+for g in fx34-marks fx34-vm-columns fx34-bank34 fx34-cap-popup fx34-move-vm fx34-hview-on fx34-hview-off fx34-hview-off-vm fx34-hview-8trk; do
     [ -n "$PNG_DIR" ] && cp "$SHOTS/$g.png" "$PNG_DIR/" 2>/dev/null
     if [ "${UPDATE:-}" = 1 ]; then cp "$SHOTS/$g.png" "$GOLD/$g.png"; echo "wrote $g.png"; continue; fi
     checks=$((checks+1))

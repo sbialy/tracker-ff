@@ -35,6 +35,16 @@ extern "C"
 #define WEAK_AV  __attribute__((weak, section(".after_vectors")))
 #define ALIAS(f) __attribute__((weak, alias(#f)))
 
+// Every exception handler that used to loop for ever: hand the stacked frame (msp or psp by EXC_RETURN bit 2) to ffImxFault
+// (source/FaultRestart.cpp): mute the audio, keep the fault in RAM, restart once, halt silent on a second.
+#define FF_FAULT_TRAMPOLINE                                                                        \
+    __asm volatile("tst lr, #4\n\t"                                                                 \
+                   "ite eq\n\t"                                                                     \
+                   "mrseq r0, msp\n\t"                                                              \
+                   "mrsne r0, psp\n\t"                                                              \
+                   "b ffImxFault\n\t")
+
+
 //*****************************************************************************
 #if defined(__cplusplus)
 extern "C"
@@ -704,8 +714,18 @@ __attribute__((naked, section(".after_vectors.reset"))) void ResetISR(void)
         bss_init(ExeAddr, SectionLen);
     }
 
+#if __GNUC__ >= 11
+    // GCC 11+ (IMX_GCC12 study): pointer arithmetic on the address of a function (the linker symbols are declared as functions) is a hard
+    // error ("arrays of functions are not meaningful"), take the addresses as integers behind an asm barrier. GCC 10.3 keeps the old lines.
+    uintptr_t stackBaseAddr = reinterpret_cast<uintptr_t>(&_vStackBase);
+    uintptr_t stackTopAddr = reinterpret_cast<uintptr_t>(&_vStackTop);
+    __asm volatile("" : "+r"(stackBaseAddr), "+r"(stackTopAddr));
+    unsigned char* stackAddr = reinterpret_cast<unsigned char*>(stackBaseAddr);
+    unsigned char* stackTop = reinterpret_cast<unsigned char*>(stackTopAddr - kWatermarkOffsetBytes);
+#else
     unsigned char* stackAddr = (unsigned char*)&_vStackBase;
     unsigned char* stackTop = (unsigned char*)&_vStackTop - kWatermarkOffsetBytes;
+#endif
     while (stackAddr < stackTop)
     {
         *stackAddr++ = kStackWatermark;
@@ -762,32 +782,24 @@ WEAK_AV void NMI_Handler(void)
     }
 }
 
-WEAK_AV void HardFault_Handler(void)
+WEAK_AV __attribute__((naked)) void HardFault_Handler(void)
 {
-    while (1)
-    {
-    }
+    FF_FAULT_TRAMPOLINE;
 }
 
-WEAK_AV void MemManage_Handler(void)
+WEAK_AV __attribute__((naked)) void MemManage_Handler(void)
 {
-    while (1)
-    {
-    }
+    FF_FAULT_TRAMPOLINE;
 }
 
-WEAK_AV void BusFault_Handler(void)
+WEAK_AV __attribute__((naked)) void BusFault_Handler(void)
 {
-    while (1)
-    {
-    }
+    FF_FAULT_TRAMPOLINE;
 }
 
-WEAK_AV void UsageFault_Handler(void)
+WEAK_AV __attribute__((naked)) void UsageFault_Handler(void)
 {
-    while (1)
-    {
-    }
+    FF_FAULT_TRAMPOLINE;
 }
 
 WEAK_AV void SVC_Handler(void)
@@ -822,11 +834,9 @@ WEAK_AV void SysTick_Handler(void)
 // Processor ends up here if an unexpected interrupt occurs or a specific
 // handler is not present in the application code.
 //*****************************************************************************
-WEAK_AV void IntDefaultHandler(void)
+WEAK_AV __attribute__((naked)) void IntDefaultHandler(void)
 {
-    while (1)
-    {
-    }
+    FF_FAULT_TRAMPOLINE;
 }
 
 //*****************************************************************************

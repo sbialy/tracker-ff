@@ -3,6 +3,7 @@
 #include "display.h"
 #include "horizotnalTrackerControl.h"
 
+#include <algorithm>
 #include <cstring>
 
 static void Number2Bitmaps(int16_t x, int16_t y, uint8_t font_x, uint8_t font_y, int16_t number);
@@ -275,6 +276,8 @@ void cHorizontalTracker::update5()
         fxes2();
     }
 
+    marks();
+
     tracksNames();
 
     API_BLEND_FUNC(SRC_ALPHA, ZERO);
@@ -398,11 +401,11 @@ void cHorizontalTracker::playHead()
                 return;
             }
 
-            phy1 = phy1 - firstVisibleTrack;
+            phy1 = tracks->colOf(phy1);
             phy1 = posY + stepsNumbersHight + phy1 * trackHight;
             phy1 = phy1 < (posY + stepsNumbersHight) ? posY + stepsNumbersHight : phy1;
 
-            phy2 = phy2 - firstVisibleTrack;
+            phy2 = tracks->colOf(phy2);
             phy2 = posY + stepsNumbersHight + phy2 * trackHight + trackHight;
             phy2 = phy2 > phy2max ? (phy2max) : phy2;
         }
@@ -466,7 +469,7 @@ void cHorizontalTracker::calculateSelection()
             select2_x = tracks->selectEndStep;
         }
 
-        select1_y = select1_y - firstVisibleTrack;
+        select1_y = tracks->colOf(select1_y);
         select1_y = posY + stepsNumbersHight + select1_y * trackHight;
 
         if (select1_y < posY + stepsNumbersHight)
@@ -474,7 +477,7 @@ void cHorizontalTracker::calculateSelection()
             select1_y = posY + stepsNumbersHight;
         }
 
-        select2_y = select2_y - firstVisibleTrack;
+        select2_y = tracks->colOf(select2_y);
         select2_y = posY + stepsNumbersHight + select2_y * trackHight + trackHight;
 
         if (select2_y > posY + stepsNumbersHight + trackHight * visibleTracksCount)
@@ -609,12 +612,12 @@ void cHorizontalTracker::selection()
 
     // aktualnie modyfikowany step
     if (tracks->selectState && tracks->actualTrack >= firstVisibleTrack &&
-        tracks->actualTrack <= firstVisibleTrack + visibleTracksCount)
+        tracks->colOf(tracks->actualTrack) <= visibleTracksCount)
     {
         uint16_t select_x =
           trackHeadWidth + ((tracks->actualStep - tracks->middleVisibleStep) + 5) * stepWidth + 2;
         uint16_t select1_y =
-          posY + stepsNumbersHight + (tracks->actualTrack - firstVisibleTrack) * trackHight;
+          posY + stepsNumbersHight + (tracks->colOf(tracks->actualTrack)) * trackHight;
         uint16_t select2_y = select1_y + trackHight;
         uint16_t select_w = stepWidth - 4;
         uint16_t rect_select_x = select_x + 1;
@@ -770,7 +773,7 @@ void cHorizontalTracker::tracksNames()
 
     for (uint8_t i = 0; i < visibleTracksCount; i++)
     {
-        if (tracks->inactive[firstVisibleTrack + i])
+        if (tracks->inactive[tracks->colTrack(i)])
             API_COLOR(colors[12]);
         else
             API_COLOR(colors[19]);
@@ -799,7 +802,7 @@ void cHorizontalTracker::tracksNames()
     for (uint8_t i = 0; i < visibleTracksCount; i++)
     {
         y = posY + stepsNumbersHight + (i * trackHight) + 10;
-        const char* trackName = tracks->tracksNames[firstVisibleTrack + i];
+        const char* trackName = tracks->tracksNames[tracks->colTrack(i)];
         String2Bitmaps(x, y, &fonts[3], trackName, 7, trackHeadWidth - fonts[3].width);
     }
 
@@ -828,7 +831,7 @@ void cHorizontalTracker::notes()
     int8_t mark_s = (tracks->actualStep - tracks->middleVisibleStep) + actualStepPosition;
     if ((tracks->selectedParam == 0 /*|| tracks->selectedParam == 4*/) && tracks->selectState)
     {
-        mark_t = tracks->actualTrack - firstVisibleTrack;
+        mark_t = tracks->colOf(tracks->actualTrack);
     }
 
     for (uint16_t i = 0; i < visibleStepsCount; i++)
@@ -838,7 +841,7 @@ void cHorizontalTracker::notes()
             int16_t param_x = offset_x + i * stepWidth;
             int16_t param_y = offset_y + j * trackHight;
 
-            char* text = tracks->track[firstVisibleTrack + j].row[i + stepsDataStructOffset].note;
+            char* text = tracks->track[tracks->colTrack(j)].row[i + stepsDataStructOffset].note;
 
             if (selectActive && mark_t >= 0 && param_x > select1_x && param_x < select2_x &&
                 param_y > select1_y && param_y < select2_y)
@@ -847,7 +850,7 @@ void cHorizontalTracker::notes()
                 actualColor = colors[14];
             else
             {
-                if (tracks->inactive[firstVisibleTrack + j])
+                if (tracks->inactive[tracks->colTrack(j)])
                     actualColor = colors[12];
                 else if (*text == '-')
                     actualColor = colors[6];
@@ -885,14 +888,14 @@ void cHorizontalTracker::instruments()
     int8_t mark_s = (tracks->actualStep - tracks->middleVisibleStep) + actualStepPosition;
     if ((tracks->selectedParam == 1 /*|| tracks->selectedParam == 4*/) && tracks->selectState)
     {
-        mark_t = tracks->actualTrack - firstVisibleTrack;
+        mark_t = tracks->colOf(tracks->actualTrack);
     }
 
     for (uint16_t i = 0; i < visibleStepsCount; i++)
     {
         for (uint16_t j = 0; j < visibleTracksCount; j++)
         {
-            uint8_t track = firstVisibleTrack + j;
+            uint8_t track = tracks->colTrack(j);
             int16_t param_x = offset_x + i * stepWidth;
             int16_t param_y = offset_y + j * trackHight;
             // uint8_t midi_channel  =  tracks->track[track].row[j].instr[3];
@@ -949,7 +952,7 @@ void cHorizontalTracker::fxes1()
     int8_t mark_s = (tracks->actualStep - tracks->middleVisibleStep) + actualStepPosition;
     if ((tracks->selectedParam == 2 /*|| tracks->selectedParam == 4*/) && tracks->selectState)
     {
-        mark_t = tracks->actualTrack - firstVisibleTrack;
+        mark_t = tracks->colOf(tracks->actualTrack);
     }
 
     for (uint16_t i = 0; i < visibleStepsCount; i++)
@@ -959,7 +962,7 @@ void cHorizontalTracker::fxes1()
             int16_t param_x = offset_x + i * stepWidth;
             int16_t param_y = offset_y + j * trackHight;
             char* text =
-              &tracks->track[firstVisibleTrack + j].row[i + stepsDataStructOffset].fx[0][0];
+              &tracks->track[tracks->colTrack(j)].row[i + stepsDataStructOffset].fx[0][0];
 
             if (selectActive && mark_t >= 0 && param_x > select1_x && param_x < select2_x &&
                 param_y > select1_y && param_y < select2_y)
@@ -968,7 +971,7 @@ void cHorizontalTracker::fxes1()
                 actualColor = colors[14];
             else
             {
-                if (tracks->inactive[firstVisibleTrack + j])
+                if (tracks->inactive[tracks->colTrack(j)])
                     actualColor = colors[12];
                 else if (*text == '-')
                     actualColor = colors[8];
@@ -1004,7 +1007,7 @@ void cHorizontalTracker::fxes2()
     int8_t mark_s = (tracks->actualStep - tracks->middleVisibleStep) + actualStepPosition;
     if ((tracks->selectedParam == 3 /*|| tracks->selectedParam == 4*/) && tracks->selectState)
     {
-        mark_t = tracks->actualTrack - firstVisibleTrack;
+        mark_t = tracks->colOf(tracks->actualTrack);
     }
 
     for (uint16_t i = 0; i < visibleStepsCount; i++)
@@ -1014,7 +1017,7 @@ void cHorizontalTracker::fxes2()
             int16_t param_x = offset_x + i * stepWidth;
             int16_t param_y = offset_y + j * trackHight;
             char* text =
-              &tracks->track[firstVisibleTrack + j].row[i + stepsDataStructOffset].fx[1][0];
+              &tracks->track[tracks->colTrack(j)].row[i + stepsDataStructOffset].fx[1][0];
 
             if (selectActive && mark_t >= 0 && param_x > select1_x && param_x < select2_x &&
                 param_y > select1_y && param_y < select2_y)
@@ -1023,7 +1026,7 @@ void cHorizontalTracker::fxes2()
                 actualColor = colors[14];
             else
             {
-                if (tracks->inactive[firstVisibleTrack + j])
+                if (tracks->inactive[tracks->colTrack(j)])
                     actualColor = colors[12];
                 else if (*text == '-')
                     actualColor = colors[9];
@@ -1039,6 +1042,81 @@ void cHorizontalTracker::fxes2()
     API_END();
     API_RESTORE_CONTEXT();
 }
+//===============================================================================================================================
+// The V / m / other FX bank marks of a step cell, the same three marks as cTracker::marks() turned to the time running to the right:
+// a bar along the lower edge whose length is the step volume V (0..100), a tick on the upper edge whose place is the micro-move m (the
+// later the further right) and a small + at the lower right corner when the FX bank that is not on screen holds an FX in the step.
+// The marks show whatever the "4 FX" project switch says, as in the vertical view (the + needs the switch, it never shows with it off)
+void cHorizontalTracker::marks()
+{
+    bool any = false;
+    for (uint16_t j = 0; j < visibleTracksCount && !any; j++)
+    {
+        const auto& t = tracks->track[tracks->colTrack(j)];
+        for (uint16_t i = 0; i < visibleStepsCount; i++)
+        {
+            const auto& row = t.row[i + stepsDataStructOffset];
+            if (row.vol >= 0 || row.mm >= 0 || row.hidden)
+            {
+                any = true;
+                break;
+            }
+        }
+    }
+    if (!any)
+    {
+        return;
+    }
+
+    API_SAVE_CONTEXT();
+    API_LINE_WIDTH(8);
+    API_BEGIN(RECTS);
+
+    for (uint16_t j = 0; j < visibleTracksCount; j++)
+    {
+        const uint8_t track = tracks->colTrack(j);
+        const int16_t y0 = posY + stepsNumbersHight + j * trackHight;
+        for (uint16_t i = 0; i < visibleStepsCount; i++)
+        {
+            const uint16_t r = i + stepsDataStructOffset;
+            const auto& row = tracks->track[track].row[r];
+            if (row.note[0] == 0 || (row.vol < 0 && row.mm < 0 && !row.hidden))
+            {
+                continue;
+            }
+            const bool dim = tracks->inactive[track] || tracks->isBeyondLength(track, r);
+            const int16_t x0 = trackHeadWidth + i * stepWidth;
+
+            if (row.vol >= 0)
+            {
+                const int16_t w = std::max<int16_t>(2, std::min<int16_t>(row.vol, 100) * (stepWidth - 16) / 100);
+                API_COLOR(dim ? colors[12] : colors[3]);
+                API_VERTEX2F(x0 + 4, y0 + trackHight - 5);
+                API_VERTEX2F(x0 + 4 + w, y0 + trackHight - 4);
+            }
+            if (row.mm >= 0)
+            {
+                const int16_t x = x0 + 3 + std::min<int16_t>(row.mm, 100) * (stepWidth - 12) / 100;
+                API_COLOR(dim ? colors[12] : colors[5]);
+                API_VERTEX2F(x, y0 + 2);
+                API_VERTEX2F(x + 2, y0 + 5);
+            }
+            if (row.hidden)
+            {
+                const int16_t x = x0 + stepWidth - 10;
+                const int16_t y = y0 + trackHight - 9;
+                API_COLOR(dim ? colors[12] : (tracks->fxBank34 ? colors[4] : colors[17]));
+                API_VERTEX2F(x, y + 3);
+                API_VERTEX2F(x + 5, y + 4);
+                API_VERTEX2F(x + 2, y + 1);
+                API_VERTEX2F(x + 3, y + 6);
+            }
+        }
+    }
+    API_END();
+    API_RESTORE_CONTEXT();
+}
+
 //===============================================================================================================================
 //===============================================================================================================================
 //===============================================================================================================================

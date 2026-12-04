@@ -199,7 +199,7 @@ void playerEngine::changePointsPerformanceMode(int32_t spValue, int32_t epValue)
         trackControlParameter[(int)controlType::performanceMode][(int)parameterList::startPoint] =
           1;
 
-    if (mtProject.instrument[currentInstrument_idx].playMode != playModeSingleShot)
+    if (!isSingleShotMode(mtProject.instrument[currentInstrument_idx].playMode))
     {
         startPoint += spValue;
         if (startPoint < SAMPLE_POINT_POS_MIN)
@@ -417,18 +417,18 @@ void playerEngine::changeWavetableWindowPerformanceMode(int16_t value)
                              [(int)parameterList::wavetablePosition])
         wavetableWindow = currentSeqModValues.wavetablePosition;
     else
-        wavetableWindow = mtProject.instrument[currentInstrument_idx].wavetableCurrentWindow;
+        wavetableWindow = mtProject.instrument[currentInstrument_idx].wtBasePos();
 
     int32_t valueMap =
       mapClamped<int>(value,
                       -100,
                       100,
-                      -mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber,
-                      mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber);
+                      -mtProject.instrument[currentInstrument_idx].wtWindowCount(),
+                      mtProject.instrument[currentInstrument_idx].wtWindowCount());
 
     // signed on purpose: wavetableWindowNumber is unsigned, so compare as int32_t or a
     // negative sum wraps to a huge value and lands on the last window instead of 0
-    int32_t windowCount = mtProject.instrument[currentInstrument_idx].sample.wavetableWindowNumber;
+    int32_t windowCount = mtProject.instrument[currentInstrument_idx].wtWindowCount();
     int32_t newWindow = wavetableWindow + valueMap;
 
     if (newWindow >= windowCount)
@@ -870,8 +870,8 @@ void playerEngine::endPointsPerformanceMode()
     else
         loopPoint2 = mtProject.instrument[currentInstrument_idx].loopPoint2;
 
-    if (trackControlParameter[(int)controlType::sequencerMode][(int)parameterList::loopPoint2] ||
-        trackControlParameter[(int)controlType::sequencerMode2][(int)parameterList::loopPoint2])
+    if (trackControlParameter[(int)controlType::sequencerMode][(int)parameterList::endPoint] ||
+        trackControlParameter[(int)controlType::sequencerMode2][(int)parameterList::endPoint])
         endPoint = currentSeqModValues.endPoint;
     else
         endPoint = mtProject.instrument[currentInstrument_idx].endPoint;
@@ -1029,7 +1029,7 @@ void playerEngine::endWavetableWindowPerformanceMode()
     }
     else
     {
-        wavetableWindow = mtProject.instrument[currentInstrument_idx].wavetableCurrentWindow;
+        wavetableWindow = mtProject.instrument[currentInstrument_idx].wtBasePos();
         for (int channel = 0; channel < (int)playMemPtr.size(); channel++)
         {
             playMemPtr[channel]->clearWavetableWindowForceFlag();

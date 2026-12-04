@@ -14,8 +14,7 @@ This turns them into a gate. It fails on:
     here and not a one line edit of the data file.
 
 Shrunk or removed frames pass and are reported, run with --update to lock the gain in. A new entry only gets in by an edited baseline in
-the same commit (--update writes it). The baseline is per compiler major version: the frame sizes of GCC 10.3 and 12.3 differ, so
-stack_baseline_gcc12.txt and stack_baseline_gcc10.txt both exist, and per flavour (the release image, see README).
+the same commit (--update writes it). The baseline is for the release compiler (GCC 12.3, stack_baseline_gcc12.txt) and per flavour (the release image, see README).
 
   stack_ratchet.py --root REPO --baseline FILE --su-dir core/build-X-trim --su-dir platforms/mk66/build-trim [--log build.log] [--update]
 """

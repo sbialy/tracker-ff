@@ -1,0 +1,34 @@
+# R5 M3: chord capture with held keys on the Mini. The Plus pads (or a MIDI keyboard) write the chord a group of held keys makes into the step on a MIDI Chord
+# cell (1.3.0 Added 4). The Mini note keyboard (Shift + Note) used to close on the Fx key. Now it stays open on a MIDI Chord cell and F1-F8 are the held keys:
+# step 1 of track 1 is a synth step with the MIDI Chord FX in its Fx slot (the setup: plus_flows.sh), Rec is the edit mode, Shift + Note opens the keyboard,
+# Fx puts the cursor on the chord cell, F1 + F5 + F8 held (C E G) and let go write the chord maj (value 5) and its lowest note (the poke read: UISHOT_TRACE_STEP0).
+title: Chord capture with held keys through the Mini note keyboard (R5 M3)
+check: texts
+pause: 80ms
+
+wait 8500ms
+tap Rec
+wait 600ms
+press Shift
+wait 200ms
+tap Note
+wait 500ms
+release Shift
+wait 500ms
+tap Fx
+wait 600ms
+shot chordpads-open
+press F1
+wait 300ms
+press F5
+wait 300ms
+press F8
+wait 600ms
+shot chordpads-held
+release F1
+wait 200ms
+release F5
+wait 200ms
+release F8
+wait 800ms
+shot chordpads-done
