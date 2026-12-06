@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://sbialy.github.io/tracker-ff/sitemap.xml
