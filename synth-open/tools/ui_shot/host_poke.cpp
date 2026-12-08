@@ -13,6 +13,7 @@
 //   sizes                                sizeof(strProjectFile)
 //   seeffects                            the effect list of the Sample Editor: "seeffects rows N sel S apply 0|1 [row|row|...]", a row of a moved effect without its card file reads Missing: <name>
 //   samplestat N                         "samplestat N len L peak P sum S fnv H": instrument N's sample after an Apply (septfx_sim.sh)
+//   osclook N                            "osclook N pm P len L start S loop A-B frames F1-F2 cycle C end E": play mode and points of instrument N (osc_prep_sim.sh)
 //   recstat                              the sample recorder: source, planes the take records ("recstat source S stereotake T planes P len L size B"), for stereo_io_sim.sh
 //   recproj N                            the recorder source stored in the project (mtProject.values.source, saved with the next autosave), what a project load reads
 //   linein N                             Config > Line in channel, 0 Stereo, 1 Mono Left, 2 Mono Right
@@ -872,6 +873,15 @@ void run(const char* line)
             sum += v;
         }
         out("samplestat %d len %u peak %d sum %lld fnv %016llx", atoi(a), unsigned(in.sample.length), peak, sum, (unsigned long long)h);
+    }
+    else if (!strcmp(cmd, "osclook"))
+    {   // osclook N: the play mode and points of instrument N with the loop in frames (osc_prep_sim.sh, the Osc Prep mirror flow):
+        // "osclook N pm P len L start S loop A-B frames F1-F2 cycle C end E"
+        const auto& in = mtProject.instrument[atoi(a)];
+        const uint32_t L = in.sample.length;
+        const uint32_t f1 = uint32_t(uint64_t(in.loopPoint1) * L / MAX_16BIT), f2 = uint32_t(uint64_t(in.loopPoint2) * L / MAX_16BIT);
+        out("osclook %d pm %d len %u start %u loop %u-%u frames %u-%u cycle %u end %u", atoi(a), int(in.playMode), unsigned(L), unsigned(in.startPoint),
+            unsigned(in.loopPoint1), unsigned(in.loopPoint2), unsigned(f1), unsigned(f2), unsigned(f2 - f1), unsigned(in.endPoint));
     }
     else if (!strcmp(cmd, "samplelr"))
     {   // samplelr N: both channels of instrument N: "samplelr N stereo S len L peakL peakR zcL zcR fnvL fnvR" (stereo_edit_sim.sh)

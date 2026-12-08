@@ -2328,10 +2328,10 @@ void Sequencer::switchRowStep(uint8_t row) // przełączamy stepy w zależności
             sequencialSwitch_Reset();
         }
 #ifdef FEATURE_PARTS
-        else if (player.songMode && parts::playing())
+        else if (parts::playing() && (player.songMode || parts::queuedPart() >= 0))
         {
             bool swap = false;
-            isNextPatternAvailable = parts::onPassEnd(swap, player.onSongEnd == cbkSetCurrentExporterOnLastStep);
+            isNextPatternAvailable = parts::onPassEnd(swap, player.onSongEnd == cbkSetCurrentExporterOnLastStep, !player.songMode);
             if (swap)
             {
                 reset_actual_pos();
@@ -3301,10 +3301,9 @@ bool Sequencer::recReplaceOn() const
 
 bool Sequencer::recReplaceTrack(uint8_t track)
 {
-    const int8_t single = getSingleArmedTrack();
-    if (single >= 0)
-        return track == single;
-    return recJoinCursorTrack(false) == int8_t(track);
+    // several armed (the default is all 16): only the armed track under the cursor is replaced, erasing every armed track would wipe the pattern on
+    // each take (groove_sim R6b). Notes that the spread puts on other armed tracks overdub their empty steps
+    return int16_t(track) == getActualTrack() && isRecArmedOnTrack(track) != 0;
 }
 
 // The playhead is at step `step` of the armed track: that step is cleared, unless the take itself wrote it ahead of the head
@@ -3452,24 +3451,29 @@ AUDIO_CORE_FLASH void Sequencer::handleNoteOn(
     }
     else if (isRec())
     {
-        // one armed track records there. Several armed: when the cursor track is armed it is the only recording track, exactly as if it
-        // were the only armed one (a note that does not join is never given to another armed track). Cursor track not armed, or Instr pads: stock spread
+        // one armed track records there (a note that cannot join is dropped, as stock does). Several armed: the stock spread, each note goes to the
+        // next armed free track from the cursor track. Record join is an overlay (recJoinTry): a note joins the group's step only when an exact
+        // chord forms, any other note takes the path above. Instr pads, a sample or kit instrument and Config > Record join Off: no join at all
         int8_t singleArmedTrack = getSingleArmedTrack();
-        const int8_t armedTrack = (singleArmedTrack >= 0) ? singleArmedTrack : recJoinCursorTrack(padInstrumentEdit);
+        const int8_t armedTrack = singleArmedTrack;
         int startTrack = (armedTrack >= 0) ? armedTrack : getActualTrack();
         int endTrack = (armedTrack >= 0) ? (armedTrack + 1) : kAllTracks;
+        const bool joinOn = (armedTrack >= 0) || (!padInstrumentEdit && recJoinInstrumentOk(mtProject.values.lastUsedInstrument));
+        bool groupLive = false;
 
-        if (armedTrack >= 0)
+        if (joinOn)
         {
             recHeldAdd(source, note);
 
             // record join: a note within the window of the group's first (still held) note becomes part of its step's chord
-            if (recJoinTry(uint8_t(armedTrack), note, velocity))
+            groupLive = recJoinLive();
+            if (groupLive && recJoinTry(recJoin.track, note, velocity))
             {
                 newFileManager.setActualPatternStructChanged();
                 return;
             }
         }
+        bool noteWritten = false;
 
         bool isAnticipatedBeat1 = false;
         if (player.preRecMetronomeActive && isSetInternalClock())
@@ -3564,10 +3568,19 @@ AUDIO_CORE_FLASH void Sequencer::handleNoteOn(
 
                     player.track[tr].recOpen = 1;
                     player.track[tr].recNoteOnStepIdx = destinationStep;
-                    if (armedTrack >= 0)
+                    if (joinOn)
                     {
-                        recJoinStart(uint8_t(tr), destinationStep, note);
+                        if (groupLive && (tr != recJoin.track || destinationStep != recJoin.step))
+                        {
+                            // spread to another track, or the group's own track on the next step (the roll crossed a step boundary): waits for the note that completes a chord
+                            recJoinPendAdd(uint8_t(tr), note);
+                        }
+                        else
+                        {
+                            recJoinStart(uint8_t(tr), destinationStep, note);
+                        }
                     }
+                    noteWritten = true;
 
                     if (recMicrotiming())
                     {
@@ -3628,6 +3641,10 @@ AUDIO_CORE_FLASH void Sequencer::handleNoteOn(
                 }
                 break;
             }
+        }
+        if (joinOn && groupLive && !noteWritten)
+        {
+            recJoinPendAdd(kRecJoinNoTrack, note);   // dropped (no free track): it can still complete an exact chord with the notes after it
         }
     }
     else // czyli playMode / dogrywanie / wgrywanie akordów w edit
@@ -3925,17 +3942,18 @@ void Sequencer::handleNoteOff(byte channel, // pochodzenie grida np. GRID_OUTSID
         }
         else
         {
-            // several armed: a note held on the cursor track (recHeldAdd at its note on) ends like the single armed one, its group's OFF waits
-            // for the last release. Every other release (cursor track not armed, Instr pads) is the stock one
+            // several armed: a note that went through record join (recHeldAdd at its note on) and is a member of the open group's step ends like the
+            // single armed one, the group's OFF waits for the release of its last member. A spread note and every other release (Instr pads,
+            // a sample or kit instrument, Record join Off) is the stock one
             bool groupDone = false;
             if (!padInstrumentEdit && recHeldRemove(source, note))
             {
-                if (recJoin.count > 0)   // a group really started (not in the pre-roll, not a dropped note): it closes here, else the stock release below
+                if (recJoin.count > 0 && recJoinMember(note))   // a group really started (not in the pre-roll, not a dropped note)
                 {
                     groupDone = true;
                     const uint8_t groupTrack = recJoin.track;
                     recJoinOff(groupTrack, note);
-                    if (liveRecHeldNotesCount == 0)
+                    if (!recJoinMemberHeld())
                     {
                         recJoin.count = 0;
                         wasChangeInPattern |= recGroupOff(groupTrack, false);

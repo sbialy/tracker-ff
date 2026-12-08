@@ -122,7 +122,7 @@ grep -q "apply 1" <<<"$b" && ok "SE2 Apply is on for the selected row" || fail "
 # SE3
 card "$BIN_CARD" "$WORK/sd_none" "" || exit 2
 miss=""; for n in $MOVED; do miss="${miss}${miss:+|}Missing: $n"; done
-want="[Normalizer|Crop|Reverse|$miss|WT Smoother|Timestretch Beat|Timestretch Note|Fade In|Fade Out]"
+want="[Normalizer|Crop|Reverse|$miss|WT Smoother|Timestretch Beat|Timestretch Note|Fade In|Fade Out|Osc Prep]"
 b="$(run "$BIN_CARD" "$WORK/sd_none" "$OPEN $(rowmv 3) wait 300; poke seeffects" | rows_of)"
 if [[ "$b" == *"$want" ]]; then ok "SE3 no files: nine Missing: <name> rows in place, the other rows unchanged"; else fail "SE3 rows [$b]"; fi
 grep -q "sel 3 apply 0" <<<"$b" && ok "SE3 Apply is off on a Missing row" || fail "SE3 apply flag [$b]"

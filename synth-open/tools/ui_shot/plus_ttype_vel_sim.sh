@@ -11,20 +11,20 @@
 # TTV_MUTANT=1: the harness is built from a copy of PlugSynthVoice.cpp without the no-Volume gain (the fix reverted), the test must then say RED
 # (run_tests.sh plus_ttype_vel_sim_mutant asserts it, the proof that this test can fail).
 # Exit 0 green, 1 red, 0 with SKIP when there is no card with ttype.plg and fm4.plg or no devtools checkout with the UISHOT_PLUS guards.
-# Env: CARD (default ~/prj/poly/build/emu/current/card), DEVTOOLS_DIR (a console checkout, devtools rel-2.0.0-int or main), OG_BIN (default this
+# Env: CARD (default ~/prj/poly/build/emu/card-200), DEVTOOLS_DIR (a console checkout, devtools main), OG_BIN (default this
 # tree's BRIDGE=1 original sim build/ui-shot-bridge/ui_shot, built when missing), PLUS_BIN MINI_BIN (prebuilt ui_shot, else built into
 # build/ui-shot-{plus,mini}-console-bridge), KEEP=<dir> keeps the WAVs, TOOLCHAIN (12.3, bridge_env.sh and plus_synth/build.sh).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
+. "$HERE/smoke_defaults.sh"
+[ "${SMOKE_PRINT_DEFAULTS:-0}" = 1 ] && { echo "plus_ttype_vel_sim defaults: DEVTOOLS_DIR=${DEVTOOLS_DIR:-$(smoke_devtools_dir || true)}"; exit 0; }
 FLAVOURS="${*:-PLUS MINI}"
-CARD="${CARD:-$HOME/prj/poly/build/emu/current/card}"
+CARD="${CARD:-$HOME/prj/poly/build/emu/card-200}"
 PLG="$CARD/Plugins/Synth"
 if [ ! -s "$PLG/ttype.plg" ] || [ ! -s "$PLG/fm4.plg" ]; then echo "plus_ttype_vel_sim: SKIP (no ttype.plg and fm4.plg in $PLG, set CARD)"; exit 0; fi
 if [ -z "${DEVTOOLS_DIR:-}" ]; then
-    for d in "/Volumes/StoreCI/prj/poly-devtools/.wt/rel-200-int" "$HOME/prj/poly-devtools/.wt/rel-200-int" "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools"; do
-        grep -q UISHOT_PLUS "$d/firmware/include/UsbTest.h" 2>/dev/null && { DEVTOOLS_DIR="$d"; break; }
-    done
+    DEVTOOLS_DIR="$(smoke_devtools_dir || true)"
 fi
 if [ -z "${DEVTOOLS_DIR:-}" ] || ! grep -q UISHOT_PLUS "$DEVTOOLS_DIR/firmware/include/UsbTest.h" 2>/dev/null; then
     echo "plus_ttype_vel_sim: SKIP (no devtools checkout with the UISHOT_PLUS guards, set DEVTOOLS_DIR)"; exit 0; fi

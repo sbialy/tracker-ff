@@ -464,12 +464,20 @@ class AudioPlayMemory : public AudioStream
     uint32_t waveTablePosition;
 
     //********** Oscillator Scan (play_memory_loop_forward.cpp): currentWindow (0..kScanSteps-1) places the cycle between Loop Start and End
-    static constexpr uint8_t kScanFadeShift = 5; // the crossfade at a window move is 32 output samples
+    static constexpr uint8_t kScanFadeShift = 6; // the crossfade at a window move is 64 output samples
     uint8_t oscScan = 0;                         // 1: this voice runs updateOscillator (an Oscillator note, forward, in RAM)
-    uint8_t scanFade = 0;                        // crossfade samples left, counting down from 32
+    uint8_t scanFade = 0;                        // crossfade samples left, counting down from 64
     int32_t scanOff = 0;                         // frames between the cycle's loop start and the window being played
-    int32_t scanOldOff = 0;                      // the window the crossfade leaves
     int32_t scanTarget() const;
+    // The loop of a window in frames from `next`: [ls, le), le the first frame after it. xfStart is where the seam crossfade begins (le when off)
+    struct ScanWin
+    {
+        int32_t ls, le, xfStart, xfShift;
+    };
+    ScanWin scanWin = {0, 0, 0, 0};    // the window being played
+    ScanWin scanOldWin = {0, 0, 0, 0}; // the window the crossfade leaves
+    int32_t scanOldIp = 0;             // its read position
+    void scanBounds(int32_t off, ScanWin& w) const;
     audio_block_t* updateOscillator();
 
     //********

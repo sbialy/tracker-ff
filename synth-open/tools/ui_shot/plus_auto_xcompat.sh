@@ -10,11 +10,13 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
+. "$HERE/smoke_defaults.sh"
+[ "${SMOKE_PRINT_DEFAULTS:-0}" = 1 ] && { echo "plus_auto_xcompat defaults: DEVTOOLS_DIR=${DEVTOOLS_DIR:-$(smoke_devtools_dir || true)}"; exit 0; }
 MODEL="${MODEL:-plus}"
 A="${1:-$ROOT/build/ui-shot-$MODEL-console-bridge/ui_shot}"
 if [ ! -x "$A" ] && [ -z "${1:-}" ]; then
     # no smoke build here (a fresh worktree under run_tests.sh): a sim folder of its own, as plus_otedit_stereo.sh does
-    D="${DEVTOOLS_DIR:-$HOME/prj/poly-devtools/.wt/main}"
+    D="${DEVTOOLS_DIR:-$(smoke_devtools_dir || true)}"
     grep -q UISHOT_PLUS "$D/firmware/include/UsbTest.h" 2>/dev/null || { echo "plus_auto_xcompat: SKIP (no devtools checkout with the UISHOT_PLUS guards, set DEVTOOLS_DIR)"; exit 0; }
     . "$HERE/bridge_env.sh"
     bridge_env "$ROOT" || { echo "plus_auto_xcompat: no bridge environment" >&2; exit 1; }

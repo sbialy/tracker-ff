@@ -8,6 +8,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
+. "$HERE/smoke_defaults.sh"
 WHICH="${1:-both}"
 if [ -z "${DEVTOOLS_DIR:-}" ]; then
     for d in "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools/.wt/rel141-int"; do
@@ -15,6 +16,7 @@ if [ -z "${DEVTOOLS_DIR:-}" ]; then
     done
 fi
 [ -f "${DEVTOOLS_DIR:-/x}/tools/mirror/replay.ts" ] || { echo "plus_flows: DEVTOOLS_DIR must hold tools/mirror/replay.ts" >&2; exit 2; }
+[ "${SMOKE_PRINT_DEFAULTS:-0}" = 1 ] && { echo "plus_flows defaults: DEVTOOLS_DIR=$DEVTOOLS_DIR"; exit 0; }
 case "$WHICH" in plus) MS="plus";; mini) MS="mini";; both) MS="plus mini";; *) echo "usage: plus_flows.sh [plus|mini|both]" >&2; exit 2;; esac
 fails=0
 # *_inserts flows (P6 r4, P8): a card with the pinned dirt.plg in /Plugins/Master (engines/external.py, effects-os, sha256 checked, or DIRT_PLG=FILE),
@@ -31,7 +33,7 @@ stage_inserts() {
 }
 # *_logos flows (P7): a card with pluck.plg and alco.plg and their .plgi logos in /Plugins/Synth (LOGO_CARD, default the OG emu card), the sim
 # traces the logo slots to a poke file (UISHOT_TRACE_LOGOS, host_poke.cpp)
-LOGO_SRC="${LOGO_CARD:-$HOME/prj/poly/build/emu/current/card/Plugins/Synth}"
+LOGO_SRC="${LOGO_CARD:-$HOME/prj/poly/build/emu/card-200/Plugins/Synth}"
 LOGO_CARD_DIR="${TMPDIR:-/tmp}/plus_flows_logos.$$"
 # *_order.flow: a card with an empty /Plugins folder (the order file can be written, replay.ts adds the emu card's engines), and the head of
 # the list the flow ends on: DIRT hidden and gone,

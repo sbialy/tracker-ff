@@ -1,7 +1,7 @@
 #!/bin/bash
 # mini_smoke.sh: smoke test of the Tracker Mini simulator (ui_shot PLATFORM=IMX PRODUCT=MINI, mirror of plus_smoke.sh). Host only, NOT firmware, no device.
 #   1 builds the Mini sim: make PLATFORM=IMX PRODUCT=MINI CONSOLE=1 BRIDGE=1 into build/ui-shot-mini-console-bridge (bridge_env.sh finds the pinned Unicorn
-#     and the release axf, DEVTOOLS_DIR names a console checkout with the UISHOT_PLUS guards, devtools rel-2.0.0-int or main)
+#     and the release axf, DEVTOOLS_DIR names a console checkout with the UISHOT_PLUS guards, devtools main)
 #   2 the binary is the IMX core of the Mini (-DTRACKER_MINI in every compile line) (the stereo voice of AudioVoice.h links) with Unicorn linked
 #   3 boot to the start screen, one screen shot, the Mini keys: hold Menu shows the 11 module popup and releasing it on another box switches the page,
 #     Fn1..Fn4 reach four different pages (Fn1 = Pattern), Shift+Fn1 reaches the shifted binding, the centre key starts the playback, a page walk
@@ -34,8 +34,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 WORK="$ROOT/build/mini-smoke"
-# the tracker-ff ref the mini pin is checked against (MINI_PIN_REV=<ref> for a feature branch)
-MINI_PIN_REV="${MINI_PIN_REV:-release-2.0.0-int}"
+# the tracker-ff ref the mini pin is checked against (MINI_PIN_REV=<ref> overrides, default the branch checked out here)
+. "$HERE/smoke_defaults.sh"
+MINI_PIN_REV="${MINI_PIN_REV:-$(smoke_pin_rev "$ROOT")}"
 JOBS="$(sh "$HERE/../jobs.sh" n)"
 if [ -z "${DEVTOOLS_DIR:-}" ]; then
     for d in "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools/.wt/rel141-int" "$HOME/prj/poly-devtools/.wt/plus-sim" "$HOME/prj/poly-devtools"; do
@@ -43,7 +44,8 @@ if [ -z "${DEVTOOLS_DIR:-}" ]; then
     done
 fi
 [ -n "${DEVTOOLS_DIR:-}" ] && grep -q UISHOT_PLUS "$DEVTOOLS_DIR/firmware/include/UsbTest.h" \
-    || { echo "mini_smoke: DEVTOOLS_DIR must name a console checkout with the UISHOT_PLUS guards (devtools rel-2.0.0-int or main)" >&2; exit 2; }
+    || { echo "mini_smoke: DEVTOOLS_DIR must name a console checkout with the UISHOT_PLUS guards (devtools main)" >&2; exit 2; }
+[ "${SMOKE_PRINT_DEFAULTS:-0}" = 1 ] && { echo "mini_smoke defaults: MINI_PIN_REV=$MINI_PIN_REV DEVTOOLS_DIR=$DEVTOOLS_DIR"; exit 0; }
 . "$HERE/bridge_env.sh"
 bridge_env "$ROOT" || exit 2
 BUILD="$ROOT/build/ui-shot-mini-console-bridge"
@@ -70,7 +72,7 @@ else bad "stock synth stack: $nso compile lines with FEATURE_SYNTH_OPEN, or the 
 # KIT=1 (the default): a run's card that has no /Plugins/Synth gets the release kit's synth plugins (KIT_SYNTH, default the OG emu card's
 # Plugins/Synth, without chip.plg: the IMX image refuses it), so the runs meet the unit's heap with the card engines (host_imxheap.cpp). The
 # Missing part runs (miss*) keep their empty card: engine 7 must stay missing. KIT=0: every card as the step lays it out
-KIT_SYNTH="${KIT_SYNTH:-$HOME/prj/poly/build/emu/current/card/Plugins/Synth}"
+KIT_SYNTH="${KIT_SYNTH:-$HOME/prj/poly/build/emu/card-200/Plugins/Synth}"
 kit_card() {   # kit_card NAME DIR
     [ "${KIT:-1}" = 1 ] && [ ! -d "$2/Plugins/Synth" ] && [ -s "$KIT_SYNTH/phz.plg" ] || return 0
     case "$1" in miss*) return 0;; esac
@@ -164,7 +166,7 @@ if [ -s "$WORK/plus-synth/harness.elf" ]; then
     done
 else bad "UI synth parts on the closed lib: no harness (step 6)"; fi
 
-# 8 phase 5: the mini pin (build/emu/current-mini, MODEL=mini emu-release.sh build --rev release-2.0.0-int) is this branch's tip and passes parity
+# 8 phase 5: the mini pin (build/emu/current-mini, MODEL=mini emu-release.sh build --rev <this branch>) is this branch's tip and passes parity
 #   (tip sha, compiled sources vs the IMX image minus parity-exceptions-plus.txt, defines, both overlay allowlists, an empty card), then the
 #   mirror on it answers: server.ts --model mini serves the screen (_frame of the sim behind /api/screen.png). MINI_SMOKE_NO_PIN=1 skips both
 if [ "${MINI_SMOKE_NO_PIN:-0}" != 1 ]; then
@@ -542,7 +544,7 @@ fi
 # 14 P7 H5 (ref/ff-imx-port-plan.md): plugin synth engines play on the stock synth stack. A card with pluck.plg (PLK) and alco.plg (ALCO) from
 #   PLUG_CARD (default the OG emu card): part 0 picks PLK and part 1 picks ALCO through the Model list (pickmodel, so Synth::attachCardEngine
 #   loads each .plg into a code slot of the guest and PlugSynthVoice plays it), one note each renders non-silent. SKIP without the card
-PLUG_CARD="${PLUG_CARD:-$HOME/prj/poly/build/emu/current/card/Plugins/Synth}"
+PLUG_CARD="${PLUG_CARD:-$HOME/prj/poly/build/emu/card-200/Plugins/Synth}"
 if [ ! -s "$PLUG_CARD/pluck.plg" ] || [ ! -s "$PLUG_CARD/alco.plg" ]; then ok "plugin engines: SKIP (no pluck.plg and alco.plg in PLUG_CARD=$PLUG_CARD)"
 elif [ -s "$H/harness.elf" ]; then
     rm -rf "$WORK/card_plug"; mkdir -p "$WORK/card_plug/Plugins/Synth"; cp "$PLUG_CARD/pluck.plg" "$PLUG_CARD/alco.plg" "$WORK/card_plug/Plugins/Synth/"

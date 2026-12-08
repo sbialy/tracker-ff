@@ -21,6 +21,7 @@ enum enSampleEditorEffect
     editorEffectTimestretchNote,
     editorEffectFadeIn,
     editorEffectFadeOut,
+    editorEffectOscPrep,
     editorEffectModular,
 
     //**********************//
@@ -158,6 +159,17 @@ extern float changeStep[2];
 extern float displayMult[2];
 extern const char* const afterValueText[2];
 extern const char displayType[2];
+}
+
+namespace oscPrepParams
+{
+extern const char* const labelText[1];
+extern float upConstrain[1];
+extern float downConstrain[1];
+extern float changeStep[1];
+extern float displayMult[1];
+extern const char* const afterValueText[1];
+extern const char displayType[1];
 }
 
 namespace normalizerParams

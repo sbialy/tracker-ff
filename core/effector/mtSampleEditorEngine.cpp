@@ -8,6 +8,7 @@
 #include "mtEffectTimestretch.h"
 #include "mtEffectWavetableSmoother.h"
 #include "mtEffectModular.h"
+#include "mtEffectOscPrep.h"
 
 #ifndef FW_SE_PTFX
 #include "mtEffectAmplifier.h"
@@ -46,6 +47,7 @@ mtEffect* sampleEditorEffect[editorEffectMax] = { &sampleEditorNormalizer,
                                                   &sampleEditorTimestretchNote,
                                                   &sampleEditorFadeIn,
                                                   &sampleEditorFadeOut,
+                                                  &sampleEditorOscPrep,
                                                   &sampleEditorModular };
 
 //******************************DELAY
@@ -235,6 +237,18 @@ float changeStep[2] = { 1.0f, 1.0f };
 float displayMult[2] = { 1.0f, 1.0f };
 const char* const afterValueText[2] = { nullptr, nullptr };
 const char displayType[2] = { 'd', 'd' };
+}
+
+// Osc Prep: Even = how much of the per cycle level match is applied (100 % = every cycle at the loop cycle level)
+namespace oscPrepParams
+{
+const char* const labelText[1] = { (const char*)"Even Level" };
+float upConstrain[1] = { 100.0f };
+float downConstrain[1] = { 0.0f };
+float changeStep[1] = { 1.0f };
+float displayMult[1] = { 1.0f };
+const char* const afterValueText[1] = { "%" };
+const char displayType[1] = { 'd' };
 }
 
 namespace normalizerParams

@@ -104,6 +104,8 @@ class InterfacePopups
     void hideProgressPopup();
 
     void showInfoPopup(const char* text1, const char* text2);
+    // the same box, but a notice that closes itself after 2 s (the default time of show()). showInfoPopup is modal: its owner calls hideInfoPopup()
+    void showInfoNotice(const char* text1, const char* text2);
     void hideInfoPopup();
     //-------------------------------------
     // global popups functs

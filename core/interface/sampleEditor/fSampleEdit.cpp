@@ -9,6 +9,7 @@
 #include "mtSequencer.h"
 #include "sampleEditor/sampleEditor.h"
 #include "ptfx_manager.h"
+#include "mtEffectOscPrep.h"
 #include "util_math.h"
 
 #include <cr_section_macros.h>
@@ -331,6 +332,10 @@ void cSampleEditor::update()
                 if (currentEffectIdx == editorEffectModular)
                 {
                     sampleEditorModular.onApplyCommitted(mtProject.values.lastUsedInstrument);
+                }
+                else if (currentEffectIdx == editorEffectOscPrep)
+                {
+                    sampleEditorOscPrep.onApplyCommitted(mtProject.values.lastUsedInstrument);
                 }
                 editorInstrument->isActive = 1;
                 editorInstrument->volume = mtProject.instrument[mtProject.values.lastUsedInstrument].volume;
@@ -1867,6 +1872,10 @@ static void functUndo()
     }
 
     SE->currentEffect->undo();
+    if (SE->currentEffectIdx == editorEffectOscPrep)
+    {
+        sampleEditorOscPrep.onUndo(mtProject.values.lastUsedInstrument);
+    }
     SE->confirmedSampleIsStereo = SE->undoSampleIsStereo;
     SE->refreshUndoState();
 
@@ -2194,6 +2203,10 @@ static void functSave()
         if (SE->currentEffectIdx == editorEffectModular)
         {
             sampleEditorModular.onApplyCommitted(mtProject.values.lastUsedInstrument);
+        }
+        else if (SE->currentEffectIdx == editorEffectOscPrep)
+        {
+            sampleEditorOscPrep.onApplyCommitted(mtProject.values.lastUsedInstrument);
         }
 
         SE->editorInstrument->isActive = 1;

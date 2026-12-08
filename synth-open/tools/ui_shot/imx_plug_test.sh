@@ -3,7 +3,7 @@
 # loaded by plug::imx::load into an IMX SDRAM slot that Unicorn maps at 0x80000000 and must render byte equal to the MK66 placement.
 # Host only, NOT firmware.
 #   imx_plug_test.sh [LOGDIR]
-# Env: CARD (default ~/prj/poly/build/emu/current/card), BRIDGE_REF (default the makefile's), UNICORN_DIR BRIDGE_AXF (bridge_env.sh).
+# Env: CARD (default ~/prj/poly/build/emu/card-200), BRIDGE_REF (default the makefile's), UNICORN_DIR BRIDGE_AXF (bridge_env.sh).
 # Known over the 32 KiB synth slot: IMX_TOOBIG_OK (default "alco"). ALCO is image 31,940 + bss 1,276 = 33,216 B: on the MK66 its rw goes to
 # s_pool beside the FlexNVM text, on IMX plug_load.h puts image + bss in one slot. The slot size (36/40 KiB) or the MK66 rw split is P7.
 # Any other engine reported TOO BIG fails the leg, so a plugin that grows past the slot shows up here.
@@ -13,7 +13,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 LOG=${1:-$ROOT/build/tests/logs}
 mkdir -p "$LOG"
-card=${CARD:-$HOME/prj/poly/build/emu/current/card}
+card=${CARD:-$HOME/prj/poly/build/emu/card-200}
 ok_list=" ${IMX_TOOBIG_OK:-alco} "
 if ! ls "$card"/Plugins/Synth/*.plg >/dev/null 2>&1; then
     echo "imx_plug_test: SKIP (no card with Plugins/Synth/*.plg at $card, set CARD)"; exit 0

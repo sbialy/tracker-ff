@@ -21,9 +21,10 @@
 #          ident noenv pitch noclamp step nofx nolfo start)
 #   seam   no loop mode reads past Loop End (Loop Forward, Backward, Pingpong, Pingpong Rev, Oscillator and the Reverse step FX variants): a sample whose
 #          neighbouring cycles differ by a DC step, the loop is one cycle, the raw output has no spike (rawstep). A ui_shot built from 70fa395a is RED on all 8
+#   noprep an Oscillator on a raw recording (cycles that do not close at the loop length): no burst above 5 kHz at the loop seam, static and Scan
 #   glide  Oscillator Scan with Glide: the window sweeps while the pitch glides from C5 to C6 (a gliding Oscillator note stayed at Loop Start before)
 # Ends with "RESULT: GREEN (n checks)" or "RESULT: RED (n failing of m)".  Needs the modes of the build in the binary (rows of absent modes fail).
-#   ONLY="rev ppr osc rep mid st fxrev scan seam glide"  KEEP=DIR (keep the WAVs there)
+#   ONLY="rev ppr osc rep mid st fxrev scan seam glide senv noprep"  KEEP=DIR (keep the WAVs there)
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -31,7 +32,7 @@ BIN="${1:-$ROOT/build/ui-shot-pm/ui_shot}"
 WORK="${2:-$(mktemp -d "${TMPDIR:-/tmp}/m8_modes_sim.XXXXXX")}"
 mkdir -p "$WORK"
 [ -x "$BIN" ] || { echo "m8_modes_sim.sh: no ui_shot at $BIN (make -C synth-open/tools/ui_shot OUT=$ROOT/build/ui-shot-pm)" >&2; exit 2; }
-ONLY="${ONLY:-rev ppr osc rep mid st fxrev scan seam glide}"
+ONLY="${ONLY:-rev ppr osc rep mid st fxrev scan seam glide senv noprep}"
 KEEP="${KEEP:-}"
 CHK() { python3 -I "$HERE/m8_modes_check.py" "$@"; }
 checks=0; fails=0
@@ -154,7 +155,8 @@ if has scan; then
     # the sha256 of the three renders on d5f8ed3b (no Scan), made with the same ui_shot commands. The loop seam fix (the neighbour of the last frame
     # of the loop is its first frame, no read of Loop End) changed the first two at the seam only: 164 and 162 of 120,320 samples differ, by 284 and 199
     # at most (peak 24,885), the third (loop at the end of the sample, no seam read to fix) is byte equal to d5f8ed3b. GOLD_FLAT and GOLD_MID are the
-    # renders of 70fa395a + the seam fix (the ones of the Scan build were 786c6d7734c65faa and 71f5f044086bd234)
+    # renders of 70fa395a + the seam fix (the ones of the Scan build were 786c6d7734c65faa and 71f5f044086bd234). osc-noprep-20 leaves all three as they are: the
+    # seam blend only starts where the loop makes a kink at its seam that the sample does not make at Loop Start (a sine cycle closes on itself)
     GOLD_FLAT=d7ae8e7ae163d14d; GOLD_MID=6c4b2e0cb1bdac85; GOLD_END=c83b5d12239a8ed8
     render sc-flat 120 "$CYC; instrmode 0 $OSC lp1=0 lp2=$L2" 1200 60
     render sc-mid 120 "$CS; instrmode 0 $OSC lp1=20000 lp2=$((20000 + L2))" 1200 48
@@ -185,7 +187,7 @@ if has scan; then
     render sc-clamp 120 "$CS; instrmode 0 $OSC $LP $EP; wtenv 0 amount=100 attack=800 decay=0 sustain=100" 2000 60
     out=$(CHK levelrel "$WORK/sc-clamp.wav" 1.4 1.8 "$WORK/sc-rhalf.wav" 0.9 1.1); verdict "Scan: the window stops at End (1.4 to 1.8 s equal the static render of the last cycle before End)" $? "$out"
 
-    # no jump at a window move: the DC of the cycle changes by 10000 and the output goes there in 32 samples (a hard switch jumps by the whole step, about 25000 at the output)
+    # no jump at a window move (the loop of every window closes on itself, so the seam blend stays out of it): the DC of the cycle changes by 10000 and the output goes there in 64 samples (a hard switch jumps by the whole step, about 25000 at the output)
     render sc-dc 120 "$DCS; snapzero 0; instrmode 0 $OSC lp1=0 lp2=655; $SWEEP" 2000 60
     out=$(CHK maxstep "$WORK/sc-dc.wav" 0.1 1.6 4000); rc=$?
     if [ "$M" = step ]; then
@@ -232,6 +234,18 @@ if has glide; then
     out=$(CHK freqwin "$WORK/gl-scan.wav" 0.52 0.56 575 6); verdict "Glide + Scan: the pitch starts to glide (575 Hz at 0.52 to 0.56 s)" $? "$out"
     out=$(CHK freqwin "$WORK/gl-scan.wav" 1.0 1.4 1046.5 1.5); verdict "Glide + Scan: the pitch arrives at C6 (1046.5 Hz)" $? "$out"
 fi
+if has senv; then
+    # the Position envelope restarts from its start on every note of a legato line (Oscillator Scan): four C5 notes 0.5 s apart on a bright rise sample (the
+    # harmonics 1..20 over the 100 cycles, so the spectral centroid of a window is its position). Attack 1 s is longer than the note, so the envelope never reaches
+    # sustain: it used to restart from its level at the end of the previous note (note 2 started at the middle of the sweep, note 3 higher still). Every note must
+    # sweep and start as bright as the first. The control (attack 300 ms, sustain reached, Release 0) restarted properly before and must still
+    BR="samplecres 0 65535 67.328244 3; instrmode 0 $OSC lp1=0 lp2=655"
+    NOTES="setstep 0 4 60 0 -1 0 -1 0; setstep 0 8 60 0 -1 0 -1 0; setstep 0 12 60 0 -1 0 -1 0"
+    render se-long 120 "$BR; wtenv 0 amount=100 attack=1000 decay=0 sustain=100 release=0; $NOTES" 2300 60
+    render se-short 120 "$BR; wtenv 0 amount=100 attack=300 decay=0 sustain=100 release=0; $NOTES" 2300 60
+    out=$(CHK centroid "$WORK/se-long.wav" 0.5 4 0.0 0.05 0.40 0.49); verdict "Scan: every note of a legato line restarts the Position envelope (Attack 1 s over 0.5 s notes, early window as dark as note 1, late window 1.5 x brighter)" $? "$out"
+    out=$(CHK centroid "$WORK/se-short.wav" 0.5 4 0.0 0.05 0.40 0.49); verdict "Scan: the same with the envelope in sustain (Attack 300 ms, control)" $? "$out"
+fi
 if has seam; then
     # Loop End is never read: a sample of cycles whose DC differs by 10000 from one to the next (DCS), the loop is the first cycle (0..655), so a read of
     # the first frame after the loop (the interpolation neighbour of the last frame, or a playhead on Loop End) is a spike of up to the whole step at
@@ -252,5 +266,17 @@ if has seam; then
     seamrow sm-lf-r "Loop Forward + Reverse FX" 1 61 "$RFX" "ep=700"
     LP1=1 seamrow sm-lb-r "Loop Backward + Reverse FX" 2 61 "$RFX" "ep=700"
     seamrow sm-pp-r "Pingpong + Reverse FX" 3 61 "$RFX" "ep=700"
+fi
+if has noprep; then
+    # An Oscillator on a raw recording, no prep: RAW (RISE 4) is three harmonics at 135.69 Hz (325 frames a cycle) read with a 335 frame loop, so the end
+    # of the loop is 10 frames past the end of the cycle and does not meet its start: a jump of several normal steps at every wrap. The loop ends in a blend
+    # into the frames one loop length earlier (play_memory_loop_forward.cpp scanRead), so the seam closes. jumpratio: the largest raw jump against the
+    # 95th percentile one (base 6.6 static and 11.9 Scan, the blend 1.6 and 2.5). snapzero 0: the loop points stay where the row puts them
+    RAW="samplecres 0 65535 135.69 4; snapzero 0"
+    render np-static 120 "$RAW; instrmode 0 $OSC lp1=20120 lp2=20455" 1500 36
+    out=$(CHK jumpratio "$WORK/np-static.wav" 0.1 1.2 ${NP_MAX:-2}); verdict "No prep: a static Oscillator loop on a raw recording has no jump at the seam" $? "$out"
+    out=$(CHK freq "$WORK/np-static.wav" 130.81 1.5); verdict "No prep: the static Oscillator is still C3, 130.81 Hz (the loop length sets the pitch)" $? "$out"
+    render np-scan 120 "$RAW; instrmode 0 $OSC lp1=295 lp2=630 ep=60000; wtenv 0 amount=100 loop=1 speed=8" 3000 36
+    out=$(CHK jumpratio "$WORK/np-scan.wav" 0.1 2.8 ${NP_SCAN_MAX:-3.5}); verdict "No prep: the LFO Scan on a raw recording has no jump at the seam or at a window move" $? "$out"
 fi
 if [ "$fails" -eq 0 ]; then echo "RESULT: GREEN ($checks checks)"; else echo "RESULT: RED ($fails failing of $checks)"; exit 1; fi

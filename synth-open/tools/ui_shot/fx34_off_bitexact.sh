@@ -2,15 +2,18 @@
 # fx34_off_bitexact.sh [BASE_REF]
 #
 # With the 4 FX project switch off, a project with FX in slots 0 and 1 plays bit for bit what the tree before the 4 FX work played:
-# the same script runs on the ui_shot host of this tree and of BASE_REF (default release-1.4.0-int, checked out in a temporary worktree
-# under build/), the master output of both (wav) must have the same sha256. The script uses sample tracks (filter, panning, delay and
+# the same script runs on the ui_shot host of this tree and of BASE_REF (default the pinned sha 4bbfbed3, checked out in a temporary worktree
+# under build/), the master output of both (wav) must have the same sha256. The default base is the first release-2.0.0-int commit that
+# creates the line out after the final mixer (fix(audio) 4bbfbed3, a port of upstream a431324b, CHANGELOG 2.0.0 "More upstream fixes from
+# tracker-ce, second set"): since then the master output plays 128 samples (2.9 ms) earlier than on release-1.4.0-int and release-1.4.1-int,
+# whose wav hash differs from this tree for that reason alone (the same samples, shifted by 128 frames). The script uses sample tracks (filter, panning, delay and
 # reverb send, tune, glide, slice free FX in both slots, a roll, a volume FX, Random value, Chance FX), a MIDI Chord with Strum and Arp, and a
 # synth part with Panning and Delay send FX. The set of FX3 and FX4 is written too (setfx) while the switch is off: it must stay out.
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED". Host only.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
-REF="${1:-release-1.4.0-int}"
+REF="${1:-4bbfbed32f771c42581e7b5c11c70339af6a4954}"
 WT="$ROOT/build/fx34-bitexact-base"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/fx34_off_bitexact.XXXXXX")"
 trap 'rm -rf "$WORK"; git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1' EXIT

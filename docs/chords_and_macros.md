@@ -275,8 +275,9 @@ While you record live, notes that you play together become one step with a MIDI 
 ### What it needs
 
 - Live recording is on (hold Rec and press Play) and the pattern is playing.
-- One track is armed, or several are armed and the cursor is on one of the armed tracks. See below.
-- The instrument that you record with is a MIDI instrument or a Synth instrument.
+- One or several tracks are armed. See below.
+- The instrument that you record with is a MIDI instrument or a Synth instrument that is not a drum kit (not PERC or T-Type). Sample instruments never join.
+- Config > General > Record join is On (the default).
 - The first note lands on a step that has no note and no FX.
 
 ### How the notes join
@@ -287,11 +288,11 @@ The first note is written to its step as always. A later note joins that step wh
 - It starts within 100 ms of the previous note of the group.
 - It starts within 300 ms of the first note.
 - The group has room left. It takes up to 8 notes.
-- The notes so far make a chord of the [table](#the-70-chords).
+- The notes so far make an exact chord of the [table](#the-70-chords): the chord has exactly the notes that you hold. A nearest chord that would add, drop or move a note never joins.
 
 The 100 ms window slides with every note that joins. The lowest note becomes the note of the step. The chord goes into the MIDI Chord slot, or into the first empty slot. The joined note sounds while it is held. The note off of the chord is written once, after the last held note of the group is released.
 
-A note that does not join is recorded the normal way. It gets its own step when the playhead has moved on to an empty step. Otherwise it is not recorded. A note that would not make a chord with the notes already in the group is left out and the group stays open, so the next note can still join. Notes played during the count in of the pre-roll metronome do not join.
+A note that does not join is recorded the normal way: with one armed track it gets its own step when the playhead has moved on to an empty step and is otherwise not recorded, with several armed tracks it goes to the next armed free track (see below). It waits as a member of the group. The note that completes an exact chord pulls the waiting notes into the step of the group and clears their own steps, so a triad that you play note by note still joins even though two notes alone (C and E) are no table chord. Notes played during the count in of the pre-roll metronome do not join.
 
 ### Quantise and velocity
 
@@ -308,13 +309,22 @@ The joined notes always stay in the step of the first note. With a Velocity opti
 
 All 16 tracks start armed. Shift + Rec shows the arming buttons and F1 to F8 switch the tracks of the page on or off.
 
+With several tracks armed every note is recorded as before 2.0: it goes to the next armed track that has an empty step, starting at the track under the cursor, and the track under the cursor does not have to be armed. Record join only adds to that. A note joins the step of the group when the notes that you hold form an exact chord, and the group starts on the track that took its first note.
+
 | Armed tracks | What happens |
 |---|---|
-| One | Notes record on that track and join |
-| Several, the track under the cursor is armed | The cursor track records alone, as if it were the only armed track. Notes that do not join are dropped. They never go to another armed track |
-| Several, the track under the cursor is not armed | No join. The notes spread over the armed tracks as before |
+| One | Notes record on that track and join. A note that does not join is dropped, as the stock firmware does |
+| Several | Each note goes to the next armed free track. Notes that make an exact chord join the step of the first note |
+| Several, Record join Off | No join. Each note goes to the next armed free track |
 
-With several tracks armed, recording instruments with the Instr pads never joins. A chord played on a track whose instrument is a sample records only its first note.
+Record join never runs, and the notes always spread, in these cases:
+
+- The instrument is a sample instrument.
+- The instrument is a Synth part with the engine PERC or T-Type. They pick the drum by the note number, so a chord would add a drum that nobody played.
+- Config > General > Record join is Off. Use it for Hand-Type in Drums mode, or when you prefer tracks to chords.
+- You record instruments with the Instr pads.
+
+With Replace recording and several tracks armed only the track under the cursor is replaced. Notes that spread to the other armed tracks go into their empty steps.
 
 ## 6. Strum FX
 

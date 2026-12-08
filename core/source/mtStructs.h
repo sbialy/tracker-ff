@@ -1293,6 +1293,8 @@ struct strMtConfig
 
         uint8_t patternVmColumns = 0; // Config > Pattern V/m columns: 1 = volume and micro-move columns in the pattern editor (3 tracks), 0 = marks (4 tracks)
 
+        uint8_t recJoinOff = 0; // Config > Record join: 0 On (the default, also for a config saved before the row existed), 1 Off = no join, the stock spread over the armed tracks
+
     } common;
 
     // /\ dodawac nowe wartosci do podstruktur powyżej na końcach każdej ze struktur

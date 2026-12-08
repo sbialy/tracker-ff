@@ -206,7 +206,7 @@ check "the project saved through the new page is byte identical to the old Confi
 check "the project files were saved" "yes" "$([ "$(wc -l <"$WORK/new.sums")" -ge 3 ] && echo yes || echo no)"
 # Performance presets is a Config value now (General, the last row), not a project value: it does not touch the project
 sd="$WORK/s7p"; fresh "$sd"
-run "$sd" "wait 500; tap Config; wait 800; tap Down; wait 200; tap Right; wait 300; tap Down 14; wait 200; $(sh perf-presets-row); tap F8; wait 300; enc 1; tap F8; wait 300; projvals"
+run "$sd" "wait 500; tap Config; wait 800; tap Down; wait 200; tap Right; wait 300; tap Down 15; wait 200; $(sh perf-presets-row); tap F8; wait 300; enc 1; tap F8; wait 300; projvals"
 check "Performance presets: the last row of Config > General writes mtConfig.general.performanceSource" "perf 1" "$(grep '^projvals' "$WORK/out.txt" | tail -1 | grep -o 'perf [0-9]*')"
 golden perf-presets-row "$S/perf-presets-row.png"
 # the Config group Project Settings is one row that opens the page, which has Back to the Config screen

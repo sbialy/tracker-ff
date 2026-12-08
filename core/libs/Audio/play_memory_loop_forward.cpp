@@ -127,8 +127,10 @@ AUDIO_CORE_FLASH void AudioPlayMemory::playLoopForward(uint8_t instrIdx, int8_t 
     {
         currentWindow = wavetableWindowForceFlag ? forcedWavetableWindow : 0;
         scanOff = scanTarget();
-        scanOldOff = scanOff;
         scanFade = 0;
+        scanBounds(scanOff, scanWin);
+        scanOldWin = scanWin;
+        iPitchCounter = scanWin.ls;
     }
 
     if (currentIsStreamed && channel == 0 && voiceIndex >= 0)
@@ -177,10 +179,70 @@ int32_t AudioPlayMemory::scanTarget() const
     return std::min<int32_t>(k, cycles) * cycle;
 }
 
-// Oscillator Scan kernel: the forward loop of updateLoopForwardNormal (same arithmetic, so a window that does not move plays the same
-// samples) with the window offset added to every read. The offset changes only where the cycle wraps, so the position of the cycle never
-// jumps in the middle of it, and then the old window fades into the new one over 32 samples: at a move the read of the window being left
-// and the read of the new one are blended, so a scan sweep adds no click to the one the loop seam already has.
+// The loop [ls, le) of the window at off (frames from next, le the first frame after it) and its seam crossfade. The window is Loop Start + off ..
+// Loop End + off, as before. On a raw recording a cycle does not close on itself (the end of a cycle and the start of the next one differ in value
+// and in slope, a jump of 30 times the median step in the demo source), so the loop ends in a blend (scanRead) over the last 1 << xfShift frames of it
+AUDIO_CORE_FLASH __attribute__((noinline)) void AudioPlayMemory::scanBounds(int32_t off, ScanWin& w) const
+{
+    const int32_t loopEnd = std::min((int32_t)constrainsInSamples.loopPoint2,
+                                     (int32_t)std::min<int>(length, constrainsInSamples.endPoint));
+    const int32_t ls = (int32_t)constrainsInSamples.loopPoint1 + off;
+    const int32_t le = loopEnd + off;
+    w.ls = ls;
+    w.le = le;
+    w.xfStart = 0x7fffffff;
+    w.xfShift = 0;
+    // an eighth of the loop, 16 to 128 frames (a power of two), at most half of the loop and of the frames before it (the blend reads one loop
+    // length back): a loop at the very start of the sample, or a very short one, plays as before
+    const int32_t want = std::max<int32_t>(16, std::min<int32_t>(128, (le - ls) >> 3));
+    const int32_t room = std::min<int32_t>(le - ls, (int32_t)pointsInSamples.start + ls) >> 1;
+    int32_t sh = 0;
+    while ((2 << sh) <= want && (2 << sh) <= room)
+        sh++;
+    // only where it helps: the kink (second difference) the loop makes at its seam against the one the sample has at Loop Start. A loop that closes on
+    // itself, or a sample that is not continuous across Loop Start (cycles that are each a closed loop of their own), keeps the plain loop
+    if (sh >= 4)
+    {
+        const int16_t* in = (const int16_t*)next;
+        const int32_t kinkSeam = std::abs(2 * (int32_t)in[le - 1] - (int32_t)in[le - 2] - (int32_t)in[ls]);
+        const int32_t kinkOpen = std::abs(2 * (int32_t)in[ls - 1] - (int32_t)in[ls - 2] - (int32_t)in[ls]);
+        if (kinkSeam <= 2 * kinkOpen + 128)
+            sh = 0;
+    }
+    if (sh >= 4)
+    {
+        w.xfShift = sh;
+        w.xfStart = le - (1 << sh);
+    }
+}
+
+// One read of the window loop at idx (frac the Q16 fraction of the pitch counter): the loop reads of stock, and over the last 1 << xfShift frames of the loop the
+// blend into the same frames one loop length earlier, which end in the frame before Loop Start. The seam then has no step and no kink
+template<class Win>
+static inline __attribute__((always_inline)) int32_t scanRead(const int16_t* in,
+                                                              int32_t idx,
+                                                              const Win& w,
+                                                              uint32_t interp,
+                                                              int32_t frac)
+{
+    int16_t cur;
+    int32_t dif;
+    pm_read::readLoopForward(in, idx, w.ls, w.le, interp, cur, dif);
+    int32_t v = cur + (int32_t)(((frac >> 2) * dif) >> 14);
+    if (idx >= w.xfStart)
+    {
+        int16_t c2;
+        int32_t d2;
+        pm_read::readForward(in, idx - (w.le - w.ls), interp, c2, d2);
+        const int32_t v2 = c2 + (int32_t)(((frac >> 2) * d2) >> 14);
+        const int32_t a = (idx - w.xfStart + 1) << (12 - w.xfShift);
+        v += ((v2 - v) * a) >> 12;
+    }
+    return v;
+}
+
+// Oscillator Scan kernel: the forward loop of updateLoopForwardNormal with the window placed by scanTarget(). The window changes only where the cycle wraps,
+// then the old window fades into the new one over 64 samples
 AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateOscillator()
 {
     audio_block_t* block = allocate();
@@ -196,9 +258,6 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateOscillator()
     {
         int16_t* out = block->data;
         const int16_t* in = (const int16_t*)next;
-        const int32_t loopStart = constrainsInSamples.loopPoint1;
-        const int32_t loopEnd = std::min((int32_t)constrainsInSamples.loopPoint2,
-                                         (int32_t)std::min<int>(length, constrainsInSamples.endPoint));
         const int32_t len = (int32_t)length;
 
         int32_t castPitchControl = pitchControl;
@@ -211,18 +270,18 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateOscillator()
         float pc = pitchControl;
 
         int32_t ip = iPitchCounter;
+        int32_t oip = scanOldIp;
         int32_t off = scanOff;
-        int32_t oldOff = scanOldOff;
         uint32_t fade = scanFade;
-        int16_t cur;
-        int32_t dif;
+        ScanWin win = scanWin;
+        ScanWin oldWin = scanOldWin;
 
-        uint32_t interp = enableInterpolation ? ((((ip + off) + 128 * pitchControl) < length) ? 0 : 1) : 1;
+        uint32_t interp = enableInterpolation ? ((ip + 128 * pitchControl) < length ? 0 : 1) : 1;
         uint8_t stillPlaying = 1;
 
         for (int i = 0; i < AUDIO_BLOCK_SAMPLES; i++)
         {
-            if (len > ip + off)
+            if (len > ip)
             {
                 if (smoothing && smoothingCounter <= smoothing)
                 {
@@ -242,37 +301,48 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateOscillator()
                     currentFractionPitchControl = (pc - (int32_t)pc) * MAX_16BIT;
                     smoothingCounter++;
                 }
-                pm_read::readLoopForward(in, ip + off, loopStart + off, loopEnd + off, interp, cur, dif);
-                int32_t v = cur + (int32_t)(((currentFractionPitchCounter >> 2) * dif) >> 14);
+                int32_t v = scanRead(in, ip, win, interp, currentFractionPitchCounter);
                 if (fade)
                 {
-                    pm_read::readLoopForward(in, ip + oldOff, loopStart + oldOff, loopEnd + oldOff, interp, cur, dif);
-                    const int32_t vOld = cur + (int32_t)(((currentFractionPitchCounter >> 2) * dif) >> 14);
+                    const int32_t vOld = scanRead(in, oip, oldWin, interp, currentFractionPitchCounter);
                     v += ((vOld - v) * (int32_t)fade) >> kScanFadeShift;
-                    fade--;
                 }
                 *out++ = v;
 
                 ip += castPitchControl;
+                if (fade)
+                    oip += castPitchControl;
                 currentFractionPitchCounter += currentFractionPitchControl;
                 if (currentFractionPitchCounter >= MAX_16BIT)
                 {
                     currentFractionPitchCounter -= MAX_16BIT;
                     ip++;
+                    if (fade)
+                        oip++;
                 }
-                if (ip >= loopEnd)
+                if (fade)
                 {
-                    ip = loopStart + (ip - loopEnd);
+                    fade--;
+                    if (oip >= oldWin.le)
+                        oip = oldWin.ls + (oip - oldWin.le);
+                }
+                if (ip >= win.le)
+                {
+                    const int32_t over = ip - win.le;
+                    ip = win.ls + over;
                     if (!fade)
                     {
                         // the cycle wrapped: the place to move the window to the Wavetable Position
                         const int32_t target = scanTarget();
                         if (target != off)
                         {
-                            oldOff = off;
+                            oldWin = win;
+                            oip = oldWin.ls + over;
                             off = target;
+                            scanBounds(off, win);
+                            ip = win.ls + over;
                             fade = 1u << kScanFadeShift;
-                            interp = enableInterpolation ? ((((ip + off) + 128 * pitchControl) < length) ? 0 : 1) : 1;
+                            interp = enableInterpolation ? ((ip + 128 * pitchControl) < length ? 0 : 1) : 1;
                         }
                     }
                 }
@@ -287,8 +357,10 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateOscillator()
         pitchControl = pc;
         pitchSmoothingControlCounter = smoothingCounter;
         iPitchCounter = ip;
+        scanOldIp = oip;
         scanOff = off;
-        scanOldOff = oldOff;
+        scanWin = win;
+        scanOldWin = oldWin;
         scanFade = (uint8_t)fade;
         interpolationCondition = interp;
         if (!stillPlaying)

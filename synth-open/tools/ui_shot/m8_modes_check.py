@@ -12,6 +12,8 @@
   rawstep WAV T0 T1 MAX         the largest jump between two neighbouring samples of the raw signal (no median: a one sample spike counts) in the window T0..T1
                                 seconds after the onset is at most MAX
   levelspread WAV T0 T1 MIN     the RMS of 50 ms bins over the window T0..T1 seconds after the onset: (largest - smallest) / largest is at least MIN
+  jumpratio WAV T0 T1 MAX       the largest jump between two neighbouring samples of the raw signal in the window T0..T1 seconds after the onset is at most
+                                MAX times the 95th percentile one (a smooth tone has a ratio near 1.1, a loop seam that does not close is a jump of several steps)
 The environment variable M8CH=1 measures the right channel (default 0, the left).
 Prints one line, exit 0 = pass."""
 import array, math, os, sys, wave
@@ -127,6 +129,17 @@ def main(argv):
         st = max(abs(seg[i + 1] - seg[i]) for i in range(len(seg) - 1))
         print('rawstep: %.2f..%.2f s after the onset largest raw jump %d (want <= %d)' % (t0, t1, st, mx))
         return 0 if st <= mx else 1
+    if cmd == 'jumpratio':
+        x, sr = left(argv[2])
+        a, b, pk = span(x)
+        if a is None:
+            print('jumpratio: silent'); return 1
+        t0, t1, mx = float(argv[3]), float(argv[4]), float(argv[5])
+        seg = x[a + int(t0 * sr):a + int(t1 * sr)]
+        d = sorted(abs(seg[i + 1] - seg[i]) for i in range(len(seg) - 1))
+        r = d[-1] / max(d[int(len(d) * 0.95)], 1)
+        print('jumpratio: %.2f..%.2f s after the onset the largest raw jump is %.2f x the 95th percentile one (want <= %.2f)' % (t0, t1, r, mx))
+        return 0 if r <= mx else 1
     if cmd == 'levelspread':
         x, sr = left(argv[2]); t0, t1, mn = (float(v) for v in argv[3:6])
         a, b, pk = span(x)
@@ -137,6 +150,39 @@ def main(argv):
         sp = (max(r) - min(r)) / (max(r) or 1)
         print('levelspread: %d bins %.2f..%.2f s after the onset RMS %.0f..%.0f spread %.3f (want >= %.2f)' % (len(r), t0, t1, min(r), max(r), sp, mn))
         return 0 if sp >= mn else 1
+    if cmd == 'centroid':
+        # centroid WAV SPACING NOTES EARLY0 EARLY1 LATE0 LATE1 [HZ]: the spectral centroid (in harmonics of HZ, 1/n weights read back as K / H_K) of an
+        # early and a late window of every one of NOTES notes SPACING seconds apart (times after the note onset). Every note must sweep (late over 1.5
+        # x early) and start where the first one did (early within 20 % of the first note's early)
+        x, sr = left(argv[2]); sp, nn = float(argv[3]), int(argv[4]); e0, e1, l0, l1 = (float(v) for v in argv[5:9])
+        hz = float(argv[9]) if len(argv) > 9 else 523.25
+        a, b, pk = span(x)
+        if a is None:
+            print('centroid: silent'); return 1
+
+        def cen(i0, i1):
+            seg = x[i0:i1]
+            n = len(seg)
+            amp = []
+            for h in range(1, 25):
+                w = 2 * math.pi * h * hz / sr
+                c = 2 * math.cos(w); s1 = s2 = 0.0
+                for v in seg:
+                    s1, s2 = v + c * s1 - s2, s1
+                amp.append(math.sqrt(s1 * s1 + s2 * s2 - c * s1 * s2))
+            tot = sum(amp) or 1
+            return sum((h + 1) * m for h, m in enumerate(amp)) / tot
+        rows = []
+        for k in range(nn):
+            o = a + int(k * sp * sr)
+            rows.append((cen(o + int(e0 * sr), o + int(e1 * sr)), cen(o + int(l0 * sr), o + int(l1 * sr))))
+        ok = True
+        for k, (e, l) in enumerate(rows):
+            sw = l >= 1.5 * e
+            st = abs(e - rows[0][0]) <= 0.2 * rows[0][0]
+            ok = ok and sw and st
+        print('centroid: ' + ', '.join('note %d early %.2f late %.2f' % (k + 1, e, l) for k, (e, l) in enumerate(rows)) + ' (want late >= 1.5 x early, early within 20 % of note 1)')
+        return 0 if ok else 1
     if cmd == 'dur':
         x, sr = left(argv[2]); want = float(argv[3]); tol = float(argv[4])
         a, b, pk = span(x)

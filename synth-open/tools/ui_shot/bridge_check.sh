@@ -29,7 +29,7 @@ TOOLCHAIN=${TOOLCHAIN:-$ROOT/agt/12.3.rel1/bin/arm-none-eabi-}
 export TOOLCHAIN
 . "$HERE/bridge_env.sh"   # UNICORN_DIR (the pinned wheel), BRIDGE_AXF (the release axf)
 bridge_env "$ROOT" || exit 2
-CARD=${CARD:-$HOME/prj/poly/build/emu/current/card}
+CARD=${CARD:-$HOME/prj/poly/build/emu/card-200}
 AXF=${AXF:-$BRIDGE_AXF}
 BIN_DIR=${BIN_DIR:-$ROOT/build/ui-shot-bridge}
 JOBS=${JOBS:-6}

@@ -318,7 +318,7 @@ o=$("$BIN" "$sd" "wait 3000; table dump bind 0" 2>>"$WORK/opendst.err" | grep '^
 check "start after the open: the Workspace project.mtff still binds instrument 1 (its stamp follows the Workspace project.mt)" "$(echo "$o" | grep -q '^tablebind 0 1$' && echo ok || echo "$o")"
 # a project.mtff written for another project.mt still parks the binding (the stamp check is not switched off)
 sd="$WORK/openstale"; rm -rf "$sd"; mkdir -p "$sd/Plugins/Master" "$sd/Plugins/Synth" "$sd/TblTest"; cp -R "$WORK/opensrc/$OP/Tp" "$sd/TblTest/P1"
-sed -i '' 's/^mt [0-9a-f]* /mt 00000001 /' "$sd/TblTest/P1/project.mtff"   # a stamp of some other project.mt
+sed -i.bak 's/^mt [0-9a-f]* /mt 00000001 /' "$sd/TblTest/P1/project.mtff" && rm -f "$sd/TblTest/P1/project.mtff.bak"   # a stamp of some other project.mt (-i.bak: the same on BSD and GNU sed)
 o=$("$BIN" "$sd" "wait 500; poke fmopen /TblTest P1; wait 8000; table dump 1; table dump bind 0" 2>>"$WORK/openstale.err" | grep '^table')
 check "open of a project.mtff with another stamp: the table rows load, the binding stays parked" "$(echo "$o" | grep -q '^tabledump 1 24 1 4 00ff' && echo "$o" | grep -q '^tablebind 0 0$' && echo ok || echo "$o")"
 

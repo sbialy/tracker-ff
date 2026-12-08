@@ -733,6 +733,7 @@ bool command(const std::string& line)
         fflush(stdout);
         return true;
     }
+    if (c == "recjoin") { int n = 0; is >> n; mtConfig.common.recJoinOff = n ? 0 : 1; return true; }   // Config > General > Record join: recjoin 1 On, recjoin 0 Off
     if (c == "recmode") { int n = 0; is >> n; mtConfig.common.recReplace = uint8_t(n); return true; }   // Config > General > Recording mode
     if (c == "step")
     {
@@ -1647,8 +1648,39 @@ bool command(const std::string& line)
         mtProject.sampleMemory[n].isStreamed = false;
         return true;
     }
+    if (c == "samplepcm")
+    {   // samplepcm N FILE OFFSET FRAMES: instrument N (0-based) becomes FRAMES mono s16le frames read from FILE at byte OFFSET (the data of a .pti starts at 392), single shot, no file on the card (the LFO scan burst study)
+        int n = 0;
+        std::string path;
+        long off = 0;
+        unsigned frames = 0;
+        is >> n >> path >> off >> frames;
+        static int16_t pcm[65536];
+        if (frames > 65535) frames = 65535;
+        FILE* f = fopen(path.c_str(), "rb");
+        if (!f) return false;
+        fseek(f, off, SEEK_SET);
+        const size_t got = fread(pcm, 2, frames, f);
+        fclose(f);
+        if (got != frames) return false;
+        auto& in = mtProject.instrument[n];
+        in = defaultInstrumentParams;
+        in.envelope[envAmp].enable = 0;
+        in.isActive = 1;
+        in.sample.address = pcm;
+        in.sample.length = frames;
+        in.playMode = playModeSingleShot;
+        in.startPoint = 0;
+        in.endPoint = MAX_16BIT;
+        in.volume = 100;
+        mtProject.sampleMemory[n].address[0] = pcm;
+        mtProject.sampleMemory[n].address[1] = pcm;
+        mtProject.sampleMemory[n].isStreamed = false;
+        mtProject.sampleMemory[n].isStereo = false;
+        return true;
+    }
     if (c == "samplecres")
-    {   // samplecres N FRAMES HZ RISE [RHZ]: instrument N (0-based) becomes FRAMES frames of a 12000 peak sine at HZ (44100 base), RISE 1: its level rises linearly from 0 to the peak (a crescendo reads back as a decrescendo), RISE 2: a DC step of 10000 every 655 frames (1500 peak sine, so the steps of the sine itself stay far below the DC step), single shot, no file. RHZ > 0: a stereo sample whose right channel is a sine at RHZ at 6000 peak (m8_modes_sim.sh)
+    {   // samplecres N FRAMES HZ RISE [RHZ]: instrument N (0-based) becomes FRAMES frames of a 12000 peak sine at HZ (44100 base), RISE 1: its level rises linearly from 0 to the peak (a crescendo reads back as a decrescendo), RISE 2: a DC step of 10000 every 655 frames (1500 peak sine, so the steps of the sine itself stay far below the DC step), RISE 3: a bright rise, every 655 frame cycle is the sum of the harmonics 1..K at 1/n (K from 1 in the first cycle to 20 in the last, 5000 scale, HZ must give 655 frames per cycle), so the spectral centroid of a window is its position in the sample, RISE 4: a raw recording stand-in, the harmonics 1..3 of HZ at 1/n with a slow level drift, so no cycle closes on itself at a loop length that is not its period (m8_modes_sim.sh noprep rows), single shot, no file. RHZ > 0: a stereo sample whose right channel is a sine at RHZ at 6000 peak (m8_modes_sim.sh)
         int n = 0, rise = 0;
         unsigned frames = 44100;
         double hz = 441.0, rhz = 0.0;
@@ -1661,6 +1693,26 @@ bool command(const std::string& line)
             const double env = rise == 1 ? double(i) / double(frames) : 1.0;
             // RISE 2: a 1500 peak sine with a DC offset that flips between +5000 and -5000 every 655 frames (a cycle): a window move from one cycle to the next steps by 10000 unless it is crossfaded
             const double dc = rise == 2 ? ((i / 655) & 1 ? 5000.0 : -5000.0) : 0.0;
+            if (rise == 3)
+            {
+                const unsigned cyc = i / 655, ncyc = (frames + 654) / 655;
+                const unsigned kmax = 1 + (ncyc > 1 ? (19 * cyc) / (ncyc - 1) : 0);
+                double v = 0.0;
+                for (unsigned h = 1; h <= kmax; h++)
+                    v += std::sin(6.283185307179586 * double(h) * double(i % 655) / 655.0) / double(h);
+                cres[i] = int16_t(5000.0 * v);
+                cresR[i] = 0;
+                continue;
+            }
+            if (rise == 4)
+            {
+                double v = 0.0;
+                for (int h = 1; h <= 3; h++)
+                    v += std::sin(6.283185307179586 * double(h) * hz * double(i) / 44100.0 + 0.7 * h) / double(h);
+                cres[i] = int16_t(4000.0 * (1.0 + 0.3 * std::sin(6.283185307179586 * double(i) / 9000.0)) * v);
+                cresR[i] = 0;
+                continue;
+            }
             cres[i] = int16_t((rise == 2 ? 1500.0 : 12000.0) * env * std::sin(6.283185307179586 * hz * double(i) / 44100.0) + dc);
             cresR[i] = int16_t(6000.0 * env * std::sin(6.283185307179586 * rhz * double(i) / 44100.0));
         }

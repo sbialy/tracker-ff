@@ -6,6 +6,15 @@
 
 using namespace mtAudioEngineConstans;
 
+// An Oscillator Scan note restarts the Position envelope from its start (the others continue from the level they stopped at, which keeps a
+// cutoff or pan move smooth): the window position is what the ear follows, so a legato line sweeps on every note, not only the first.
+// Out of line and not in the audio core RAM: the note on handlers are, and the Tracker+ and Mini image has 64 B of that region left (inlined it cost 64 B)
+__attribute__((noinline)) void playerEngine::killScanPositionEnvelope()
+{
+    if (mtProject.instrument[currentInstrument_idx].isScan())
+        envelopePtr[envWtPos]->killRestart();
+}
+
 //********************************** NOTE_ON
 uint8_t playerEngine ::noteOn(uint8_t instr_idx, int8_t note, int8_t _velocity)
 {
@@ -466,6 +475,7 @@ AUDIO_CORE_RAM void playerEngine::handleInitNoteOnAllEnvelopes()
     {
         envelopePtr[i]->kill();
     }
+    killScanPositionEnvelope();
 
     handleInitNoteOnEnvelope(envAmp);
 
@@ -752,6 +762,7 @@ AUDIO_CORE_RAM void playerEngine::handleInitFxNoteOnAllEnvelopes()
     {
         envelopePtr[i]->kill();
     }
+    killScanPositionEnvelope();
 
     handleInitFxNoteOnEnvelope(envAmp);
 

@@ -31,13 +31,13 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # M1 to M6 to "pickmodel did not pass" at load 200+), 600 s leaves the margin, a real hang still ends the row
 PP_TIMEOUT="${PP_TIMEOUT:-600}"
 ROOT="$(cd "$HERE/../../.." && pwd)"
+. "$HERE/smoke_defaults.sh"
+[ "${SMOKE_PRINT_DEFAULTS:-0}" = 1 ] && { echo "plug_parity_ui_sim defaults: DEVTOOLS_DIR=${DEVTOOLS_DIR:-$(smoke_devtools_dir || true)}"; exit 0; }
 PRODUCT="${PRODUCT:-plus}"
 PLG_DIR="${PLG_DIR:?PLG_DIR=<dir with ju6.plg and alco.plg>}"
 # the console checkout the plus and mini sims build with, found as plus_ttype_vel_sim.sh finds it (the same build dir and flags, so run_tests builds it once)
 if [ -z "${BIN:-}" ] && [ -z "${DEVTOOLS_DIR:-}" ]; then
-  for d in "/Volumes/StoreCI/prj/poly-devtools/.wt/rel-200-int" "$HOME/prj/poly-devtools/.wt/rel-200-int" "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools"; do
-    grep -q UISHOT_PLUS "$d/firmware/include/UsbTest.h" 2>/dev/null && { DEVTOOLS_DIR="$d"; break; }
-  done
+  DEVTOOLS_DIR="$(smoke_devtools_dir || true)"
   [ -n "${DEVTOOLS_DIR:-}" ] || { echo "plug_parity_ui_sim: SKIP (no devtools checkout with the UISHOT_PLUS guards, set DEVTOOLS_DIR)"; exit 0; }
 fi
 W="${OUT:-$ROOT/build/plug_parity_ui_$PRODUCT}"

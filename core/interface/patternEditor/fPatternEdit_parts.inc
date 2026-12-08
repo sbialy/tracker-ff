@@ -4,7 +4,7 @@
 static bool partLengthLocked()
 {
     if (!parts::playing()) return false;
-    mtPopups.showInfoPopup("A Part is playing", "set its length in the Parts list");
+    mtPopups.showInfoNotice("A Part is playing", "set its length in the Parts list");
     return true;
 }
 #endif

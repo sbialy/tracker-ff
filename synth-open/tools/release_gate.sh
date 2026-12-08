@@ -28,7 +28,7 @@
 # the gate is what notices a .ptf that was not built that way.
 #   IMAGE       the .ptf to check. Default build/PolyendTracker_FF_<version>.ptf (make original-release). No image = the gate cannot run = exit 2
 #   MIN_TAIL    the least bytes in the last sector, default 0x800
-#   PROVEN_END  the end of the last image that was run on the unit, default 0xFC2AC. An image that ends past it FAILS the gate (exit 1, before the
+#   PROVEN_END  the end of the last image that was run on the unit, default 0xFEFFC. An image that ends past it FAILS the gate (exit 1, before the
 #               simulator). ALLOW_UNPROVEN_END=1 overrides, set it only together with the device row that proved the new end (the release notes
 #               cite it). The same check is a warning in make original (check_ptf.py --warn-proven)
 #   EXTRAS_PLG  build/extras.plg (the release card modules, MOD/IT first): when set, the gate checks it against IMAGE (synth-open/plug/check_ext.py
@@ -48,7 +48,7 @@ SIM="$HERE/ui_shot/fw_engine_mismatch_sim.sh"
 ALLOWLIST="${ALLOWLIST:-$HERE/ui_shot/mismatch_known_findings.txt}"
 LOG="${LOG:-$ROOT/build/release-gate.log}"
 MIN_TAIL="${MIN_TAIL:-0x800}"
-PROVEN_END="${PROVEN_END:-0xFC2AC}"
+PROVEN_END="${PROVEN_END:-0xFEFFC}"
 SDRAM_MIN="${SDRAM_MIN:-16384}"
 if [ -z "${IMAGE:-}" ]; then
     ver="$(sed -n 's/^SYNTH_OPEN_VER[[:space:]]*:\{0,1\}=[[:space:]]*//p' "$ROOT/version.mk" | head -1 | sed 's/-.*//')"
@@ -86,6 +86,24 @@ if tailout="$(python3 -I "$HERE/check_ptf.py" --min-tail "$MIN_TAIL" --proven "$
         echo "release gate: FAIL - SDRAM: $sdram_free B free, the floor is $SDRAM_MIN B (16 MiB minus .noinit_RAM4)"; exit 1
     fi
     echo "release gate: SDRAM ok ($sdram_free B free of 16 MiB, floor $SDRAM_MIN B)"
+    # The plugin set: every .plg and .plgi the lock pins has to be in PLG_DIR. The simulator's sha256 check (py verify) only judges the files that are
+    # there, so a folder without alco.plg used to pass. Same default folder as the simulator, no folder = the simulator reports it (exit 2 below).
+    PLG_CHECK_DIR="${PLG_DIR:-$ROOT/build/release-1.3.0-rc/modules}"
+    [ -z "${PLG_DIR:-}" ] || [ -d "$PLG_DIR" ] || { echo "release gate: PLG_DIR $PLG_DIR is not a folder: the plugin set check cannot run" >&2; exit 2; }
+    if [ -d "$PLG_CHECK_DIR" ]; then
+        if plgout="$(python3 -I - "${EXTERNAL_LOCK:-$ROOT/engines/external.lock.json}" "$PLG_CHECK_DIR" <<'PY' 2>&1
+import json, os, sys
+lock, d = sys.argv[1], sys.argv[2]
+want = sorted({f for s in json.load(open(lock))["sets"].values() for f in s.get("files", {}) if f.endswith((".plg", ".plgi"))})
+missing = [f for f in want if not os.path.isfile(os.path.join(d, f))]
+if missing:
+    print("%d of the %d plugin files the lock pins are not in %s: %s" % (len(missing), len(want), d, " ".join(missing)))
+    sys.exit(1)
+print("all %d pinned plugin files are in %s" % (len(want), d))
+PY
+        )"; then echo "release gate: plugin set ok ($plgout)"
+        else echo "release gate: FAIL - plugin set incomplete"; printf '%s\n' "$plgout" | sed 's/^/  /'; exit 1; fi
+    fi
     [ -z "${IMAGE_CHECK_ONLY:-}" ] || exit 0
 else
     echo "release gate: FAIL - image check"; printf '%s\n' "$tailout" | sed 's/^/  /'; exit 1

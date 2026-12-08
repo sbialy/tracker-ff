@@ -16,7 +16,7 @@
 #     defines changed, so they are kept as they are.
 #   - the firmware objects (core/build-*, platforms/*/build*): make does not track their flags, so when a Makefile, a *.mk or a linker
 #     script differs between the old and the new HEAD they are wiped (the next make original-release builds them again, ccache helps).
-#   - the release outputs (platforms/mk66/build-trim/PolyendTracker.axf, build/*.ptf, build/modit.plg): removed whenever a firmware source
+#   - the release outputs (platforms/mk66/build-trim/PolyendTracker.axf, build/*.ptf, build/modit.plg, build/extras*.plg): removed whenever a firmware source
 #     differs, (bridge_env.sh since poly-test-speed-r4 also checks the stamp beside the axf against the key of the firmware sources, so this removal is a second guard and keeps the same exclude list as bridge_axf_key).
 #
 # Environment: WT_POOL_DIR (default <main checkout>-wt, ~/prj/poly-wt here: the internal disk. ~/prj/poly/.wt is a link to
@@ -54,7 +54,7 @@ fix_builds() {  # fix_builds SLOT OLD NEW
     rm -rf "$s"/core/build-* "$s"/platforms/*/build "$s"/platforms/*/build-*
   fi
   if [ -n "$(git -C "$s" diff --name-only "$o" "$n" -- . ':(exclude)synth-open/tools/ui_shot' ':(exclude)synth-open/tools/run_tests.sh' ':(exclude)synth-open/tools/engines_para_check.sh' ':(exclude,glob)synth-open/tools/*_test.*' ':(exclude,glob)synth-open/tools/*_sim.sh' ':(exclude)docs' ':(exclude)ref' ':(exclude,glob)**/*.md' 2> /dev/null | head -1)" ]; then
-    rm -f "$s/platforms/mk66/build-trim/PolyendTracker.axf" "$s"/build/*.ptf "$s/build/modit.plg"
+    rm -f "$s/platforms/mk66/build-trim/PolyendTracker.axf" "$s"/build/*.ptf "$s/build/modit.plg" "$s"/build/extras*.plg
   fi
 }
 

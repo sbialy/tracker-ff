@@ -96,9 +96,9 @@ ORIGINAL_CORE_BUILD := $(CORE_DIR)/build-MK66-ORIGINAL-SYNTHOPEN$(SYNTH_TAG)$(SY
 SYNTH_FLASH_IMG_MAX ?= 1044480
 # Tail pad in bytes. make original starts at 0 and sizes it from the linked image (original recipe), a value here only seeds pass 1
 FF_TAIL_PAD ?= 0
-# End of the last image that was run on the unit (device-proven, 0xFC2AC = 1.3.0 round 5). make original warns past it, the release gate
+# End of the last image that was run on the unit (device-proven, 0xFEFFC = top-end test image T 2026-12-04, unit CRC over [0,end) equal, hardware proof so it holds for 2.0 too, was 0xFC2AC = 1.3.0 round 5). make original warns past it, the release gate
 # (synth-open/tools/release_gate.sh) fails past it unless ALLOW_UNPROVEN_END=1, BUILD.txt reports the free bytes against both ceilings
-FLASH_IMG_PROVEN ?= 0xFC2AC
+FLASH_IMG_PROVEN ?= 0xFEFFC
 BUDGET_TOOL := $(SYNTH_OPEN_DIR)/tools/engine_budget.sh
 # Archive members (object file names) of every engine, plus the display icon sections that belong to it: the link map
 # is summed over these for the per-engine cost in BUILD.txt and make synth-engines

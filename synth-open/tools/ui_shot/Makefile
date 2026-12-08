@@ -340,7 +340,7 @@ bridge-check: $(OUT)/ui_shot
 
 # BRIDGE=1: the bridge unit test (host_ucbridge_test.cc): every synth .plg of BRIDGE_CARD rendered through host_ucbridge from native code,
 # byte compared with the prototype's renders in BRIDGE_REF (synth-open/tools/emu_parity/run.sh output, uc_<name>.f32)
-BRIDGE_CARD ?= $(HOME)/prj/poly/build/emu/current/card/Plugins/Synth
+BRIDGE_CARD ?= $(HOME)/prj/poly/build/emu/card-200/Plugins/Synth
 BRIDGE_REF ?= $(HOME)/prj/poly/build/emu-parity/run1
 .PHONY: bridge-test
 bridge-test: $(OUT)/ui_shot $(OUT)/host_ucbridge_test
@@ -361,7 +361,7 @@ $(OUT)/host_synthcheck_test: $(HERE)/host_synthcheck_test.cc $(OBJ)/host/host_uc
 # BRIDGE=1: the insert and .ptfx proof of emu parity T6 (host_ucbridge_fx_test.cc): every master insert .plg and Sample Editor .ptfx of BRIDGE_FX_CARD
 # (Plugins/Master, Effects) run through host_ucbridge, byte compared with the Python Unicorn reference of emu_parity/fx_ref.py (the image's own libm).
 # bridge-fx-ref makes the reference (PY needs unicorn 2.1.4 and numpy, TOOLCHAIN=.../arm-none-eabi- for nm), bridge-fx-test compares
-BRIDGE_FX_CARD ?= $(HOME)/prj/poly/build/emu/current/card
+BRIDGE_FX_CARD ?= $(HOME)/prj/poly/build/emu/card-200
 BRIDGE_FX_REF ?= $(ROOT)/build/bridge-fx-ref
 PYENV_DIR ?= $(HOME)/prj/poly/build/pyenv
 # the pinned python (synth-open/tools/pyenv.sh makes it), an explicit PY= wins

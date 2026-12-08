@@ -15,6 +15,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
+. "$HERE/smoke_defaults.sh"
+[ "${SMOKE_PRINT_DEFAULTS:-0}" = 1 ] && { echo "imx_check defaults: DEVTOOLS_DIR=${DEVTOOLS_DIR:-$(smoke_devtools_dir || true)}"; exit 0; }
 WHICH="${1:-both}"
 OUTD="${IMX_CHECK_OUT:-$ROOT/build/imx-check}"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
@@ -23,9 +25,7 @@ for t in "${TOOLCHAIN:-}" "$ROOT/agt/12.3.rel1/bin/arm-none-eabi-" "$HOME/prj/po
 done
 [ -x "${TOOLCHAIN:-}c++" ] || { echo "imx_check: no ${TOOLCHAIN:-}c++ (set TOOLCHAIN=.../arm-none-eabi-)" >&2; exit 2; }
 if [ -z "${DEVTOOLS_DIR:-}" ]; then
-    for d in "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools/.wt/rel141-int" "$HOME/prj/poly-devtools"; do
-        grep -q UISHOT_PLUS "$d/firmware/include/UsbTest.h" 2>/dev/null && { DEVTOOLS_DIR="$d"; break; }
-    done
+    DEVTOOLS_DIR="$(smoke_devtools_dir || true)"
 fi
 [ -n "${DEVTOOLS_DIR:-}" ] || { echo "imx_check: DEVTOOLS_DIR must name a console checkout with the UISHOT_PLUS guards" >&2; exit 2; }
 . "$HERE/bridge_env.sh"

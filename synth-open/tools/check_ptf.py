@@ -12,7 +12,7 @@ Modelled on tools/check_image.py of OpenTracker. Checks an Intel HEX .ptf for:
   * Valid record checksums and lengths.
   * Last 4 KB sector: fewer than 0x800 B in it is a warning. With --min-tail N (the release gate passes 0x800) fewer than N B
     is an error. A tail of 0 (the image ends on a sector line) is a full last sector and passes.
-  * With --proven ADDR (the release gate passes the device-proven end, 0xFC2AC): an image that ends past ADDR is an error, the unit has not
+  * With --proven ADDR (the release gate passes the device-proven end, 0xFEFFC): an image that ends past ADDR is an error, the unit has not
     booted code up there. ALLOW_UNPROVEN_END=1 in the environment turns it into a loud warning: set it only together with the device row
     that proved the new end. --warn-proven ADDR (make original) is the same check as a warning only.
 Usage: check_ptf.py [--max 0xFF000] [--min-tail 0x800] [--proven 0xFC2AC | --warn-proven 0xFC2AC] <image.ptf>

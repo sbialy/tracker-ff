@@ -1473,6 +1473,13 @@ void InterfacePopups::showInfoPopup(const char* text1, const char* text2)
     display.synchronizeRefresh();
 }
 
+void InterfacePopups::showInfoNotice(const char* text1, const char* text2)
+{
+    showInfoPopup(text1, text2);
+    popupTimer = 0;
+    globalPopupDisplayTime = 2;   // update() hides the box after 2 s, hide() takes the text popup and the progress bar down
+}
+
 void InterfacePopups::hideInfoPopup()
 {
     display.setControlHide(progressBar);

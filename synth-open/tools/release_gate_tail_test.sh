@@ -118,9 +118,9 @@ gatep() { # <expect rc> <label> <ptf>   release_gate.sh up to its image check
     if [ "$rc" = "$1" ]; then ok "release_gate $2 -> $rc"; else fail "release_gate $2: want $1 got $rc"; sed 's/^/     /' "$tmp/o" | head -8; fi
 }
 gatep 0 "end 0xFB900, within the proven end" "$tmp/p_good.ptf"
-gatep 1 "end 0xFC900, past the proven end (negative control)" "$tmp/p_over.ptf"
+PROVEN_END=0xFC2AC gatep 1 "end 0xFC900, past the proven end 0xFC2AC (negative control, the default end sits above any test image)" "$tmp/p_over.ptf"
 grep -q "release gate: FAIL - image check" "$tmp/o" && grep -q "device-proven" "$tmp/o" && ok "gate message names the proven end" || { fail "gate proven message"; sed 's/^/     /' "$tmp/o"; }
-ALLOW_UNPROVEN_END=1 gatep 0 "end 0xFC900 with ALLOW_UNPROVEN_END=1" "$tmp/p_over.ptf"
+PROVEN_END=0xFC2AC ALLOW_UNPROVEN_END=1 gatep 0 "end 0xFC900 past 0xFC2AC with ALLOW_UNPROVEN_END=1" "$tmp/p_over.ptf"
 grep -q "release gate: WARNING" "$tmp/o" && ok "gate prints the override warning" || { fail "gate override warning"; sed 's/^/     /' "$tmp/o"; }
 PROVEN_END=0xFD000 gatep 0 "end 0xFC900 with PROVEN_END=0xFD000 (a newly proven end)" "$tmp/p_over.ptf"
 
@@ -145,6 +145,22 @@ printf 'firmware: PolyendTracker_FF_9.9.9.ptf\nfree: 25772\n' > "$bt"
 ( unset SDRAM_FREE; gatep 2 "BUILD.txt without an sdram line (built before the check)" "$tmp/bt/PolyendTracker_FF_9.9.9.ptf" )
 rm -f "$bt"
 ( unset SDRAM_FREE; gatep 2 "no BUILD.txt and no SDRAM_FREE" "$tmp/bt/PolyendTracker_FF_9.9.9.ptf" )
+# the plugin set: every .plg and .plgi the lock pins has to be in PLG_DIR (the sha256 check of the simulator skips a file that is not there)
+printf '{"sets":{"a":{"files":{"x.plg":"0","x.plgi":"0","x.json":"0"}},"b":{"files":{"alco.plg":"0","alco.plgi":"0","alco.wasm":"0"}}}}\n' > "$tmp/lock.json"
+mkdir "$tmp/pd"; for f in x.plg x.plgi alco.plg alco.plgi; do : > "$tmp/pd/$f"; done
+pgate() { # <expect rc> <label> <PLG_DIR>   release_gate.sh up to the plugin set check (the .json and .wasm of the lock are not plugin files)
+    IMAGE="$tmp/t0e48.ptf" IMAGE_CHECK_ONLY=1 PLG_DIR="$3" EXTERNAL_LOCK="$tmp/lock.json" "$here/release_gate.sh" > "$tmp/o" 2>&1; local rc=$?
+    if [ "$rc" = "$1" ]; then ok "release_gate plugin set: $2 -> $rc"; else fail "release_gate plugin set $2: want $1 got $rc"; sed 's/^/     /' "$tmp/o" | head -8; fi
+}
+pgate 0 "complete folder" "$tmp/pd"
+grep -q "plugin set ok" "$tmp/o" && ok "plugin set ok line" || { fail "plugin set ok line"; sed 's/^/     /' "$tmp/o"; }
+rm "$tmp/pd/alco.plg"
+pgate 1 "alco.plg missing (negative control)" "$tmp/pd"
+grep -q "FAIL - plugin set incomplete" "$tmp/o" && grep -q "alco.plg" "$tmp/o" && ok "plugin set message names alco.plg" || { fail "plugin set message"; sed 's/^/     /' "$tmp/o"; }
+: > "$tmp/pd/alco.plg"; rm "$tmp/pd/x.plgi"
+pgate 1 "x.plgi missing (negative control)" "$tmp/pd"
+grep -q "x.plgi" "$tmp/o" && ok "plugin set message names x.plgi" || { fail "plugin set message x.plgi"; sed 's/^/     /' "$tmp/o"; }
+pgate 2 "PLG_DIR that is not a folder" "$tmp/nodir"
 echo
 [ "$bad" = 0 ] && { echo "release_gate_tail_test: all passed"; exit 0; }
 echo "release_gate_tail_test: $bad failed"; exit 1

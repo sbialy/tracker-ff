@@ -1,7 +1,7 @@
 #!/bin/bash
 # emu-parity measurements (tools only, never in the image): builds the libunicorn bridge prototype and runs every bench of
 # ref/emu-parity-plan.md against the release card of the pinned emu.
-#   TOOLCHAIN=.../arm-none-eabi- [CARD=~/prj/poly/build/emu/current/card] [ENGINES_DIR=../poly-engines]
+#   TOOLCHAIN=.../arm-none-eabi- [CARD=~/prj/poly/build/emu/card-200] [ENGINES_DIR=../poly-engines]
 #   [AXF=platforms/mk66/build-trim/PolyendTracker.axf] synth-open/tools/emu_parity/run.sh OUTDIR
 # PY defaults to the pinned build/pyenv (unicorn 2.1.4: its wheel ships include/ and lib/libunicorn.a, the prototype links that), capstone and numpy.
 set -euo pipefail
@@ -9,7 +9,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../../.." && pwd)"
 OUT="$(mkdir -p "${1:?OUTDIR}" && cd "$1" && pwd)"
 : "${TOOLCHAIN:?}"
 PY="${PY:-$(sh "$ROOT/synth-open/tools/pyenv.sh" python)}" || exit 2
-CARD="${CARD:-$HOME/prj/poly/build/emu/current/card}"
+CARD="${CARD:-$HOME/prj/poly/build/emu/card-200}"
 export ENGINES_DIR="${ENGINES_DIR:-$ROOT/../poly-engines}"
 UC="$("$PY" -c 'import os, unicorn; print(os.path.dirname(unicorn.__file__))')"
 clang++ -O2 -std=c++17 -I"$UC/include" "$HERE/ucbridge_proto.cpp" "$UC/lib/libunicorn.a" -lz -lpthread -o "$OUT/ucbridge_proto"

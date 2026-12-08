@@ -25,6 +25,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
+. "$HERE/smoke_defaults.sh"
+[ "${SMOKE_PRINT_DEFAULTS:-0}" = 1 ] && { echo "synth_rec_sim defaults: DEVTOOLS_DIR=${DEVTOOLS_DIR:-$(smoke_devtools_dir || true)}"; exit 0; }
 SAN="${SAN:-}"
 BUILD="$ROOT/build/ui-shot${SAN:+-san}"
 BIN="${UI_SHOT_BIN:-$BUILD/ui_shot}"  # UI_SHOT_BIN: a prebuilt binary of this flavour, no make (run_tests)
@@ -190,11 +192,9 @@ imx_bin() {   # imx_bin FLAVOUR PRODUCT: BIN of the bridge build, made unless th
     if [ -n "${!given:-}" ]; then BIN="${!given}"; return; fi
     . "$HERE/bridge_env.sh"; bridge_env "$ROOT" || exit 2
     if [ -z "${DEVTOOLS_DIR:-}" ]; then   # the same search as plus_ttype_vel_sim.sh
-        for d in "/Volumes/StoreCI/prj/poly-devtools/.wt/rel-200-int" "$HOME/prj/poly-devtools/.wt/rel-200-int" "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools"; do
-            grep -q UISHOT_PLUS "$d/firmware/include/UsbTest.h" 2>/dev/null && { DEVTOOLS_DIR="$d"; break; }
-        done
+        DEVTOOLS_DIR="$(smoke_devtools_dir || true)"
     fi
-    [ -n "${DEVTOOLS_DIR:-}" ] || { echo "synth_rec_sim: the Tracker+ and Mini rows need DEVTOOLS_DIR (a console checkout with the UISHOT_PLUS guards, devtools rel-2.0.0-int or main) or UI_SHOT_BIN_PLUS / UI_SHOT_BIN_MINI" >&2; exit 2; }
+    [ -n "${DEVTOOLS_DIR:-}" ] || { echo "synth_rec_sim: the Tracker+ and Mini rows need DEVTOOLS_DIR (a console checkout with the UISHOT_PLUS guards, devtools main) or UI_SHOT_BIN_PLUS / UI_SHOT_BIN_MINI" >&2; exit 2; }
     make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" PLATFORM=IMX PRODUCT="$2" CONSOLE=1 "${BRIDGE_ARGS[@]}" DEVTOOLS_DIR="$DEVTOOLS_DIR" >"$BUILD.$1.make.log" 2>&1 || { tail -30 "$BUILD.$1.make.log"; exit 2; }
     BIN="$ROOT/build/ui-shot-$1-console-bridge/ui_shot"
 }

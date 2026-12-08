@@ -20,7 +20,8 @@ inline char* const effectNamesLabels[editorEffectMax] = {
     (char*)"Limiter",          (char*)"Compressor",
     (char*)"WT Smoother",      (char*)"Timestretch Beat",
     (char*)"Timestretch Note", (char*)"Fade In",
-    (char*)"Fade Out",         (char*)"Modular"
+    (char*)"Fade Out",         (char*)"Osc Prep",
+    (char*)"Modular"
 };
 
 struct strEffectDisplayParams
@@ -100,6 +101,14 @@ const strEffectDisplayConstantParams effectDisplayConstantParams[editorEffectMax
       timestretchNoteParams::displayType },
     {}, // fade in  -  brak drugiego ekranu
     {}, // fade out - brak drugiego ekranu
+    { 1,
+      oscPrepParams::labelText,
+      oscPrepParams::upConstrain,
+      oscPrepParams::downConstrain,
+      oscPrepParams::changeStep,
+      oscPrepParams::displayMult,
+      oscPrepParams::afterValueText,
+      oscPrepParams::displayType },
     {}  // modular - dynamiczne parametry
 };
 
@@ -121,6 +130,7 @@ const strEffectDefaultParams effectDefaultParamsTable[editorEffectMax] = {
     { { 0.0f, 100.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },      // timestretch note
     {}, // fade in - brak drugiego ekranu
     {}, // fade out - brak drugiego ekranu
+    { { 100.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } }, // osc prep
     {}  // modular
 };
 

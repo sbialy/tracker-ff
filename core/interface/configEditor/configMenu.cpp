@@ -32,16 +32,16 @@
 
 #ifdef TRACKER_MINI
 constexpr uint8_t baseMenuGroupCount = 8 + snapGroupCount + featuresGroupCount;
-constexpr uint8_t generalMenuGroupCount = 11 + ffGeneralRows;
+constexpr uint8_t generalMenuGroupCount = 12 + ffGeneralRows;
 #elif defined(PLATFORM_IMX)
 constexpr uint8_t baseMenuGroupCount = 7 + snapGroupCount + featuresGroupCount;
-constexpr uint8_t generalMenuGroupCount = 14 + ffGeneralRows;
+constexpr uint8_t generalMenuGroupCount = 15 + ffGeneralRows;
 #elif defined(FEATURE_EXT_HOOKS)
 constexpr uint8_t baseMenuGroupCount = 8 + snapGroupCount; // + USB (hidden while USB audio and USB drive are off) + Features
-constexpr uint8_t generalMenuGroupCount = 14 + ffGeneralRows;
+constexpr uint8_t generalMenuGroupCount = 15 + ffGeneralRows;
 #else
 constexpr uint8_t baseMenuGroupCount = 6 + snapGroupCount;
-constexpr uint8_t generalMenuGroupCount = 14 + ffGeneralRows;
+constexpr uint8_t generalMenuGroupCount = 15 + ffGeneralRows;
 #endif
 
 // baza baz
@@ -127,6 +127,7 @@ void refreshThemeAndFontMenuOptions()
 const strItemTypeListTextWithAction setupPadsBrightness{ &mtConfig.general.padsBrightness, 3, brightness, setPadsBrightness };
 const strItemTypeListText setupRecQuantization{ &mtConfig.general.recOptions, 4, recOptionsTexts };
 const strItemTypeListText setupRecMode{ &mtConfig.common.recReplace, 2, recModeTexts };
+const strItemTypeListText setupRecJoin{ &mtConfig.common.recJoinOff, 2, recJoinTexts };
 const strItemTypeListText setupRecThreshold{ &mtConfig.general.recThreshold, recThreshold_count, recThresholdTexts };
 const strItemTypeListText setupHexMode{ &mtConfig.general.numberingMode, std::size(numberingModeTexts), numberingModeTexts };
 const strItemTypeListText setupPadPreviewInPatternEdit{ &mtConfig.general.padPreviewInPatternEdit, 3, padPreviewInPatternEditTexts };
@@ -180,6 +181,11 @@ cMenuItem melRecMode(menuGeneral,
                      recModeDesc,
                      menuTypeItemListText,
                      &setupRecMode);
+cMenuItem melRecJoin(menuGeneral,
+                     "Record join",
+                     recJoinDesc,
+                     menuTypeItemListText,
+                     &setupRecJoin);
 cMenuItem melRecThreshold(menuGeneral,
                           "Recording Threshold",
                           recThresholdDesc,

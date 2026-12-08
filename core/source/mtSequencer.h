@@ -1234,9 +1234,9 @@ class Sequencer
     void strumService();
     void strumCancel(int track);   // -1: every track
 
-    // Record join: while recording on ONE armed track, a note that starts within
+    // Record join (one or several armed tracks, an overlay on the stock spread): a note that starts within
     // kRecJoinWindowUs of the group's previous note (kRecJoinSpanUs of its first), while the first note is still held, joins the
-    // step as a MIDI Chord FX. The window slides with every joined note: the USB MIDI path of the unit spread notes sent 13 ms
+    // step as a MIDI Chord FX when the held notes form an EXACT chord (chordExact). The window slides with every joined note: the USB MIDI path of the unit spread notes sent 13 ms
     // apart over 40 to 70 ms (device test, J1), a 60 ms window from the first note lost them
     static constexpr uint32_t kRecJoinWindowUs = 100000;
     static constexpr uint32_t kRecJoinSpanUs = 300000;
@@ -1250,12 +1250,25 @@ class Sequencer
         uint32_t t0;      // seqClockUs of the first note
         uint32_t tLast;   // seqClockUs of the latest note that joined (or of the first)
         bool strumOwn;    // the Strum FX in the step is this group's roll (mtRoll.h), so the group may update or clear it
+        // recJoinPend: notes of the group's window that did not join (no exact chord yet), still held. A note that spread to another armed track
+        // remembers its track (kRecJoinNoTrack: a dropped note), a later note that completes an exact chord pulls them into the group's step
+        static constexpr uint8_t kPendMax = 6;
+        uint8_t pendCount;
+        uint8_t pendNote[kPendMax];
+        uint8_t pendTrack[kPendMax];
     } recJoin = {};
+    static constexpr uint8_t kRecJoinNoTrack = 0xFF;
     void recJoinStart(uint8_t track, uint8_t step, uint8_t note);
     bool recJoinTry(uint8_t track, uint8_t note, uint8_t velocity);
     bool recJoinOff(uint8_t track, uint8_t note);
-    // several tracks armed: the track under the cursor when it is armed records alone, as if it were the only armed one (-1: cursor track not armed or Instr pads, the stock spread)
-    int8_t recJoinCursorTrack(bool padInstrumentEdit);
+    // Record join is an overlay on the stock spread: a note joins the group's step when an exact chord forms, else it goes to the next armed free track
+    bool recJoinKitInstrument(int instrument);   // PERC and T-Type: the note number is the drum, a chord adds a drum nobody played
+    bool recJoinInstrumentOk(int instrument);    // Config > Record join On, a synth (no kit) or MIDI instrument
+    bool recJoinLive();                          // a group is open: inside the window and span, its first note still held
+    bool recJoinMember(uint8_t note);            // the note is part of the open group's step
+    bool recJoinMemberHeld();                    // a note of the open group's step is still held
+    void recJoinPendAdd(uint8_t track, uint8_t note);
+    bool recJoinPendValid(uint8_t i, int inst);
     void recHeldAdd(int16_t source, uint8_t note);
     bool recHeldRemove(int16_t source, uint8_t note);   // true: the note was in the list
     bool recGroupOff(uint8_t track, bool padInstrumentEdit);   // the end of a recorded group on a track, true: the pattern changed

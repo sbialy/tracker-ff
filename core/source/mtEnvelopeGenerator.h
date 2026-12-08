@@ -56,6 +56,7 @@ class envelopeGenerator
     void start();
     void stop();
     void kill();
+    void killRestart(); // kill, and the next start() begins at 0, not at the level this one stopped at
     void killToZero();
 
     float getOut();

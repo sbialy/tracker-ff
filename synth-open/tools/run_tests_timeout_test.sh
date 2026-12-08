@@ -16,6 +16,7 @@ now() { echo "${EPOCHREALTIME:-$(date +%s)}"; }
 load1() { echo 0; }
 secs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
 # shellcheck disable=SC1091
+. "$HERE/rt_make_lock.sh"   # run_once frees the make lock of a killed job (no lock in this test, a no-op)
 . "$W/fn.sh"
 bad=0
 chk() { if [ "$2" = "$3" ]; then :; else echo "FAIL $1: got '$2' want '$3'"; bad=$((bad+1)); fi; }

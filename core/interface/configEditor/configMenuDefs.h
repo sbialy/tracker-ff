@@ -134,6 +134,11 @@ const char* const recModeTexts[2] = {
     "Replace",
 };
 
+const char* const recJoinTexts[2] = {
+    "On",
+    "Off",
+};
+
 const char* const recThresholdTexts[16] = {
     "0",
     "-4",
@@ -279,6 +284,10 @@ const char recNotesDesc[] = {
     "quantized notes with velocity, or notes with microtiming and velocity. You need to record "
     "with an external MIDI device "
     "to record velocity. "
+};
+
+const char recJoinDesc[] = {
+    "On: notes you play together while recording join one step as a MIDI Chord when they form an exact chord on a synth or MIDI instrument, every other note goes to the next armed free track. Drum kits (PERC, T-Type) and sample instruments never join. Off: no chords are built, notes go to the next armed free track as before 2.0."
 };
 
 const char recModeDesc[] = {

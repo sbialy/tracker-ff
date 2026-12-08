@@ -488,6 +488,8 @@ void checkConfig()
         mtConfig.common.usbAudioMode = 0;
     if (mtConfig.common.recReplace > 1)
         mtConfig.common.recReplace = 0;
+    if (mtConfig.common.recJoinOff > 1)
+        mtConfig.common.recJoinOff = 0;
     if (mtConfig.common.patternVmColumns > 1)
         mtConfig.common.patternVmColumns = 0;
 
@@ -607,6 +609,7 @@ void resetConfig()
     mtConfig.common.equalSliceNumber = 8;
     mtConfig.common.usbAudioMode = 0;
     mtConfig.common.recReplace = 0;
+    mtConfig.common.recJoinOff = 0;
     mtConfig.common.patternVmColumns = 0;
 }
 

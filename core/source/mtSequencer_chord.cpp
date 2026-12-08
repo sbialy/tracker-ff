@@ -5,6 +5,7 @@
 #include "core/interfacePopups.h"
 #include "fileManager.h"
 #include "mtMidi.h"
+#include "ff_hooks.h"
 #include "mtChord.h"
 #include "mtRoll.h"
 #include "mtSequencer.h"
@@ -287,10 +288,13 @@ void Sequencer::chordCaptureMidiOff(uint8_t note)
     }
 }
 
-// ---- Record join: Rec on, pattern playing, ONE armed track. The stock path writes the first note
-// of a group into its step (recJoinStart). A note that starts within kRecJoinWindowUs of the previous one (kRecJoinSpanUs of the first), while the first is still held, joins: the matcher
-// runs over the group, the step note becomes the bass and the chord goes into the MIDI Chord slot (or the first empty one). No
-// chord, a single note or both FX slots busy: the stock path (the note is neither written nor sounded, as before).
+// ---- Record join (an overlay on the stock record path, tracker-ff#4). The stock path writes the first note of a group into its step
+// (recJoinStart), on the armed track (one armed) or the next armed free track from the cursor (several armed, the 1.x spread). A note that
+// starts within kRecJoinWindowUs of the previous one (kRecJoinSpanUs of the first), while the first is still held, joins when the held notes form
+// an EXACT chord (chordExact: never an added, dropped or moved note): the step note becomes the bass and the chord goes into the MIDI Chord slot (or
+// the first empty one). Any other note takes the stock path (spread to the next armed track, dropped with one armed track) and waits in
+// recJoinPend: the note that completes an exact chord pulls those members back into the group's step and clears their own steps, so a triad played
+// note by note still joins. Sample instruments, drum kits (PERC, T-Type) and Config > Record join Off never join.
 void Sequencer::recJoinStart(uint8_t track, uint8_t step, uint8_t note)
 {
     recJoin.count = 1;
@@ -301,6 +305,116 @@ void Sequencer::recJoinStart(uint8_t track, uint8_t step, uint8_t note)
     recJoin.t0 = seqClockUs;
     recJoin.tLast = seqClockUs;
     recJoin.strumOwn = false;
+    recJoin.pendCount = 0;
+}
+
+// A drum kit instrument (PERC stored 4, T-Type stored 13) picks the DRUM by note number, so a chord on it adds a drum nobody played. Identified by the
+// stored engine number of the part (synth-open/engine_list.h STORED, the canonical number in project files, 0x85 is T-Type's type id, not its stored number),
+// so the file needs no engine headers
+bool Sequencer::recJoinKitInstrument(int instrument)
+{
+    if (instrument < 0 || instrument >= kTotalInstrumentsCount || !isSynthInstrument(instrument))
+    {
+        return false;
+    }
+    const int part = instrumentIdxToSynthIdx(instrument);
+    if (part < 0 || part >= kSynthParts)
+    {
+        return false;
+    }
+    const int stored = mtProject.values.synthPart[part].synthType;
+    return stored == 4 || stored == 13;
+}
+
+// Whether notes of this instrument may join a group: Config > Record join On, a MIDI instrument or a synth that is no kit (never a sample instrument)
+bool Sequencer::recJoinInstrumentOk(int instrument)
+{
+    if (mtConfig.common.recJoinOff || instrument < 0 || instrument >= kTotalInstrumentsCount)
+    {
+        return false;
+    }
+    return isMidiInstrument(instrument) || (isSynthInstrument(instrument) && !recJoinKitInstrument(instrument));
+}
+
+bool Sequencer::recJoinLive()
+{
+    const strRecJoin& j = recJoin;
+    if (!j.count || seqClockUs - j.tLast > kRecJoinWindowUs || seqClockUs - j.t0 > kRecJoinSpanUs || player.preRecMetronomeActive)
+    {
+        return false;
+    }
+    for (uint8_t i = 0; i < liveRecHeldNotesCount; i++)
+    {
+        if (liveRecHeldNotes[i].note == j.first)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Sequencer::recJoinMember(uint8_t note)
+{
+    for (uint8_t i = 0; i < recJoin.count; i++)
+    {
+        if (recJoin.notes[i] == note)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Sequencer::recJoinMemberHeld()
+{
+    for (uint8_t i = 0; i < liveRecHeldNotesCount; i++)
+    {
+        if (recJoinMember(liveRecHeldNotes[i].note))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// a note of the open group's window that did not join and is still held (a spread note of `track`, or kRecJoinNoTrack for a dropped one)
+void Sequencer::recJoinPendAdd(uint8_t track, uint8_t note)
+{
+    strRecJoin& j = recJoin;
+    if (!j.count || j.pendCount >= strRecJoin::kPendMax)
+    {
+        return;
+    }
+    j.pendNote[j.pendCount] = note;
+    j.pendTrack[j.pendCount] = track;
+    j.pendCount++;
+    j.tLast = seqClockUs;
+}
+
+// a pending note may join when it is still held and its spread step still holds exactly it, on the group's instrument
+bool Sequencer::recJoinPendValid(uint8_t i, int inst)
+{
+    const strRecJoin& j = recJoin;
+    bool held = false;
+    for (uint8_t h = 0; h < liveRecHeldNotesCount; h++)
+    {
+        held |= liveRecHeldNotes[h].note == j.pendNote[i];
+    }
+    if (!held)
+    {
+        return false;
+    }
+    const uint8_t pt = j.pendTrack[i];
+    if (pt == kRecJoinNoTrack)
+    {
+        return true;
+    }
+    if (pt >= kAllTracks || (pt == j.track && player.track[pt].recNoteOnStepIdx == j.step) || !player.track[pt].recOpen || player.track[pt].stepSent.note != j.pendNote[i])
+    {
+        return false;
+    }
+    const strPattern::strTrack::strStep& ps = currentPattern->track[pt].step[player.track[pt].recNoteOnStepIdx];
+    return ps.note == int8_t(j.pendNote[i]) && ps.instrument == inst;
 }
 
 #ifdef RECJOIN_DEBUG
@@ -339,17 +453,61 @@ bool Sequencer::recJoinTry(uint8_t track, uint8_t note, uint8_t velocity)
     strPattern::strTrack::strStep& st = currentPattern->track[track].step[j.step];
     const int inst = st.instrument;
     if (!firstHeld) RJ_REFUSE(5);
-    if (st.isNoteEmpty() || inst < 0 || inst >= kTotalInstrumentsCount || !(isMidiInstrument(inst) || isSynthInstrument(inst)))
+    if (st.isNoteEmpty() || !recJoinInstrumentOk(inst))
         RJ_REFUSE(7);
+    const int8_t slot = chordSlot(st, -1);
+    if (slot < 0) RJ_REFUSE(8);
+    // the candidates: the group, the held pending notes that spread or were dropped, and this note. Exact chord of all of them first, else the group and this note
     uint8_t notes[sizeof(j.notes)];
     memcpy(notes, j.notes, j.count);
-    notes[j.count] = note;
-    const ChordMatch m = chordMatch(notes, uint8_t(j.count + 1));
-    const int8_t slot = chordSlot(st, -1);
-    if (!m.found || m.idx == 0 || slot < 0) RJ_REFUSE(8);
+    uint8_t n = j.count;
+    uint8_t pendUse[strRecJoin::kPendMax];
+    uint8_t pendN = 0;
+    for (uint8_t i = 0; i < j.pendCount && n + 1u < sizeof(notes); i++)
+    {
+        if (recJoinPendValid(i, inst) && j.pendNote[i] != note)
+        {
+            pendUse[pendN++] = i;
+            notes[n++] = j.pendNote[i];
+        }
+    }
+    notes[n++] = note;
+    ChordMatch m = chordExact(notes, n);
+    if ((!m.found || m.idx == 0) && pendN > 0)
+    {
+        pendN = 0;
+        n = uint8_t(j.count + 1);
+        memcpy(notes, j.notes, j.count);
+        notes[j.count] = note;
+        m = chordExact(notes, n);
+    }
+    if (!m.found || m.idx == 0) RJ_REFUSE(8);
 #ifdef RECJOIN_DEBUG
     rjdbg(9, seqClockUs - j.t0);
 #endif
+    // the pending members become part of the step: their own steps (a spread note) are cleared, the notes keep sounding (their release now belongs to the group)
+    for (uint8_t k = 0; k < pendN; k++)
+    {
+        const uint8_t i = pendUse[k];
+        const uint8_t pt = j.pendTrack[i];
+        if (pt != kRecJoinNoTrack)
+        {
+            clearStep(&currentPattern->track[pt].step[player.track[pt].recNoteOnStepIdx]);
+            if (pt == j.track)
+            {
+                // the group's own track (the roll crossed a step boundary): its open step is the group's step again
+                player.track[pt].recNoteOnStepIdx = j.step;
+            }
+            else
+            {
+                player.track[pt].recOpen = 0;
+                player.track[pt].noteOpen = 0;
+                ffHookSeqLiveNoteOff(*this, pt);
+            }
+        }
+        j.notes[j.count++] = j.pendNote[i];
+    }
+    j.pendCount = 0;
     j.notes[j.count++] = note;
     j.tLast = seqClockUs;
     st.note = int8_t(m.bass);
@@ -391,20 +549,6 @@ bool Sequencer::recJoinOff(uint8_t track, uint8_t note)
         }
     }
     return false;
-}
-
-// ---- Record join with several armed tracks (user decision 2026-11-12). One armed track:
-// the old path above. Several armed: the cursor track decides. Armed -> it records alone, exactly as if it were the only armed track:
-// the group starts and joins there and a note that cannot join is dropped (user decision 2026-11-12, never given to another armed track).
-// Not armed -> no join, the stock spread. Pads that record instruments (padInstrumentEdit) never join and keep the stock spread.
-int8_t Sequencer::recJoinCursorTrack(bool padInstrumentEdit)
-{
-    const int16_t cursor = getActualTrack();
-    if (padInstrumentEdit || cursor < 0 || cursor >= kAllTracks || !isRecArmedOnTrack(uint8_t(cursor)))
-    {
-        return -1;
-    }
-    return int8_t(cursor);
 }
 
 void Sequencer::recHeldAdd(int16_t source, uint8_t note)

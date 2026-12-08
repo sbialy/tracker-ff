@@ -43,12 +43,16 @@
 #     WORKTREE  the tree to test, default the one this script is in
 #     OUTDIR    logs, the example plugins and the fetched modules, default WORKTREE/build/tests (git-ignored)
 #   Environment:
-#     TOOLCHAIN       Arm GNU prefix (.../bin/arm-none-eabi-) for build_plugs.sh. Default: WORKTREE/agt/12.3.rel1/bin/arm-none-eabi-
-#                     when it is there, else arm-none-eabi-gcc on PATH
+#     TOOLCHAIN       Arm GNU prefix (.../bin/arm-none-eabi-) for build_plugs.sh. Default: WORKTREE/agt/12.3.rel1/bin/arm-none-eabi-, else arm-none-eabi-gcc
+#                     on PATH, else agt/12.3.rel1 of the main checkout or of ~/prj/poly (a worktree has no agt/)
 #     PY              a python3 with unicorn, capstone and numpy (the emulators). Default: the pinned ~/prj/poly/build/pyenv/bin/python,
 #                     made once by `sh synth-open/tools/pyenv.sh` (a missing one stops the run at once). An explicit PY wins
 #     PLUGDIR         the shipped plugins (.plg, .plgi) for the index and logo tests. Default: the pinned modules of
-#                     engines/external.lock.json, fetched into OUTDIR/modules from the local module builds (external.py fetch --from-local)
+#                     engines/external.lock.json in OUTDIR/modules, taken from the shared cache (RT_CACHE/modules/<lock key>, every file
+#                     sha256 checked), else from the local module builds (external.py fetch --from-local), else from the release assets.
+#                     A PLUGDIR given here is checked against the lock before any job starts and a difference is RED at once
+#                     (rt_modules.sh). PLUGDIR_UNPINNED=1: go on with a folder that differs (a rebuilt, not yet pinned module), never
+#                     with TIER=rc
 #     NO_BUILD_PLUGS  set: skip build_plugs.sh (run_host_tests.sh)
 #     CHIP_PLUGIN_SRC engine_chip.cpp of tracker-engines-os (CHIP is chip.plg): adds run_smoke.sh variants that link that engine and the
 #                     Polyend voice natively into the smoke harness (not ui_shot) and list CHIP as a plugin engine at stored 6 (the engine
@@ -58,16 +62,23 @@
 #                     fx34_compat_sim) build it. Default: the pinned Unicorn wheel unpacked into build/unicorn and this tree's release axf
 #                     (make original-release, run here with TOOLCHAIN when the axf is missing)
 #     ENG CARD        the bridge_check leg: a poly-engines checkout (default ~/prj/poly-engines) and the pinned emu card (default
-#                     ~/prj/poly/build/emu/current/card). Without either the leg prints SKIP and the reason and passes
+#                     the 2.0 card ~/prj/poly/build/emu/card-200, not build/emu/current: that is a 2.1 card since 2026-12-06 and
+#                     bridge_check goes RED against it on this line). Without either the leg prints SKIP and the reason and passes
 #     EXT_MODULE      "module.plg IMAGE_CRC RUN_ADDRESS": ext_loader_test also loads that extension module (pack_ext.py output)
 #     SMOKE_ARCH      run_smoke.sh architecture, default arm64 here (native on Apple silicon). x86_64 runs under Rosetta
 #     RT_CACHE        the shared content keyed caches (see below), default build/test-cache of the main checkout, off = none
 #     RT_JOBS_WANT    the most job tokens the run takes, default 6 (see "Width W" below). JOBS: the sim jobs at a time, default W
+#     RT_LANES        0 = no per job lanes (rt_lane.sh): the run holds W job tokens for its whole length as before. Lanes are off by
+#                     themselves when the caller holds a heavy-slot ticket (HEAVY_SLOT_CORES set) or there is no heavy-slot with a lane class.
+#                     RT_SMOKE_CORES (2), RT_PLUGS_CORES (2), RT_MAKE_CORES (4): the lane cores of a smoke variant, build_plugs, a make
 #     UNIT_JOBS       parallel unit test compiles, default W. CCACHE: the compiler cache of those compiles (empty = off)
 set -uo pipefail
 t_start=${EPOCHREALTIME:-$(date +%s)}   # the total and setup legs of timings.tsv start here
 HERE=$(cd "$(dirname "$0")" && pwd)
 wt=$(cd "${1:-$HERE/../..}" && pwd) || { echo "no worktree ${1:-}"; echo "RESULT: RED (no worktree)"; exit 1; }
+. "$HERE/rt_modules.sh"     # the pinned module set: PLUGDIR check against the lock, shared cache, see rt_modules.sh
+. "$HERE/rt_make_lock.sh"   # the lock holder writes its pid, a waiter reaps the lock of a dead one (a HANG kill leaves it behind), see rt_make_lock.sh
+. "$HERE/rt_lane.sh"        # per job cores from the heavy-slot pool (lanes), see rt_lane.sh
 out=${2:-$wt/build/tests}
 mkdir -p "$out" && out=$(cd "$out" && pwd)
 cd "$wt" || exit 1
@@ -76,6 +87,12 @@ cd "$wt" || exit 1
 if [ -z "${TOOLCHAIN:-}" ]; then
   if [ -x "$wt/agt/12.3.rel1/bin/arm-none-eabi-gcc" ]; then TOOLCHAIN=$wt/agt/12.3.rel1/bin/arm-none-eabi-
   elif command -v arm-none-eabi-gcc > /dev/null; then TOOLCHAIN=$(dirname "$(command -v arm-none-eabi-gcc)")/arm-none-eabi-
+  else
+    # a worktree has no agt/: the toolchain sits in the main checkout (the parent of the shared .git dir), then in ~/prj/poly
+    gcd=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+    for d in "${gcd:+$(dirname "$gcd")}" "$HOME/prj/poly"; do
+      [ -n "$d" ] && [ -x "$d/agt/12.3.rel1/bin/arm-none-eabi-gcc" ] && { TOOLCHAIN=$d/agt/12.3.rel1/bin/arm-none-eabi-; break; }
+    done
   fi
 fi
 export TOOLCHAIN=${TOOLCHAIN:-}
@@ -101,6 +118,7 @@ echo "shared cache $RT_CACHE"
 L=$out/logs
 T=$(mktemp -d "${TMPDIR:-/tmp}/tff_tests.XXXXXX")
 trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/lanes"; RT_LANE_DIR=$T/lanes; lane_init
 # Timings: every leg's wall seconds go to $L/timings.tsv, longest first (seconds, name, kind, start, end, 1 min load average at the start).
 # Each job log also has a "### start" and an "### end" line. With JOBS > 1 the sim jobs start longest first by the last run's timings.tsv
 # (TIMINGS=file names another one, sims it does not list start first in the listed order), without one in the listed order.
@@ -110,6 +128,21 @@ MUT=${MUT:-0}; RC_RUN=0
 [ "$TIER" = rc ] && { TIER=all; MUT=1; RC_RUN=1; }   # TIER=rc: the release candidate kit run = TIER=all MUT=1 (every mutation job too)
 case "$TIER" in unit|sim|all) ;; changed) git rev-parse --verify -q "${BASE:-}^{commit}" > /dev/null || { echo "TIER=changed needs BASE=<rev>"; echo "RESULT: RED (no BASE)"; exit 1; };;
   *) echo "TIER=$TIER: unit, sim, changed, all or rc"; echo "RESULT: RED (bad TIER)"; exit 1;; esac
+# A PLUGDIR from the caller is compared with the lock here, before anything is built: a stale or half filled folder used to cost a whole
+# queued run (late RED plug jobs, or GREEN on bytes the lock does not pin). A folder that matches seeds the shared cache.
+RT_MOD_CACHE=$RT_CACHE_DIR; [ "$RT_CACHE" = off ] && RT_MOD_CACHE=
+if [ -n "${PLUGDIR:-}" ]; then
+  [ -d "$PLUGDIR" ] || { echo "PLUGDIR $PLUGDIR is not a folder. Unset PLUGDIR to take the pinned set from the shared cache"; echo "RESULT: RED (no PLUGDIR folder)"; exit 1; }
+  if pc=$(rt_modules_check engines/external.py "$PLUGDIR" 2>&1); then
+    echo "PLUGDIR $PLUGDIR: $(echo "$pc" | tail -1)"; rt_modules_seed engines/external.py "$RT_MOD_CACHE" engines/external.lock.json "$PLUGDIR"
+  elif [ "${PLUGDIR_UNPINNED:-}" = 1 ] && [ "$RC_RUN" != 1 ]; then
+    echo "PLUGDIR $PLUGDIR DIFFERS FROM THE LOCK in $(echo "$pc" | grep -c 'FAILED') files, PLUGDIR_UNPINNED=1: the run goes on with unpinned modules"; echo "$pc" | head -5
+  else
+    echo "$pc" | head -12
+    echo "PLUGDIR $PLUGDIR does not match engines/external.lock.json. Unset PLUGDIR to take the pinned set from the shared cache, or set PLUGDIR_UNPINNED=1 for a rebuilt module (not with TIER=rc)"
+    echo "RESULT: RED (PLUGDIR differs from the lock)"; exit 1
+  fi
+fi
 # only a full run (all, rc) replaces timings.tsv, every partial tier keeps it (the full run's longest first order) and writes timings.<tier>.tsv
 [ "$TIER" != all ] && [ -f "$L/timings.tsv" ] && cp "$L/timings.tsv" "$T/keep_timings.tsv"
 [ "$TIER" = all ] && [ -f "$L/timings.tsv" ] && cp "$L/timings.tsv" "$T/prev_full_timings.tsv"
@@ -134,6 +167,17 @@ DO_SMOKE=1; DO_SMOKE_ALL=1; DO_PLUGS=1; DO_MODS=1; DO_MK_PLAIN=1; DO_MK_EXT=1; D
 # variants at a time and every make -j below, and ORCH_JOBS=W with ORCH_JOBS_HELD=1 goes to every child, so a sim's own make or a
 # nested jobs.sh takes no tokens of its own. JOBS and UNIT_JOBS still win. A caller that wraps this script in its own `orch-jobs.sh run`
 # sets ORCH_JOBS_HELD=1 too (the grant is then used as is).
+if [ "$RT_LANE_ON" = 1 ]; then
+  # Lanes (USER DECISION 2026-12-07, rt_lane.sh): no whole run ticket and no whole run job tokens. Every job (a sim job, the unit job batch,
+  # a smoke variant, one unit compile, build_plugs, a make) waits for its own heavy-slot lane (class lane, 1 core unless it needs more) and
+  # gives it back when it ends. W is the most jobs at a time (RT_JOBS_WANT, default 6), heavy-slot decides when each one starts.
+  W=${RT_JOBS_WANT:-6}; case $W in ''|*[!0-9]*|0) W=6;; esac
+  export ORCH_JOBS=1 ORCH_JOBS_HELD=1   # anything of the run outside a lane (setup, the module fetch) is width 1, a lane exports its own cores
+  JOBS_FIXED=1; JOBS=${JOBS:-$W}
+  echo "tier $TIER, $JOBS parallel sim jobs"
+  echo "job lanes: up to $JOBS jobs at a time, each on its own heavy-slot lane (1 core, smoke ${RT_SMOKE_CORES:-2}, build_plugs ${RT_PLUGS_CORES:-2}, make ${RT_MAKE_CORES:-4}) given back when the job ends, owner $RT_LANE_OWNER, load $(load1)"
+else
+echo "job lanes off: $RT_LANE_WHY"
 JW=$(sh "$HERE/jobs.sh" n "${RT_JOBS_WANT:-6}")
 # The holder writes the grant once, then re-asks `orch-jobs.sh grow` every 60 s (up to RT_JOBS_WANT, idle cores and free tokens permitting, never
 # while another task waits for tokens) and rewrites $T/grant when it grew. The sim pool re-reads the file, so a run that started at width 2 on a
@@ -151,6 +195,7 @@ JOBS=${JOBS:-$W}
 echo "tier $TIER, $JOBS parallel sim jobs"
 echo "job width $W (wanted $JW, ORCH_JOBS before the run ${ORCH_JOBS_IN:-unset}, grant wait $(secs "$gw" "$(now)") s, load $(load1))$(grep -h 'orch-jobs:' "$T/grant.log" 2> /dev/null | sed 's/^/, /' | tr -d '\n')"
 
+fi
 phase_end setup
 # The serial prefix runs side by side: the unit test compiles start in the background here, beside the smoke variants, the plugin build and
 # the module fetch, and are waited for before the sim jobs start (their output is printed then, in order). The firmware name checks are queued
@@ -188,9 +233,9 @@ run_once() {  # command timeout_s: the job in a subshell with a watchdog, rc 124
   ( eval "$1" ) & p=$!
   if [ "$2" -gt 0 ]; then ( sleep "$2"; : > "$hang"; kill_tree "$p" ) > /dev/null 2>&1 < /dev/null & w=$!; fi
   wait "$p"; rc=$?
-  if [ -e "$hang" ]; then wait "$w" 2> /dev/null; rm -f "$hang"; return 124; fi   # the watchdog fired: let it finish killing the job's children (they hold the log open)
+  if [ -e "$hang" ]; then wait "$w" 2> /dev/null; rm -f "$hang"; rt_lock_reap_dead "$T/make.lock"; return 124; fi   # the watchdog fired: let it finish killing the job's children (they hold the log open), free the make lock if the killed job held it
   if [ -n "${w:-}" ]; then kill_tree "$w"; wait "$w" 2> /dev/null; fi
-  if [ -e "$hang" ]; then rm -f "$hang"; return 124; fi
+  if [ -e "$hang" ]; then rm -f "$hang"; rt_lock_reap_dead "$T/make.lock"; return 124; fi
   return $rc
 }
 job_run() {  # name tier command logfile
@@ -219,6 +264,12 @@ job() {
   fi
 }
 run_unit() { local n=${UQ[$ui]}; ui=$((ui+1)); job_run "$n" "${SQ_TIER[$n]}" "${SQ_CMD[$n]}" > "${SQ_FILE[$n]}" 2>&1 < /dev/null; }
+lane_job() {  # name: one queued sim job on its own lane (lanes off: the job as before), run as a background job of run_queue
+  local n=$1 rc; lane_get 1 "$n"
+  [ -z "${LANE_FILE:-}" ] || { echo "### lane $LANE_CORES core(s)"; export ORCH_JOBS=$LANE_CORES RT_IN_LANE=1; }
+  job_run "$n" "${SQ_TIER[$n]}" "${SQ_CMD[$n]}"; rc=$?
+  lane_put; return $rc
+}
 run_queue() {  # the queued jobs, sims longest first by the last timings.tsv
   local order=() n; ui=0
   if [ -s "$T/prev_timings.tsv" ] && [ "${#SQ[@]}" -gt 0 ]; then
@@ -228,13 +279,20 @@ run_queue() {  # the queued jobs, sims longest first by the last timings.tsv
   else
     order=(${SQ[@]+"${SQ[@]}"}); [ "${#order[@]}" -eq 0 ] || echo "sim job order: listed (no timings.tsv from an earlier run)"
   fi
+  # lanes: the unit jobs run as one batch on one lane (a background job like a sim), not in this shell between sims
+  if [ "$RT_LANE_ON" = 1 ] && [ "${#UQ[@]}" -gt 0 ]; then
+    # inside the batch RT_LANE_ON=0: a unit job (run_tests_make_lock_test, the shim tests) must not take lanes of its own
+    ( lane_get 1 unit_jobs; [ -z "${LANE_FILE:-}" ] || export ORCH_JOBS=$LANE_CORES RT_IN_LANE=1; export RT_LANE_ON=0
+      while [ "$ui" -lt "${#UQ[@]}" ]; do run_unit; done; lane_put ) &
+    ui=${#UQ[@]}
+  fi
   for n in ${order[@]+"${order[@]}"}; do
     while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do
       if [ -z "$JOBS_FIXED" ]; then g=$(cat "$T/grant" 2> /dev/null); case ${g:-x} in *[!0-9]*|''|0) ;; *) [ "$g" -le "$JOBS" ] || { echo "job width grew $JOBS -> $g"; JOBS=$g; } ;; esac; fi
       [ "$(jobs -rp | wc -l)" -lt "$JOBS" ] && break
       if [ "$ui" -lt "${#UQ[@]}" ]; then run_unit; else wait -n 2> /dev/null || sleep 0.2; fi
     done
-    job_run "$n" "${SQ_TIER[$n]}" "${SQ_CMD[$n]}" > "${SQ_FILE[$n]}" 2>&1 < /dev/null &
+    lane_job "$n" > "${SQ_FILE[$n]}" 2>&1 < /dev/null &
   done
   while [ "$ui" -lt "${#UQ[@]}" ]; do run_unit; done
 }
@@ -250,8 +308,14 @@ define_jobs() {
  job package_zip_test unit 'bash synth-open/tools/package_zip_test.sh | tail -1 | grep -q PASS$'
  job tail_pad_test unit 'python3 -I synth-open/tools/tail_pad_test.py | tail -1'
  job check_static_init_test unit 'python3 -I synth-open/tools/check_static_init_test.py | tail -1'
+ covers 'run_tests_make_lock_test' 'synth-open/tools/rt_make_lock.sh' 'synth-open/tools/run_tests_make_lock_test.sh'
+ job run_tests_make_lock_test unit 'o=$(bash synth-open/tools/run_tests_make_lock_test.sh 2>&1); echo "$o" | tail -12; echo "$o" | tail -1 | grep -q "PASS$"'
+ covers 'run_tests_modules_test' 'synth-open/tools/rt_modules.sh' 'synth-open/tools/run_tests_modules_test.sh'
+ job run_tests_modules_test unit 'o=$(bash synth-open/tools/run_tests_modules_test.sh 2>&1); echo "$o" | tail -12; echo "$o" | tail -1 | grep -q "PASS$"'
  job run_tests_timeout_test unit 'o=$(bash synth-open/tools/run_tests_timeout_test.sh 2>&1); echo "$o" | tail -12; echo "$o" | tail -1 | grep -q "PASS$"'
  job jobs_hold_test unit 'o=$(bash synth-open/tools/jobs_hold_test.sh 2>&1); echo "$o" | tail -12; echo "$o" | tail -1 | grep -q "PASS$"'
+ covers 'rt_lane_test' 'synth-open/tools/rt_lane.sh' 'synth-open/tools/rt_lane_test.sh'
+ job rt_lane_test unit 'o=$(bash synth-open/tools/rt_lane_test.sh 2>&1); echo "$o" | tail -12; echo "$o" | tail -1 | grep -q "PASS$"'
  job icons_inflate_test unit 'bash synth-open/tools/icons_inflate_test.sh | tail -1'
  job font_inflate_test unit 'bash synth-open/tools/font_inflate_test.sh | tail -1'
  job logo_inflate_test unit 'bash synth-open/tools/logo_inflate_test.sh | tail -1'
@@ -364,6 +428,8 @@ define_jobs() {
  covers 'fx34_*|fx_columns_sim' 'core/source/fx34.*' 'core/source/mtRoll.h'
  covers 'fx34_ui_sim' 'core/libs/NewDisplay/horizontalTracker.cpp' 'core/libs/NewDisplay/horizotnalTrackerControl.h' 'synth-open/tools/ui_shot/goldens/fx34/*'
  job fx34_play_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/fx34_play_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
+ # with the 4 FX project switch off a project plays bit for bit what 4bbfbed3 played (host sim, its own base ui_shot built in a temporary worktree)
+ job fx34_off_bitexact sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/fx34_off_bitexact.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
  covers 'patch_slots_sim' 'core/synth/*' 'synth-open/open_*' 'core/source/seqPatchRoll.h' 'core/interface/instrumentEditor/SynthEditor_slotdelete.inc'
  job patch_slots_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/patch_slots_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
  # synth automation on the part's Pan, Gain and sends (ModKind kPart): the slot output reaches the engine's kAuto source, Off and a project load clear it
@@ -382,9 +448,9 @@ define_jobs() {
  job engines_para_check sim 'bash synth-open/tools/engines_para_check.sh "$PLUGDIR" "$out/engines-para"; erc=$?; [ "$erc" -eq 2 ] && exit 0; exit "$erc"'
  # every synth .plg of the pinned emu card through the firmware path on the bridge build, run by run against poly-engines emu_render.py
  # (ui_shot/bridge_check.sh --quick, emu parity T7, it replaced twin_render_check). Without a poly-engines checkout (ENG, default
- # ~/prj/poly-engines) or a pinned emu card (CARD, default ~/prj/poly/build/emu/current/card) the leg says SKIP and why, rc 0
+ # ~/prj/poly-engines) or a pinned emu card (CARD, default the 2.0 card ~/prj/poly/build/emu/card-200) the leg says SKIP and why, rc 0
  covers 'septfx_sim|fx34_compat_sim|wave_label_sim|bridge_check|microtune_chip_sim|microtune_scl_chip_sim|synth_part_arm|engines_para_check|imx_plug_test|plug_guest_test|plus_ttype_vel_sim*' 'Makefile'
- bc_eng=${ENG:-$HOME/prj/poly-engines}; bc_card=${CARD:-$HOME/prj/poly/build/emu/current/card}
+ bc_eng=${ENG:-$HOME/prj/poly-engines}; bc_card=${CARD:-$HOME/prj/poly/build/emu/card-200}   # a 2.0 card: build/emu/current follows the 2.1 line
  if [ ! -f "$bc_eng/tools/emu_render.py" ]; then job bridge_check sim 'echo "bridge_check: SKIP (no poly-engines checkout with tools/emu_render.py at $bc_eng, set ENG)"'
  elif ! ls "$bc_card"/Plugins/Synth/*.plg >/dev/null 2>&1; then job bridge_check sim 'echo "bridge_check: SKIP (no pinned emu card with Plugins/Synth/*.plg at $bc_card, set CARD or run poly-devtools tools/mirror/emu-release.sh build)"'
  else job bridge_check sim 'ENG="$bc_eng" CARD="$bc_card" bash synth-open/tools/ui_shot/bridge_check.sh --quick "$out/bridge-check" > "$L/bridge_check.log" 2>&1; brc=$?; tail -2 "$L/bridge_check.log"; exit $brc'; fi
@@ -457,11 +523,23 @@ job microtune_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/t
 job microtune_synth_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/microtune_synth_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
 job mtscala_test unit '"$T/mtscala_test"'
 job mtscala_test_san unit '"$T/mtscala_test_san"'
+ # Prepare for Oscillator (sample editor Osc Prep): detect, resample, level match and loop points on synthetic tones, noise and the point grid
+ covers 'osc_prep_*' 'core/effector/osc_prep.*' 'core/effector/mtEffectOscPrep.*' 'synth-open/tools/osc_prep_test/*'
+ # the effect table and the effect list (built in rows, moved .ptfx rows, card rows): septfx_sim reads every row and applies the moved ones, osc_prep_sim the last built in row
+ covers 'septfx_sim|osc_prep_sim' 'core/effector/mtSampleEditorEngine.*' 'core/effector/ptfx_manager.*'
+job osc_prep_test unit 'make -s -C synth-open/tools/osc_prep_test test | tail -2; test "${PIPESTATUS[0]}" = 0'
+job osc_prep_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/osc_prep_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
 job microtune_scl_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/microtune_scl_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
 job microtune_scl_synth_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/microtune_scl_synth_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
 job microtune_scl_plus_sim sim 'bash synth-open/tools/ui_shot/microtune_scl_imx_sim.sh PLUS | tail -3; test "${PIPESTATUS[0]}" = 0'
 job microtune_scl_mini_sim sim 'bash synth-open/tools/ui_shot/microtune_scl_imx_sim.sh MINI | tail -3; test "${PIPESTATUS[0]}" = 0'
 job projset_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/projset_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
+ covers 'recjoin_cursor_sim|recjoin_kit_sim*' 'core/source/mtSequencer*' 'core/source/mtChord.*' 'core/source/mtConfig.cpp' 'core/source/mtStructs.h' 'core/interface/configEditor/*'
+# Record join (tracker-ff#4): the rule with one and several armed tracks, kits, the Config row, no approximate chord, a triad note by note
+job recjoin_cursor_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/recjoin_cursor_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
+job recjoin_kit_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/recjoin_kit_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
+# the mutant: the kit rows see a pitched engine (what the 2.0.0 RC 2 code saw on a kit), so the kit triad rows must be RED
+job recjoin_kit_sim_mutant sim 'o=$(RJK_MUTANT=1 UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/recjoin_kit_sim.sh || true); echo "$o" | tail -1; echo "$o" | tail -1 | grep -q "^RESULT: RED" && echo "$o" | grep -qF "FAIL  K PERC C E G: three tracks, no chord FX"'
 job tuning_label_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/tuning_label_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
 job tuning_label_plus_sim sim 'SCRIPT=tuning_label_sim.sh bash synth-open/tools/ui_shot/microtune_scl_imx_sim.sh PLUS | tail -3; test "${PIPESTATUS[0]}" = 0'
 job tuning_label_mini_sim sim 'SCRIPT=tuning_label_sim.sh bash synth-open/tools/ui_shot/microtune_scl_imx_sim.sh MINI | tail -3; test "${PIPESTATUS[0]}" = 0'
@@ -511,6 +589,10 @@ job microtune_scl_chip_sim sim 'PLG_DIR="$PLUGDIR" bash synth-open/tools/ui_shot
  # the Synth play page on the real UI, router, shim and engines: entry, 8 voices, sustain, CC 123, bend range, exit, transport gate, the stop confirm, settings
  job synth_rec_test unit '"$T/synth_rec_test"'
  job synth_rec_test_san unit '"$T/synth_rec_test_san"'
+ # every screen and Config group opened stopped and while a pattern plays, F1-F8 on each (null reads: Sample Editor first opened behind the stop-the-pattern popup, Config rows without a description)
+ job screens_play_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/screens_play_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
+# regression checks of two ui_shot problems and the synth patch editor bounds (SampleLoad listing, an unopenable folder, the FT812 context leak, enum list out of memory, bad param and macro ids): exit code = failed checks, 99 = no ui_shot
+ job regress_crashes sim 'bash synth-open/tools/ui_shot/regress_crashes.sh "$wt/build/ui-shot/ui_shot" | tail -9; test "${PIPESTATUS[0]}" = 0'
  job synth_play_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/synth_play_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
  # the voice line shows the degree names of an active tuning (the pattern editor's helper), RED on the 12-TET formatter, on the original, Tracker+ and Mini simulators
  job synthplay_tuning_names_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/synthplay_tuning_names_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
@@ -596,6 +678,8 @@ job capture_sim_mut_stoprep sim 'o=$(CAP_MUTANT=stoprep CAP_SKIP16=1 UI_SHOT_BIN
  covers 'mixer_inputs_test' 'core/libs/Audio/mixer.*' 'core/libs/Audio/AudioStream.*' 'core/libs/Audio/dspApplyGain.*'
  covers 'm8_modes_sim*' 'synth-open/tools/ui_shot/m8_modes_check.py' 'core/AudioEngine/mtAudioUpdateHandle.cpp' 'core/AudioEngine/mtAudioNoteOnHandle.cpp' 'core/AudioEngine/mtAudioSequencer.cpp' 'core/libs/Audio/play_memory*' 'core/interface/samplePlayback/*' 'core/interface/sampleImporter/*' 'core/interface/instrumentEditor/*' 'core/FileManager/fileManagerSamples.cpp' 'core/FileManager/fileManagerInstrument.cpp' 'core/source/mtStructs.h'
  covers 'part_auto_sim|plus_autoparam_sweep|mini_autoparam_sweep|plus_auto_xcompat|mini_auto_xcompat' 'core/synth/*' 'synth-open/open_*' 'synth-open/tools/auto_xcompat_test.cpp'
+ covers 'screens_play_sim' 'core/interface/*' 'core/libs/NewDisplay/*' 'core/libs/FT812/*' 'synth-open/tools/ui_shot/screens_play_sim.sh'
+ covers 'regress_crashes' 'core/FileManager/*' 'core/interface/sampleImporter/*' 'core/interface/instrumentEditor/*' 'core/libs/FT812/*' 'synth-open/tools/ui_shot/host_fault.cpp' 'synth-open/tools/ui_shot/host_poke.cpp' 'synth-open/tools/ui_shot/regress_crashes.sh'
  covers 'ext_tenants_sim' 'synth-open/ext_*' 'synth-open/modit/*'
  covers 'projset_sim|tuning_label_*' 'core/interface/configEditor/*' 'synth-open/open_cold.cpp' 'core/source/stereoPairs.h' 'core/source/mtTuning.h' 'core/source/mtTuneScale.*'
  covers 'plus_otedit_stereo|mini_otedit_stereo' 'core/interface/sampleEditor/*' 'synth-open/ot/*'
@@ -632,18 +716,20 @@ HARNESS_GLOBS="synth-open/tools/ui_shot/ui_shot_main.cpp synth-open/tools/ui_sho
   synth-open/tools/ui_shot/Makefile synth-open/tools/ui_shot/bridge_env.sh synth-open/tools/ui_shot/ui_shot.sh synth-open/tools/ui_shot/png_*.py synth-open/tools/ui_shot/imx_stub/*"
 # ui_shot scripts that no job of this file runs (checked by hand, flows, devtools or the smoke scripts): a change to one selects the smoke set and a
 # line naming it, it no longer forces the full suite. A new script not listed here still falls back (wire it with a job or add it here)
-UNRUN_SCRIPTS="mutant_check chance_fx_sim chord_capture_sim duck_sim export_bpm_sim ext_imx_rows ext_inert follow_chord_sim fw_engine_mismatch_sim fx34_off_bitexact groove_sim
+UNRUN_SCRIPTS="mutant_check chance_fx_sim chord_capture_sim duck_sim export_bpm_sim ext_imx_rows ext_inert follow_chord_sim fw_engine_mismatch_sim groove_sim
   idea_gen_sim imx_midi_mpe_sim imx_store_sim insert_defer_sim master_fx_sim midi_in_latency_sim model_rest_sim morph_sim mtff_sim parts_polymeter_sim parts_sim
   perf_hole_repro plug_tempo_sim plus_duck_ab plus_duck_synth_ab plus_flows plus_fx4_sim plus_mtff_sim plus_plug_ab plus_remote_sim polymeter_sim power_off_repro
-  projset_sim recjoin_cursor_sim regress_crashes seed_sim sidecar_path_sim skipback_sim snap_fx_sim stereo_edit_sim stereo_fx_sweep stereo_io_sim stereo_sends_sim
+  projset_sim seed_sim sidecar_path_sim skipback_sim snap_fx_sim stereo_edit_sim stereo_fx_sweep stereo_io_sim stereo_sends_sim
   strum_depth_render_check synth_noteoff_check synth_order_sim ui_niceties_sim ui_remote_sim vary_sim workspace_backup_sim"
 # paths no host sim can run, each with its own owner instead of the full suite fallback: @gate = the native and boot gate files and the fault_restart tools (the
 # gate itself is their check), @og = the MK66 platform sources (only make original-release compiles them), @flow = a ui_shot .flow file (plus_flows.sh runs it by
-# hand), @ui = the UI default owner for a core/interface file no covers line names (the UI sims in UI_DEFAULT_JOBS, plus both smokes through imx)
+# hand), @ui = the UI default owner for a core/interface file no covers line names, the broad screens_play_sim line (UI_BROAD_JOBS) not counted (the UI sims in UI_DEFAULT_JOBS, plus both smokes through imx)
 GATE_GLOBS="synth-open/tools/native_gate* synth-open/tools/boot_gate* synth-open/tools/fault_restart/*"
 OG_GLOBS="platforms/mk66/*"
 FLOW_GLOBS="synth-open/tools/ui_shot/flows/*.flow"
 UI_DEFAULT_JOBS="perform_pages_sim synth_play_sim fx34_ui_sim projset_sim plug_parity_sim plug_parity_ui_* plug_nna_page_*"
+# jobs whose covers line spans every core/interface file (screens_play_sim renders all pages): they run on any core/interface change but never replace the @ui default owner
+UI_BROAD_JOBS="screens_play_sim"
 # Tracker+-only code (USER DECISION 2026-12-01): plus_smoke is selected in TIER=changed only when the diff touches one of these. The Mini and the OG never
 # run Plus-gated code. Files: the Plus linker and build files, the Plus sim tools, and any core/ or platforms/imx/ file that names the product in an ifdef
 # (TRACKER_MINI: the else side of #ifdef and the body of #ifndef are Tracker+ only, PLUS_SYNTH_HARNESS) and the ui_shot harness files with UISHOT_PLUS code. TIER=all and TIER=rc always run plus_smoke
@@ -733,7 +819,8 @@ plan_changed() {
       hk=$(hook_owners 2> "$T/hook_hdrs"); HOOK_HDRS=$(cat "$T/hook_hdrs")
       if [ -n "${hk// /}" ]; then owners="$owners $hk"; say "  $p: hooks of ${HOOK_HDRS}-> ${hk}"; else owners="$owners @harness"; say "  $p: the diff names no header a job owns, every ui_shot sim runs (minus the mutation jobs)"; fi
     fi
-    [[ $p == core/interface/* ]] && [ -z "${owners// /}" ] && [ -z "$fb" ] && owners="@ui"   # the UI default owner: no covers line names this file
+    # the UI default owner: no covers line names this file, a broad owner (UI_BROAD_JOBS, screens_play_sim covers all of core/interface/*) does not count as naming it, @ui is added beside it
+    if [[ $p == core/interface/* ]] && [ -z "$fb" ]; then named=" $owners "; for bj in $UI_BROAD_JOBS; do named=${named// $bj / }; done; [ -z "${named// /}" ] && owners="$owners @ui"; fi
     owners=$(printf '%s\n' $owners | sort -u | tr '\n' ' '); owners=${owners# }; [ -n "${owners// /}" ] || owners=""
     for o in $owners; do case $o in @smoke) allsmoke=1; plug=1;; @build_plugs) plug=1;; @harness) harness=1; hb=$p;; @unrun) unrun+=("$p");; @gate) gate+=("$p");; @og) og+=("$p");; @flow) flow+=("$p");; @ui) uidef="${uidef:-$p}";; *) [ "${PJ_TIER[$o]:-}" = sim ] && [ -z "${SEL[$o]:-}" ] && SEL[$o]="$p";; esac; done
     if [ -n "$fb" ]; then fbr+=("$p: $fb"); say "  $p -> FALLBACK ($fb)${owners:+, would select: $(echo $owners | cut -d' ' -f1-3)}"
@@ -878,7 +965,8 @@ ucc features_test_san -g -fsanitize=address,undefined -fno-sanitize-recover=all 
 SB=(-std=c++20 -O1 -Wall -Wextra -DFEATURE_EXT_HOOKS -DSKIPBACK_TEST -I core/source synth-open/tools/skipback_test.cpp core/source/skipback.cpp)
 ucc skipback_test "${SB[@]}"
 ucc skipback_test_san -g -fsanitize=address,undefined -fno-sanitize-recover=all "${SB[@]}"
-ls "$T"/ucc/*.sh | xargs -P "$UJ" -n 1 bash
+if [ "$RT_LANE_ON" = 1 ]; then ls "$T"/ucc/*.sh | xargs -P "$UJ" -n 1 bash "$HERE/rt_lane.sh" exec 1 unit_compile bash   # one lane per compile
+else ls "$T"/ucc/*.sh | xargs -P "$UJ" -n 1 bash; fi
 phase_end unit_builds
 } > "$T/units.out" 2>&1 < /dev/null &
 units_pid=$!
@@ -899,7 +987,7 @@ for v in "${smv[@]}"; do
   esac
   while [ "$(for p in ${smp[@]+"${smp[@]}"}; do kill -0 "$p" 2> /dev/null && echo; done | wc -l)" -ge "$W" ]; do sleep 0.2; done
   ( echo "$hdr"; phase "$sv" smoke
-    env $e sh synth-open/tools/run_smoke.sh "$s"; echo "### rc=$?"; phase_end "$sv" ) > "$T/smoke.$i.log" 2>&1 < /dev/null &
+    lane_run "${RT_SMOKE_CORES:-2}" "$sv" env $e sh synth-open/tools/run_smoke.sh "$s"; echo "### rc=$?"; phase_end "$sv" ) > "$T/smoke.$i.log" 2>&1 < /dev/null &
   smp+=($!)
 done
 wait "${smp[@]}"
@@ -914,19 +1002,19 @@ if [ -z "${NO_BUILD_PLUGS:-}" ] && [ "$DO_PLUGS" != 0 ]; then
     echo "build_plugs: $PY has no unicorn module (set PY)"; bprc=1
   else
     phase build_plugs build+run
-    (bash synth-open/plug/build_plugs.sh "$out/plugins") > "$L/build_plugs.log" 2>&1; bprc=$?
+    (lane_run "${RT_PLUGS_CORES:-2}" build_plugs bash synth-open/plug/build_plugs.sh "$out/plugins") > "$L/build_plugs.log" 2>&1; bprc=$?
     phase_end build_plugs
   fi
   echo "build_plugs rc=$bprc"
   [ "$bprc" -eq 0 ] || { echo "build_plugs FAILED"; bad=$((bad+1)); }
 fi
 
-# the shipped plugins the index and logo tests read: $PLUGDIR, else the pinned modules (engines/external.lock.json) from the local module
-# builds (build_plugs.sh builds only the SDK examples since the five repository split)
+# the shipped plugins the index and logo tests read: $PLUGDIR, else the pinned modules (engines/external.lock.json) from the shared cache,
+# the local module builds or the release assets, in that order (rt_modules.sh, build_plugs.sh builds only the SDK examples)
 if [ -z "${PLUGDIR:-}" ] && [ "$DO_MODS" != 0 ]; then
-  PLUGDIR=$out/modules; PLUGDIR_SET=1; rm -rf "$PLUGDIR"; phase fetch_modules setup
-  python3 -I engines/external.py fetch "$PLUGDIR" --from-local > "$L/fetch_modules.log" 2>&1 ||
-    { echo "fetch of the pinned modules FAILED (set PLUGDIR), see $L/fetch_modules.log"; bad=$((bad+1)); }
+  PLUGDIR=$out/modules; PLUGDIR_SET=1; phase fetch_modules setup
+  rt_modules_resolve engines/external.py "$RT_MOD_CACHE" engines/external.lock.json "$PLUGDIR" "$L/fetch_modules.log" ||
+    { echo "the pinned modules are NOT AVAILABLE (cache, local builds, release assets), see $L/fetch_modules.log"; bad=$((bad+1)); }
   phase_end fetch_modules
 fi
 echo "plugins for the index and logo tests: ${PLUGDIR:-none (unit tier)}"
@@ -937,15 +1025,8 @@ echo "plugins for the index and logo tests: ${PLUGDIR:-none (unit tier)}"
 # starts itself are serialised by a make lock (a PATH shim), so two sims never build one OUT dir at once. JOBS=1 is the old sequential run.
 mkdir -p "$L/jobs" "$T/bin"; nj=0
 REAL_MAKE=$(command -v make)
-cat > "$T/bin/make" <<MK
-#!/usr/bin/env bash
-# run_tests make lock: one ui_shot build at a time across parallel sims (a recursive make of the holder passes through)
-[ -n "\${RT_MAKE_HELD:-}" ] && exec "$REAL_MAKE" "\$@"
-until mkdir "$T/make.lock" 2> /dev/null; do sleep 0.2; done
-RT_MAKE_HELD=1 "$REAL_MAKE" "\$@"; rc=\$?
-rmdir "$T/make.lock"; exit \$rc
-MK
-chmod +x "$T/bin/make"; export PATH="$T/bin:$PATH"
+rt_write_make_shim "$T/bin/make" "$REAL_MAKE" "$T/make.lock"
+export PATH="$T/bin:$PATH"
 exec 3>&1
 {
  # sim tier: every ui_shot flavour the run_tests sims share is built once here, before any sim starts. A sim of the plain flavour gets
@@ -1011,7 +1092,11 @@ TSV=$L/timings.tsv; [ "$TIER" = all ] || TSV=$L/timings.$TIER.tsv   # a partial 
     # a full run without the mutation jobs keeps their rows of the last full run (the longest first order of the next RC run needs them)
     [ "$TIER:${#MUT_SKIPPED[@]}" = all:0 ] || [ ! -s "$T/prev_full_timings.tsv" ] || for m in "${MUT_SKIPPED[@]}"; do awk -F'\t' -v n="job:$m" '$2 == n' "$T/prev_full_timings.tsv"; done
   } | sort -t "$(printf '\t')" -k1,1 -g -r; } > "$TSV"
+if [ "$RT_LANE_ON" = 1 ]; then
+  echo "job lanes at the end: $(awk -F'\t' '{ n++; w += $3; if ($3 > m) { m = $3; k = $1 } if ($4 != 0) f++ } END { printf "%d lanes, %.0f s waited in all, longest wait %.0f s (%s), %d without a lane", n, w, m, k, f }' "$T/lanes/lanes.tsv" 2> /dev/null)"
+else
 echo "job width at the end: $(cat "$T/grant" 2> /dev/null) (started at $W, pool $JOBS$([ -z "$JOBS_FIXED" ] || echo ", fixed by JOBS"))$(grep -h '^grow to' "$T/grant.log" 2> /dev/null | sed 's/^/, /' | tr -d '\n')"
+fi
 echo "timings: $TSV (longest: $(sed -n 2,6p "$TSV" | awk -F'\t' '{printf "%s %ss, ", $2, $1}'))"
 nhang=$(grep -c '^### HANG .* RED$' "$L/plug_tests.log" 2> /dev/null); flaky=$(grep -h '^### FLAKY ' "$L/plug_tests.log" 2> /dev/null | awk '{print $3}' | tr '\n' ' ')
 [ "$nhang" -eq 0 ] || echo "HANG jobs (killed twice by the job timeout): $(grep -h '^### HANG .* RED$' "$L/plug_tests.log" | awk '{print $3}' | tr '\n' ' ')"

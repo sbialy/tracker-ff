@@ -767,6 +767,7 @@ class playerEngine
     void handleInitNoteOnEnvelope(uint8_t n);
     void handleInitNoteOnAmpEnvelope();
     void handleInitNoteOnAllEnvelopes(); // wywolywany w note on
+    void killScanPositionEnvelope();     // an Oscillator Scan note restarts the Position envelope from its start
     void handleNoteOnFilter();
     void handleNoteOnGain();
     void handleNoteOnPanning();

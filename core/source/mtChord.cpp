@@ -53,7 +53,7 @@ static_assert([] {
     return true;
 }(), "chordShortName: 3 characters each");
 
-ChordMatch chordMatch(const uint8_t* notes, uint8_t n, uint8_t maxCost)
+static ChordMatch chordFind(const uint8_t* notes, uint8_t n, uint8_t maxCost, bool exactOnly)
 {
     ChordMatch r = { 0, 0, 0, 0 };
     if (n == 0)
@@ -95,6 +95,10 @@ ChordMatch chordMatch(const uint8_t* notes, uint8_t n, uint8_t maxCost)
             }
         }
     }
+    if (exactOnly)
+    {
+        return r;
+    }
     // 2. folded to one octave above the bass, the nearest entry by a weighted distance. Ties go to the lower index (root position
     // before the inversions), except that an exact pitch class match wins its tie.
     uint8_t best = 255, bi = 0;
@@ -128,6 +132,16 @@ ChordMatch chordMatch(const uint8_t* notes, uint8_t n, uint8_t maxCost)
         r.found = 1;
     }
     return r;
+}
+
+ChordMatch chordMatch(const uint8_t* notes, uint8_t n, uint8_t maxCost)
+{
+    return chordFind(notes, n, maxCost, false);
+}
+
+ChordMatch chordExact(const uint8_t* notes, uint8_t n)
+{
+    return chordFind(notes, n, 0, true);
 }
 
 void chordName(char* buf, int len, uint8_t idx, int bass, bool approx)

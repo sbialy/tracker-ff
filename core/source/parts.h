@@ -47,8 +47,10 @@ int songLength();              // Parts from 0 to the end of the song
 
 // Sequencer, audio interrupt, at the end of a pass in song mode while playing(). swap: the buffer holds the next Part, swap it in
 // now (Sequencer::switchToPartImage). Returns false when the song ended here: with swap false the last Part ended and the sequencer
-// stops, with swap true the song loops (the flag of Part 0) and goes on from Part 0. exporting: Song export, never loops
-bool onPassEnd(bool& swap, bool exporting);
+// stops, with swap true the song loops (the flag of Part 0) and goes on from Part 0. exporting: Song export, never loops.
+// loopPart: Loop Part (songMode 0), called only with a queued Part: it takes over at this pass end whatever the repeats and keeps
+// looping, the result is always true
+bool onPassEnd(bool& swap, bool exporting, bool loopPart);
 // Sequencer, audio interrupt: a stock pattern switch replaced the image (a pattern change while the Part played)
 void imageReplaced();
 

@@ -9,7 +9,7 @@ cleanup() { git -C "$ROOT" worktree remove --force "$WT" > /dev/null 2>&1; rm -r
 trap cleanup EXIT
 git -C "$ROOT" worktree add -q --detach "$WT" HEAD || { echo "FAIL worktree"; exit 1; }
 git -C "$WT" config user.email t@t; git -C "$WT" config user.name t
-cp "$ROOT/synth-open/tools/run_tests.sh" "$WT/synth-open/tools/run_tests.sh"   # the script under test, committed or not
+for f in run_tests.sh rt_lane.sh rt_make_lock.sh; do cp "$ROOT/synth-open/tools/$f" "$WT/synth-open/tools/$f"; done   # the script under test and what it sources, committed or not
 git -C "$WT" commit -qam "script under test" 2> /dev/null; true
 fails=0; n=0
 # row NAME PATH WANT_REGEX [NOT_REGEX]: touch PATH (append a comment line, or create it), commit, plan; the selection must match WANT and not NOT
@@ -36,6 +36,7 @@ row tuning-degree      core/libs/NewDisplay/trackerControl.h            'tuning_
 row og-mk66            platforms/mk66/source/BatteryImpl.cpp            'NO JOB RUNS platforms/mk66/source/BatteryImpl.cpp: MK66' "$NOFB|plus_smoke <-|mini_smoke <-"
 row flow-file          synth-open/tools/ui_shot/flows/mini_only_4fx.flow 'NO JOB RUNS .*mini_only_4fx.flow'                     "$NOFB"
 row ui-default         core/interface/core/interfaceFxDescZData.h       'fx34_ui_sim <- UI default owner'              "$NOFB|plus_smoke <-"
+row ui-default-screens core/interface/core/interfaceFxDescZData.h       'screens_play_sim <- '                                "$NOFB|plus_smoke <-"   # the broad screens_play_sim line selects it beside the @ui default owner
 row ui-default-mini    core/interface/core/interfaceFxDescZData.h       'mini_smoke <- core/ or IMX'                         "$NOFB|plus_smoke <-"
 row plus-not-selected  core/interface/core/interfaceFxDescZData.h       'plus_smoke not selected: no Tracker\+-only path'
 row plus-ifdef         core/interface/core/interfacePopups.cpp          'plus_smoke <- Tracker\+-only code changed'          "$NOFB"

@@ -505,12 +505,12 @@ bool start(int from, bool loop)
     List& l = list();
     if (from < 0 || from >= l.count || partIsEnd(l.part[from]))
     {
-        mtPopups.showInfoPopup("Nothing to play here", "add a Part or pick one that is not End");
+        mtPopups.showInfoNotice("Nothing to play here", "add a Part or pick one that is not End");
         return false;
     }
     if (sequencer.isPerformanceMode())
     {
-        mtPopups.showInfoPopup("Parts do not play", "in Performance mode");
+        mtPopups.showInfoNotice("Parts do not play", "in Performance mode");
         return false;
     }
     if (sequencer.isPlay()) sequencer.stop();
@@ -600,12 +600,12 @@ void queue(int at, bool atPassEnd)
     s_gen = s_gen + 1;
 }
 
-bool onPassEnd(bool& swap, bool exporting)
+bool onPassEnd(bool& swap, bool exporting, bool loopPart)
 {
     swap = false;
     if (!s_active) return true;
     const bool queued = s_queued >= 0;
-    if (!(queued && s_queueAtPass) && s_passLeft > 1)
+    if (!(queued && (s_queueAtPass || loopPart)) && s_passLeft > 1)
     {   // another pass of the same image: pass counters go on (Chance and the other pass FX count across repeats)
         s_passLeft = s_passLeft - 1;
         return true;
@@ -625,7 +625,7 @@ bool onPassEnd(bool& swap, bool exporting)
     if (s_queued == s_cur) s_queued = -1;
     s_nextReady = false;
     s_gen = s_gen + 1;
-    return !songEnd;
+    return loopPart || !songEnd;   // Loop Part never ends: the queued Part takes over and loops
 }
 
 void imageReplaced()

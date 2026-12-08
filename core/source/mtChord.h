@@ -15,6 +15,9 @@ struct ChordMatch
 constexpr uint8_t kChordMaxCost = 4;   // user decision 2026-11-12: approximate matches up to cost 4, shown with "~"
 
 ChordMatch chordMatch(const uint8_t* notes, uint8_t n, uint8_t maxCost = kChordMaxCost);
+// Only a chord whose notes are exactly the held notes (the first pass of chordMatch: the voicing is a table entry): never adds, drops or moves a note.
+// Record join uses it (tracker-ff#4), the approximate match could write a note the player never played. found 0 when no entry is the voicing, idx 0 is not a chord
+ChordMatch chordExact(const uint8_t* notes, uint8_t n);
 
 // The readable name of entry idx: with bass < 0 the generic one ("maj7 inv2"), else with the root and the bass ("Fmaj7/C", "C",
 // "Am/C"). approx puts a "~" in front. Always NUL terminated.

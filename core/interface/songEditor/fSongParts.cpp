@@ -239,7 +239,7 @@ bool insertParts(int at, int from, int n)
     if (l.count + n > parts::kMax) n = parts::kMax - l.count;
     if (n < 1)
     {
-        mtPopups.showInfoPopup("The Parts list is full", "255 Parts");
+        mtPopups.showInfoNotice("The Parts list is full", "255 Parts");
         return false;
     }
     if (at > l.count) at = l.count;
@@ -492,17 +492,17 @@ void fKey(uint8_t button, uint8_t state)
         {
             if (!sequencer.isStop())
             {
-                mtPopups.showInfoPopup("Stop the playback", "to bake the Parts");
+                mtPopups.showInfoNotice("Stop the playback", "to bake the Parts");
                 break;
             }
             const int b = parts::bake();
             static char line[32];
             if (b < 0)
-                mtPopups.showInfoPopup("Bake failed", parts::note());
+                mtPopups.showInfoNotice("Bake failed", parts::note());
             else
             {
                 snprintf(line, sizeof(line), "%d patterns written", b);
-                mtPopups.showInfoPopup("Parts baked to the song", line);
+                mtPopups.showInfoNotice("Parts baked to the song", line);
                 SE->partsEnterView(false);   // the playlist now holds the baked song
             }
             break;
@@ -673,18 +673,18 @@ void unlinkCursor()
 {
     if (!sequencer.isStop())
     {
-        mtPopups.showInfoPopup("Stop the playback", "to unlink a track");
+        mtPopups.showInfoNotice("Stop the playback", "to unlink a track");
         return;
     }
     const int n = parts::unlink(s_ui.sel, s_ui.cursor);
     static char line[28];
     if (n == 0)
     {
-        mtPopups.showInfoPopup("Unlink failed", parts::note());
+        mtPopups.showInfoNotice("Unlink failed", parts::note());
         return;
     }
     snprintf(line, sizeof(line), "Track %d is pattern %d", s_ui.cursor + 1, n);
-    mtPopups.showInfoPopup("Unlinked", line);
+    mtPopups.showInfoNotice("Unlinked", line);
     edited();
 }
 
@@ -704,7 +704,7 @@ void fCopy()
         snprintf(line, sizeof(line), "Part %d", s_ui.sel + 1);
     else
         snprintf(line, sizeof(line), "Parts %d-%d", s_ui.sel + 1, s_ui.sel + s_ui.copyCount);
-    mtPopups.showInfoPopup("Copied", line);
+    mtPopups.showInfoNotice("Copied", line);
 }
 
 void fInsert()
@@ -1048,7 +1048,7 @@ void cSongEditor::partsEnterView(bool on)
     if (on == partsView) return;
     if (!sequencer.isStop())
     {
-        mtPopups.showInfoPopup("Stop the playback", "to switch between Patterns and Parts");
+        mtPopups.showInfoNotice("Stop the playback", "to switch between Patterns and Parts");
         return;
     }
     uiInit();

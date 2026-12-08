@@ -72,6 +72,12 @@ void envelopeGenerator::kill()
     keyPressed = 0;
 }
 
+void envelopeGenerator::killRestart()
+{
+    kill();
+    envTemp.killOutput = 0.0f;
+}
+
 void envelopeGenerator::killToZero()
 {
     envTemp.output = 0.0f;

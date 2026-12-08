@@ -65,10 +65,10 @@ expect "join: 90 ms gaps, near the window: Strum +45" "step 2 6 note 36 instr 64
 out=$(run jlate "$JOIN; midion 60 100 120; midion 64 100 120; midion 67; $REL")
 expect "join: 120 ms gaps do not join, no Strum anywhere" "0" "$(grep -c 'fx1 47:' <<<"$out")"
 
-# 4. recompute on every joined note: C E 33 ms apart is ~maj with +17, the third note makes the mean 19 ms (+9), two quick notes more pull
+# 4. recompute on every joined note: C E 33 ms apart is no exact chord (record join takes exact chords only, E waits for the third note), the third note makes the mean 19 ms (+9), two quick notes more pull
 #    the mean under 15 ms and the Strum the group wrote is cleared (the chord stays)
 out=$(run jrecomp "$JOIN; midion 60 100 33; midion 64 100 3; step 2 6; midion 67 100 3; step 2 6; midion 71; step 2 6; $REL")
-expect "join: two notes 33 ms apart, +17" "step 2 6 note 36 instr 64 fx0 14:5 fx1 47:17" "$(sed -n 1p <<<"$out")"
+expect "join: two notes 33 ms apart: C E is no exact chord, the step is C alone and E waits (tracker-ff#4)" "step 2 6 note 36 instr 64 fx0 0:0 fx1 0:0" "$(sed -n 1p <<<"$out")"
 expect "join: the third note recomputes the mean (+9)" "step 2 6 note 36 instr 64 fx0 14:5 fx1 47:9" "$(sed -n 2p <<<"$out")"
 expect "join: the fourth note pulls the mean under 15 ms, the Strum is cleared and the chord is now maj7" "step 2 6 note 36 instr 64 fx0 14:24 fx1 0:0" "$(sed -n 3p <<<"$out")"
 expect "join: the step stays like that after the release" "step 2 6 note 36 instr 64 fx0 14:24 fx1 0:0" "$(sed -n 4p <<<"$out")"
