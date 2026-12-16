@@ -20,6 +20,8 @@ void midiUpdate();
 
 LPUART_Type g_hostLpuart5;
 extern "C" usb_device_endpoint_struct_t g_MidiEndpoints[2] = {{512}, {512}};
+// composite.c (not compiled here): the bus lost flag UsbMidiImpl::takeBusLost reads (review 2.1 R2-3). The host bus is never lost.
+extern "C" volatile uint8_t usb_bus_lost = 0U;
 
 namespace
 {
@@ -29,6 +31,7 @@ uint8_t* g_rxBuf = nullptr;
 uint32_t g_rxMax = 0;
 std::vector<uint8_t> g_inflight;
 std::deque<uint8_t> g_uartRx;
+std::vector<uint8_t> g_uartTx;   // the DIN out sink: every byte MidiUart::write gets, until "dinout" prints and clears it
 
 // the device is configured at boot on the unit (USB_DeviceMidiImplInit and SetConfigure): before the first note, as a static constructor
 struct Boot
@@ -113,10 +116,19 @@ void uishotImxDinIn(const uint8_t* m, int n)
     midiUpdate();
 }
 
-// the LPUART ring of MidiUart.cpp: receive bytes come from uishotImxDinIn, transmit bytes are dropped (a DIN out sink is not modelled)
+void uishotImxDinOutDump()
+{
+    printf("dinout");
+    for (const uint8_t b : g_uartTx) printf(" %02x", b);
+    printf("\n");
+    fflush(stdout);
+    g_uartTx.clear();
+}
+
+// the LPUART ring of MidiUart.cpp: receive bytes come from uishotImxDinIn, transmit bytes go to the DIN out sink (uishotImxDinOutDump)
 void MidiUart::init(LPUART_Type* base) { uartBase = base; }
 void MidiUart::update() {}
-void MidiUart::write(uint8_t) {}
+void MidiUart::write(uint8_t b) { g_uartTx.push_back(b); }
 uint8_t MidiUart::read()
 {
     if (g_uartRx.empty()) return 0;

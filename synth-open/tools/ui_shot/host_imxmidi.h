@@ -9,6 +9,8 @@
 void uishotImxUsbIn(const uint8_t* msg, int n);
 // the same message as DIN bytes in the UART receive ring, then midiUpdate
 void uishotImxDinIn(const uint8_t* msg, int n);
+// prints the bytes MidiUart::write got since the last call as one line "dinout 90 3c 64 ..." (hex, empty list when none) and clears the sink
+void uishotImxDinOutDump();
 // completes the USB IN transfers the driver started (the host reads the packets): "midi ..." lines for midilog, the way the OG sim logs them
 void uishotImxMidiPump();
 #endif

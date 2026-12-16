@@ -105,6 +105,10 @@ void sendProgramChange(uint8_t value, uint8_t channel, bool toSynth);
 void sendAfterTouch(uint8_t value, uint8_t channel, bool toSynth);
 void sendPolyPressure(uint8_t note, uint8_t value, uint8_t channel, bool toSynth);
 void sendPitchbend(int16_t value, int8_t channel, bool toSynth);
+// A MIDI Glide Bend ramp on a MIDI track: sendPitchbend, but the value spans +-range semitones (the RPN 0 range of the ramp on a plain
+// channel). Only MPE out reads range: it rescales the value to the member range, where the plain call means 2 semitones (R2-21)
+void sendGlideBend(int16_t value, int8_t channel, uint8_t range);
+void centerPitchbend(int8_t channel, bool toSynth); // bend 0 only on a channel that a sendPitchbend left bent (the end of the M FX)
 void sendMidiNoteOn(uint8_t note, uint8_t velo, uint8_t channel, bool toSynth);
 void sendMidiNoteOff(uint8_t note, uint8_t velo, uint8_t channel, bool toSynth);
 

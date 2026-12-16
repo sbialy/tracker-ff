@@ -1,8 +1,8 @@
-# Licence for the FF master insert plugins Console, Tube and Glue (freeware)
+# Licence for the FF master insert plugins Console, Tube, Glue and OTT (freeware)
 
 Copyright (c) 2026 sbialy. All rights reserved.
 
-This licence covers the master inserts Console, Tube and Glue, as the compiled
+This licence covers the master inserts Console, Tube, Glue and OTT, as the compiled
 files published with this licence: the `.plg` and `.plgi` plugin files that the Polyend Tracker loads (the
 "Modules"). The Modules are proprietary freeware. They are not open source. The source code of the Modules is not published and
 this licence gives no right to it.
@@ -26,8 +26,8 @@ All rights not granted here are reserved.
 
 ## Third party parts
 
-* Console, Tube and Glue contain no third party code.
-* The plugin runtime and SDK files built into all three Modules come from the public tracker-ff repository and stay under the
+* Console, Tube, Glue and OTT contain no third party code.
+* The plugin runtime and SDK files built into all four Modules come from the public tracker-ff repository and stay under the
   MIT licence, see `LICENSE-tracker-ff-MIT.txt`, which ships next to this file. This licence applies to the Modules published
   with this file.
 

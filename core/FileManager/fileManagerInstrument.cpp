@@ -7,6 +7,7 @@
 #include "fileManager.h"
 #include "fileManagerDefs.h"
 #include "fileTransfer.h"
+#include "instrMods.h"
 #include "instrumentFileValidation.h"
 #include "log.h"
 #include "mtFileManagerOldVersionRecovery.h"
@@ -247,9 +248,11 @@ bool cFileManager::loadSampleData(int idx,
     static uint32_t resolvedDataOffset = 0;
     uint8_t loadStatus = fileTransferIdle;
     uint32_t sampleDataSizeMax = 0;
+    bool noSpace = false;
 
     if (sampleLoadStep == 0)
     {
+        newFileManager.setInstrumentNoSpace(idx, false);
         resolvedDataOffset = instrumentFileDataOffset;
         // do this stage only once per sample/instrument
         if (newFileManager.startNewInstrumentSampleLoad(idx, samplePath, resolvedDataOffset))
@@ -288,6 +291,7 @@ bool cFileManager::loadSampleData(int idx,
         {
             sampleLoadStep = 0; // skip loading
             loadStatus = fileTransferFileNoValid;
+            noSpace = true;
         }
     }
 
@@ -392,6 +396,7 @@ bool cFileManager::loadSampleData(int idx,
     {
         newFileManager.clearSampleChanged(idx);
         newFileManager.completeLoadedInstrumentStruct(idx, false);
+        newFileManager.setInstrumentNoSpace(idx, noSpace); // the file is valid, only the pool is full: Save must keep it
         sampleLoadStep = 0;
         return true;
     }
@@ -668,6 +673,20 @@ bool cFileManager::demoteRamInstrumentToStream(int idx,
 //-----------------------------------------    SAVE   ---------------------------------------------
 //-------------------------------------------------------------------------------------------------
 
+// The instrument header of idx written to path (a new file or one in place). True when the card took all of it. The changed flag stays.
+__attribute__((noinline)) bool cFileManager::writeInstrumentStructToPath(int idx, const char* path)
+{
+    strInstrumentFile fileManagerInstrumentBuffer;
+    writeInstrumentToFileStruct(&mtProject.instrument[idx], &fileManagerInstrumentBuffer);
+
+    uint32_t actualInstrumentFileSize = 0;
+
+    return fileTransfer.saveInstrumentStructToInstrumentFile((uint8_t*)&fileManagerInstrumentBuffer,
+                                                             sizeof(strInstrumentFile),
+                                                             const_cast<char*>(path),
+                                                             &actualInstrumentFileSize) == fileTransferEnd;
+}
+
 // return value: true = success saved, false = fail or skipped
 __attribute__((noinline)) bool cFileManager::saveInstrumentStructToWorkspace(int idx)
 {
@@ -681,22 +700,11 @@ __attribute__((noinline)) bool cFileManager::saveInstrumentStructToWorkspace(int
         return false;
     }
 
-    strInstrumentFile fileManagerInstrumentBuffer;
-    writeInstrumentToFileStruct(&mtProject.instrument[idx], &fileManagerInstrumentBuffer);
-
     char instrumentToSave[PATCH_SIZE];
     volatile int pathSize = sizeof(instrumentToSave);
     snprintf(instrumentToSave, pathSize, cWorkspaceInstrumentFileFormatNew, idx + 1);
 
-    uint32_t actualInstrumentFileSize = 0;
-
-    uint8_t saveStatus =
-      fileTransfer.saveInstrumentStructToInstrumentFile((uint8_t*)&fileManagerInstrumentBuffer,
-                                                        sizeof(strInstrumentFile),
-                                                        instrumentToSave,
-                                                        &actualInstrumentFileSize);
-
-    if (saveStatus == fileTransferEnd)
+    if (writeInstrumentStructToPath(idx, instrumentToSave))
     {
         clearInstrumentChanged(idx);
         return true;
@@ -873,6 +881,9 @@ void cFileManager::getEmptyInstrument(struct strInstrument* source)
 void cFileManager::setDefaultActiveInstrument(struct strInstrument* targetInstrument)
 {
     memset((uint8_t*)targetInstrument, 0, sizeof(strInstrument));
+
+    if (targetInstrument >= &mtProject.instrument[0] && targetInstrument < &mtProject.instrument[instrmods::kInstr])
+        instrmods::clearSlot(instrmods::store(), int(targetInstrument - &mtProject.instrument[0]));   // a new default instrument starts clean
 
     targetInstrument->isActive = 1;
 

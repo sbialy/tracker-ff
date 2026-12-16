@@ -14,7 +14,7 @@ static constexpr int kFileOperationsExternalBufferSize = 1024 * 10;
 
 static constexpr int kMaxPathLength = 255;
 
-static constexpr char kConfigFilePath[] = "/trackerConfig";
+// the settings file is resolved on the card, CardLayout.h configPath: <system root>/FF/trackerConfig or the old /trackerConfig
 
 static constexpr char kFirmwareInfoFilePath[] = "/Firmware/_fwinfo";
 static constexpr char kTurnOnFilePath[] = "/Firmware/_turnon";

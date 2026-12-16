@@ -11,6 +11,11 @@
 #      882 Hz (flag off: the two buses carry the same mix). Numbers are printed
 #   4  the same with the delay in ping pong: the left line is fed with the left channel and the right line with the right channel (delay send: step FX 30)
 #   5  the reverb and delay tails still end at exactly 0 (the quiet detectors sleep) after a stereo take. FX mute is not driven here
+#   6  the ping pong delay takes the side in its first delay time too (review 2.1 R2-24: the wake and mode switch window fed the mid only): the wet
+#      part of a left only take and of a right only take differ there, after a wake and after a mono to ping pong switch 400 ms into Play
+#   7  the reverb side lines start clean for the next stereo note (review 2.1 R2-25: a silent side skipped them, ring 3 kept the old side): a
+#      stereo note, the reverb rings out and goes quiet, a second stereo note 4.6 s in renders as that note alone (pair quiet skip rounding
+#      aside, under 300 LSB, about 1,400 LSB when the old side comes back)
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED (n failing)".
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,6 +23,7 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 BIN="${1:-$ROOT/build/ui-shot-sio-STEREO_SENDS/ui_shot}"
 BASE_BIN="${2:-${BASE_BIN:-$ROOT/build/ui-shot/ui_shot}}"
 [ -x "$BIN" ] || { echo "stereo_sends_sim.sh: no $BIN" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 [ -x "$BASE_BIN" ] || { echo "stereo_sends_sim.sh: no BASE_BIN $BASE_BIN (the flag off ui_shot)" >&2; exit 2; }
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/stereo_sends_sim.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -139,6 +145,58 @@ wav "$BIN" q_n "pair 1; $PP $R" 14000
 set -- $(rmsw q_n 14.8 15.4); echo "      last 600 ms of the 14 s tail, flag on: rms L $1 R $2 (0 = the tails ended)"
 if [ "$1" = "0.0" ] && [ "$2" = "0.0" ]; then check "reverb and delay tails end at exactly 0 after a stereo take (the side path does not keep them awake)" ok
 else check "tails end at 0" "rms L $1 R $2 in the last 600 ms of 14 s"; fi
+
+echo "### 6: the ping pong switch window takes the side (the wet of a left only and a right only take differ in the first delay time)"
+# wavsw BIN NAME HZL HZR MODE SEND SWITCH: Play 1600 ms, SWITCH (a command or nothing) 400 ms after Play
+wavsw() {
+    local sd="$WORK/sd_$2"; rm -rf "$sd"
+    ASAN_OPTIONS=detect_leaks=0 "$1" "$sd" "wait 500; pair 1; delayparams $5 60; samplestereo 0 $3 $4 2000; instr 0; setstep 0 0 60 0 30 $6 0 0; audio 1; wav $WORK/$2.wav; tap Play; wait 400; $7 wait 1200; tap Play; wav off" >/dev/null 2>"$WORK/$2.err"
+}
+# lrwet T0 T1: max over T0..T1 s of |wet(left only) - wet(right only)|, wet = send 100 minus send 0 (the dry part drops out). The mid is the same for
+# both takes, so a delay fed the mid only gives the same wet to the mixer rounding (about 300 LSB)
+lrwet() { python3 -I - "$WORK"/sw_l0.wav "$WORK"/sw_l1.wav "$WORK"/sw_r0.wav "$WORK"/sw_r1.wav "$1" "$2" <<'PY'
+import sys, struct
+def rd(p):
+    d = open(p, 'rb').read()[44:]; n = len(d) // 4
+    return struct.unpack('<%dh' % (2 * n), d[:n * 4])
+a0, a1, b0, b1 = [rd(p) for p in sys.argv[1:5]]
+n = min(map(len, (a0, a1, b0, b1)))
+i0, i1 = int(float(sys.argv[5]) * 44100) * 2, min(n, int(float(sys.argv[6]) * 44100) * 2)
+print(max([abs((a1[i] - a0[i]) - (b1[i] - b0[i])) for i in range(i0, i1)] or [0]))
+PY
+}
+swtakes() { # MODE SWITCH
+    wavsw "$BIN" sw_l0 441 0 "$1" 0 "$2"; wavsw "$BIN" sw_l1 441 0 "$1" 100 "$2"
+    wavsw "$BIN" sw_r0 0 441 "$1" 0 "$2"; wavsw "$BIN" sw_r1 0 441 "$1" 100 "$2"
+}
+swtakes 128 ""
+w=$(lrwet 0.55 0.85); echo "      ping pong after a wake, 0.55..0.85 s: left only and right only wet differ by up to $w LSB (mid only: about 300)"
+if [ "${w:-0}" -gt 4000 ]; then check "ping pong first delay time after a wake takes the side ($w LSB)" ok; else check "ping pong first delay time after a wake takes the side" "left and right only wet differ by $w LSB, want above 4000"; fi
+swtakes 0 "delayparams 128 60;"
+w=$(lrwet 0.95 1.35); echo "      mono to ping pong 400 ms into Play, 0.95..1.35 s: wet differs by up to $w LSB (mid only: about 500)"
+if [ "${w:-0}" -gt 4000 ]; then check "mono to ping pong switch window takes the side ($w LSB)" ok; else check "mono to ping pong switch window takes the side" "left and right only wet differ by $w LSB, want above 4000"; fi
+w=$(lrwet 0.55 0.85); echo "      the same takes before the first ping pong echo, 0.55..0.85 s: $w LSB (the mono delay takes the mid only)"
+if [ "${w:-99999}" -lt 1000 ]; then check "mono delay stays mid only before the switch ($w LSB, control)" ok; else check "mono delay stays mid only" "left and right only wet differ by $w LSB, want below 1000"; fi
+
+echo "### 7: the reverb side lines start clean after a stereo note rang out (reverb send 100, predelay 0)"
+# wavab NAME FIRST: an optional first stereo note at step 0 (cut at step 2), then the stereo note at step 40 (cut at step 42), 7 s of Play
+wavab() {
+    local sd="$WORK/sd_$1"; rm -rf "$sd"
+    ASAN_OPTIONS=detect_leaks=0 "$BIN" "$sd" "wait 500; pair 1; reverbpre 0; patlen 128; samplestereo 0 441 0 2000; instr 0; $2 setstep 0 40 60 0 32 100 0 0; setstep 0 42 -3 0 0 0 0 0; audio 1; wav $WORK/$1.wav; tap Play; wait 7000; tap Play; wav off" >/dev/null 2>"$WORK/$1.err"
+}
+wavab ab_x "setstep 0 0 60 0 32 100 0 0; setstep 0 2 -3 0 0 0 0 0;"; wavab ab_y ""
+w=$(python3 -I - "$WORK/ab_x.wav" "$WORK/ab_y.wav" <<'PY'
+import sys, struct
+def rd(p):
+    d = open(p, 'rb').read()[44:]; n = len(d) // 4
+    return struct.unpack('<%dh' % (2 * n), d[:n * 4])
+x, y = rd(sys.argv[1]), rd(sys.argv[2]); n = min(len(x), len(y))
+i0 = int(4.0 * 44100) * 2
+print(max([abs(x[i] - y[i]) for i in range(i0, n)] or [99999]) if n > i0 and any(y[i0:n]) else 99999)
+PY
+)
+echo "      second note after a rung out stereo note against that note alone, 4.0 s to the end: max difference $w LSB"
+if [ "${w:-99999}" -lt 300 ]; then check "reverb side lines start clean for the next stereo note ($w LSB)" ok; else check "reverb side lines start clean for the next stereo note" "max difference $w LSB, want below 300 (the old side came back)"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "RESULT: GREEN ($checks checks)"; exit 0; else echo "RESULT: RED ($fails failing of $checks)"; exit 1; fi

@@ -324,7 +324,7 @@ bool SdCard::removeOnlyDirFiles(const char* path)
     FILINFO fno;
     strcpy(buff, path);
 
-    FRESULT error = delete_node((char*)path, 255, &fno, false);
+    FRESULT error = delete_node(buff, 255, &fno, false); // the copy: delete_node writes into its path buffer
 
     if (error)
     {
@@ -337,8 +337,13 @@ bool SdCard::removeOnlyDirFiles(const char* path)
 FRESULT SdCard::delete_node(TCHAR* path,  /* Path name buffer with the sub-directory to delete */
                             UINT sz_buff, /* Size of path name buffer (items) */
                             FILINFO* fno, /* Name read buffer */
-                            bool removeDir)
+                            bool removeDir,
+                            uint8_t depth) /* Nesting level of this call, the folder of the first call is 1 */
 {
+    // a folder tree deeper than this (only a PC makes one) fails before it nests: each level costs a stack frame and the stack gate
+    // proves 8 (synth-open/tools/stack/stack_recursion.txt). The folders above it are emptied as far as they go and kept
+    constexpr uint8_t kMaxDepth = 8;
+    constexpr int kTooDeep = 101; /* Fails with 101 when the tree is deeper than kMaxDepth */
     UINT i, j;
     FRESULT fr;
     DIR dir;
@@ -366,9 +371,11 @@ FRESULT SdCard::delete_node(TCHAR* path,  /* Path name buffer with the sub-direc
             }
             path[i + j] = fno->fname[j];
         } while (fno->fname[j++]);
+        if (fr != FR_OK)
+            break;
         if (fno->fattrib & AM_DIR)
         { /* Item is a directory */
-            fr = delete_node(path, sz_buff, fno, true);
+            fr = depth < kMaxDepth ? delete_node(path, sz_buff, fno, true, depth + 1) : (FRESULT)kTooDeep;
         }
         else
         { /* Item is a file */

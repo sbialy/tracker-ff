@@ -2,7 +2,7 @@
 """Stack ratchet: the -fstack-usage .su files of a finished build against a committed baseline.
 
 The audio ISR and the main loop share one stack with no guard page, so a big frame or a VLA is the crash class behind the shot, Model-roll
-and NewList faults. The build already warns (CRASH_WARN = -Wstack-usage=512 -Wvla), but nobody reads 50 warnings.
+and NewList faults. The build already warns (-Wstack-usage=512 -Wvla), but nobody reads 50 warnings.
 This turns them into a gate. It fails on:
 
   - a NEW frame >= LIMIT (512) bytes that is not in the baseline
@@ -58,7 +58,7 @@ def compile_dir(su_dir_rel):
     return '/'.join(parts)
 
 
-def read_su(root, su_dirs):
+def read_su(root, su_dirs, lto_dirs=()):
     """{(path, signature): (bytes, qualifier)} for every function, the max over duplicates (inline functions repeat per object)."""
     out = {}
     for d in su_dirs:
@@ -88,7 +88,9 @@ def read_su(root, su_dirs):
                         if old is None or nbytes > old[0] or (nbytes == old[0] and parts[2] != 'static'):
                             out[key] = (nbytes, parts[2])
                         n += 1
-        if n == 0:
+        if n == 0 and d in lto_dirs:
+            print('stack_ratchet: %s has no .su lines: every object is linked with -flto (LTO), the frames are covered by the stack margin gate' % d)
+        elif n == 0:
             sys.exit('stack_ratchet: no .su lines under %s (was the build made with -fstack-usage?)' % d)
     return out
 
@@ -152,13 +154,14 @@ def main():
     ap.add_argument('--root', required=True)
     ap.add_argument('--baseline', required=True)
     ap.add_argument('--su-dir', action='append', required=True, help='build dir with .su files, relative to --root')
+    ap.add_argument('--lto-dir', action='append', default=[], help='build dir whose objects are all compiled with -flto: no .su lines is fine there')
     ap.add_argument('--log', help='build log with the -Wvla warnings (optional, enables the VLA variable check)')
     ap.add_argument('--update', action='store_true', help='rewrite the baseline from this build (the hard cap still applies)')
     ap.add_argument('--tag', default='', help='text for the baseline header (flavour, compiler)')
     a = ap.parse_args()
     root = os.path.realpath(a.root)
 
-    cur = tracked(read_su(root, a.su_dir))
+    cur = tracked(read_su(root, a.su_dir, a.lto_dir))
     cur_vla = read_vlas(root, a.log) if a.log else None
 
     probs = audio_problems(cur, 'build')

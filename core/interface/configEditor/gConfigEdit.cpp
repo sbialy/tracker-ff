@@ -1,8 +1,10 @@
+#include <new>
 #include "Platform.h"
 #include "HwHealth.h"
 #include "mtNoteName.h"
 #include "Profiler.h"
 #include "configEditor.h"
+#include "extrasTexts.h"
 #include "mtGridEditor.h"
 #include "mtPadsBacklight.h"
 
@@ -25,27 +27,10 @@ static const uint16_t framesPlacesConfigGridScreen[3][4] = {
     { (800 / 8) * 2 + 1, 424, 800 / 8 - 3, 55 }
 };
 
-const char creditsText[] = {
-    "Polyend Tracker Community Edition (CE)"
-    "\nLicensed under the MIT License"
-    "\n(No Wholesale Commercial Clones; see LICENSE)."
-#ifdef FEATURE_SYNTH_OPEN
-    "\n"
-    "\ntracker-ff 2.0.0: unofficial community firmware,"
-    "\nnot affiliated with Polyend."
-    "\nSynth engines: OpenTracker (Apache-2.0),"
-    "\ngithub.com/sandlbn/polyend-tracker-re"
-    "\nand opentracker-synths (MIT),"
-    "\ngithub.com/opentracker-fw/opentracker-synths"
+// The credits page text is the text tenant of the extras file (extras-abi<major>.plg) in the release image of the original Tracker (core/source/extrasTexts.h, extrasTextsData.cpp)
+#ifdef FEATURE_TEXT_MODULE
+static const char creditsMissing[] = "Polyend Tracker Community Edition (CE)\nLicensed under the MIT License, see LICENSE.\n\nThe full credits are in the extras file in /Plugins/Ext.";
 #endif
-    "\n"
-    "\nAll provided demo projects and samples are under a CC BY-NC 4.0 license."
-    "\n"
-    "\nMore licenses can be found at github.com/polyend/tracker-ce"
-    "\nand polyend.com/licenses"
-    "\n\n\n\n\n\n\n\n\n\n\n\n\n"
-    "Sandroid was here ;)"
-};
 
 void cConfigEditor::initDisplayControls()
 {
@@ -411,7 +396,7 @@ void cConfigEditor::showConfigList4Val(uint8_t* value,
                                        uint8_t min,
                                        uint8_t max,
                                        uint8_t /*interval*/,
-                                       uint8_t dev,
+                                       int8_t dev,
                                        const char* zeroText)
 {
     configListShown = 1;
@@ -426,9 +411,9 @@ void cConfigEditor::showConfigList4Val(uint8_t* value,
 
     if (ptrTempValuesList != nullptr)
     {
-        for (uint16_t i = 0; i < lastTempListLength; i++)
+        if (lastTempListLength > 0)
         {
-            delete[] ptrTempValuesList[i];
+            delete[] ptrTempValuesList[0]; // the one slab of all the strings
         }
 
         delete[] ptrTempValuesList;
@@ -438,9 +423,17 @@ void cConfigEditor::showConfigList4Val(uint8_t* value,
     lastTempListLength = configList.length;
     ptrTempValuesList = new char*[lastTempListLength];
 
+    // one slab for all the 5 byte strings, not one small allocation per row
+    char* slab = new (std::nothrow) char[lastTempListLength * 5];
+    if (slab == nullptr)
+    {
+        lastTempListLength = 0;
+        configList.length = 0;
+    }
+
     for (uint16_t i = 0; i < lastTempListLength; i++)
     {
-        ptrTempValuesList[i] = new char[5];
+        ptrTempValuesList[i] = slab + i * 5;
 
         if (zeroText && min + i + dev == 0)
             snprintf(ptrTempValuesList[i], 5, "%s", zeroText);
@@ -658,7 +651,16 @@ void cConfigEditor::showCreditsControls()
     display.setControlHide(bgLabel);
 
     display.setControlShow(creditsTextBox);
-    display.setControlText(creditsTextBox, creditsText);
+    {
+        uint32_t creditsBytes = 0;
+        const char* credits = static_cast<const char*>(extrasTextBlob(EXTRAS_TEXT_CREDITS, &creditsBytes));
+#ifdef FEATURE_TEXT_MODULE
+        if (!credits) credits = creditsMissing;
+#else
+        if (!credits) credits = "";
+#endif
+        display.setControlText(creditsTextBox, credits);
+    }
     display.refreshControl(creditsTextBox);
 
     display.synchronizeRefresh();

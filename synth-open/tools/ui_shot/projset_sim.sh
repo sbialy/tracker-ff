@@ -5,7 +5,8 @@
 # (ui_shot) over a card folder on the Mac, and the Macro depth project setting behind it (project.mtff "macro.mode", mtff_codec.h,
 # synth-open/open_cold.cpp projectMacroMode):
 #   1  the screens: the File entry, every row selected and its editor, On and Off, Per patch / Add / Scale, byte equal to goldens/projset/
-#   2  the rows act: 4 FX Slots, Strum volume, Random seed, Reroll seed, Scale snap, Macro depth
+#   2  the rows act: 4 FX Slots, Strum volume, Random seed, Reroll seed, Macro depth
+#   2b the page lists no per track row (Scale snap, Stereo pairs, Groove, Track EQ moved to the Track Settings page), with a negative control
 #   3  the Config screen no longer lists Scale snap, Random seed and Reroll seed, and the page is not reachable from the Config button
 #   4  project.mtff: the key is written only for Add and Scale, a reopen restores it, a bad value reads as no key, a stale stamp keeps it
 #   5  the add paths: an engine change, Init and a library load take the project mode, a patch that is already in the project does not
@@ -18,6 +19,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 BIN="${1:-${UI_SHOT_BIN:-$ROOT/build/ui-shot/ui_shot}}"
 [ -x "$BIN" ] || { echo "projset_sim.sh: no $BIN (ui_shot.sh pattern builds it)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 GOLD="$HERE/goldens/projset"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/projset_sim.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -64,33 +66,39 @@ golden fx-slots-on "$S/fx-slots-on.png"
 golden fx-slots-off "$S/fx-slots-off.png"
 sd="$WORK/s1c"; fresh "$sd"
 run "$sd" "wait 500; tap File; wait 800; tap F7; wait 800; \
-tap Down 7; $(sh row-macro-depth); tap F8; wait 300; $(sh macro-depth-editor); enc 1; $(sh macro-depth-editor-add); tap F8; wait 300; $(sh macro-depth-add); poke macromode; \
+tap Down 8; $(sh row-macro-depth); tap F8; wait 300; $(sh macro-depth-editor); enc 1; $(sh macro-depth-editor-add); tap F8; wait 300; $(sh macro-depth-add); poke macromode; \
 tap F8; wait 300; enc 1; tap F8; wait 300; $(sh macro-depth-scale); poke macromode; \
 tap F8; wait 300; enc -2; tap F8; wait 300; $(sh macro-depth-per-patch); poke macromode; \
 tap Down; $(sh row-strum-volume); tap F8; wait 300; $(sh strum-volume-editor); enc -3; tap F8; wait 300; $(sh strum-volume-70); poke strumdepth; \
 tap Down; $(sh row-random-seed); tap F8; wait 300; $(sh random-seed-editor); enc 3; enc 2; tap F8; wait 300; $(sh random-seed-5); seed; \
 tap Down; $(sh row-reroll-seed); \
-tap Down; $(sh row-notes-scale); tap Down; $(sh row-root-note); tap Down; $(sh row-notes-layout); \
-tap Down; $(sh row-scale-snap); tap F8; wait 300; $(sh scale-snap-list); tap Down 2; tap F8; wait 300; $(sh scale-snap-editor); enc 1; tap F8; wait 300; $(sh scale-snap-track3); snap; \
-tap F7; wait 300; $(sh scale-snap-back); tap F7; wait 800; $(sh file-after-back)"
+tap Down; $(sh row-transpose); tap Down; $(sh row-notes-scale); tap Down; $(sh row-root-note); tap Down; $(sh row-notes-layout); \
+tap F7; wait 800; $(sh file-after-back)"
 check "macro depth list: Add, Scale, Per patch" "macromode 1|macromode 2|macromode 0" "$(grep '^macromode ' "$WORK/poke.out" | paste -sd'|' -)"
 check "strum volume list: 100 down three steps is 70" "strumdepth 70" "$(grep '^strumdepth ' "$WORK/poke.out")"
 check "random seed list: five steps from Off is seed 5" "seed 5" "$(grep '^seed ' "$WORK/out.txt" | head -1)"
-check "scale snap: track 3 is Nearest" "snap 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0" "$(grep '^snap' "$WORK/out.txt" | head -1)"
 for n in file row-fx-slots row-macro-depth macro-depth-editor macro-depth-editor-add macro-depth-add \
          macro-depth-scale macro-depth-per-patch row-strum-volume strum-volume-editor strum-volume-70 row-random-seed random-seed-editor random-seed-5 \
-         row-reroll-seed row-notes-scale row-root-note row-notes-layout row-scale-snap scale-snap-list scale-snap-editor scale-snap-track3 scale-snap-back file-after-back; do
+         row-reroll-seed row-transpose row-notes-scale row-root-note row-notes-layout file-after-back; do
     golden "$n" "$S/$n.png"
 done
 check "the Back of the page (F7) returns to the File screen" "same" "$(cmp -s "$S/file.png" "$S/file-after-back.png" && echo same || echo changed)"
 
 echo "### 2: the rows act (and the Reroll row)"
 sd="$WORK/s2"; fresh "$sd"
-run "$sd" "wait 500; $PAGE; tap Down 10; tap F8; wait 300; seed; tap F8; wait 300; seed"
+run "$sd" "wait 500; $PAGE; tap Down 11; tap F8; wait 300; seed; tap F8; wait 300; seed"
 r1="$(grep '^seed ' "$WORK/out.txt" | sed -n 1p | cut -d' ' -f2)"; r2="$(grep '^seed ' "$WORK/out.txt" | sed -n 2p | cut -d' ' -f2)"
 check "Reroll seed gives a seed 1..255 on each press" "yes" "$([ -n "$r1" ] && [ -n "$r2" ] && [ "$r1" -ge 1 ] && [ "$r2" -le 255 ] && echo yes || echo "no ($r1 $r2)")"
-run "$sd" "wait 500; tap File; wait 800; tap F7; wait 800; tap Down 14; tap F8; wait 300; tap F7; wait 300; tap F7; wait 800; poke strumdepth"
-check "the Scale snap list opens and Back returns to the page and then to the File screen" "strumdepth 100" "$(grep '^strumdepth ' "$WORK/poke.out")"
+run "$sd" "wait 500; tap File; wait 800; tap F7; wait 800; tap F7; wait 800; poke strumdepth"
+check "Back returns from the page to the File screen" "strumdepth 100" "$(grep '^strumdepth ' "$WORK/poke.out")"
+# the per track rows live on the Track Settings page only (Master x4): the list has none of them, whatever the platform
+run "$sd" "wait 500; $PAGE; projrows"
+rows="$(grep -a '^projrows' "$WORK/out.txt" | tail -1)"
+check "the page lists no per track row (Scale snap, Stereo pairs, Groove, Track EQ moved to Track Settings)" "0" "$(grep -o '\[\(Scale snap\|Stereo pairs\|Groove\|Track EQ\)[^]]*\]' <<<"$rows" | wc -l | tr -d ' ')"
+check "the page still lists Tuning, MIDI learn and MPE out as its last three rows" "yes" "$(grep -q '\[MIDI learn=[^]]*\] \[Tuning=[^]]*\] \[MPE out=[^]]*\]$' <<<"$rows" && echo yes || echo "$rows")"
+check "the page row count is 19 (the original Tracker with the synth)" "projrows 19" "$(awk '{print $1, $2}' <<<"$rows")"
+# the negative control: the check above sees a row that is there (the Tuning group)
+check "negative control: the same scan finds the Tuning row" "1" "$(grep -o '\[Tuning[^]]*\]' <<<"$rows" | wc -l | tr -d ' ')"
 
 echo "### 3: the Config screen"
 sd="$WORK/s3"; fresh "$sd"
@@ -106,15 +114,15 @@ echo "### 4: project.mtff macro.mode"
 sd="$WORK/s4"; fresh "$sd"
 run "$sd" "wait 500; poke macromode; dirty; wait 15000"
 check "a new project: Per patch, no key written" "0|" "$(mode)|$(keyline "$sd")"
-run "$sd" "wait 500; $PAGE; tap Down 7; tap F8; enc 1; tap F8; wait 300; poke macromode; wait 15000"
+run "$sd" "wait 500; $PAGE; tap Down 8; tap F8; enc 1; tap F8; wait 300; poke macromode; wait 15000"
 check "Add: the page sets it and the Workspace save writes macro.mode 0" "1|macro.mode 0" "$(mode)|$(keyline "$sd")"
 run "$sd" "wait 500; poke macromode"
 check "a power up (Workspace load) restores Add" "1" "$(mode)"
-run "$sd" "wait 500; $PAGE; tap Down 7; tap F8; enc 1; tap F8; wait 300; poke macromode; wait 15000"
+run "$sd" "wait 500; $PAGE; tap Down 8; tap F8; enc 1; tap F8; wait 300; poke macromode; wait 15000"
 check "Scale: macro.mode 1" "2|macro.mode 1" "$(mode)|$(keyline "$sd")"
 run "$sd" "wait 500; poke macromode"
 check "a power up restores Scale" "2" "$(mode)"
-run "$sd" "wait 500; $PAGE; tap Down 7; tap F8; enc -2; tap F8; wait 300; poke macromode; wait 15000"
+run "$sd" "wait 500; $PAGE; tap Down 8; tap F8; enc -2; tap F8; wait 300; poke macromode; wait 15000"
 check "Per patch again: the key is gone" "0|" "$(mode)|$(keyline "$sd")"
 HDRL="$(head -1 "$sd/Workspace/project.mtff")"
 for bad in 'macro.mode 7' 'macro.mode x' 'macro.mode' 'macro.mode 1 2' 'macro.mode -1'; do
@@ -123,14 +131,14 @@ for bad in 'macro.mode 7' 'macro.mode x' 'macro.mode' 'macro.mode 1 2' 'macro.mo
     check "\"$bad\" reads as no key" "0" "$(mode)"
 done
 printf 'tffproj 1\nmacro.mode 1\nx.keep me\n' >"$sd/Workspace/project.mtff"
-run "$sd" "wait 500; poke macromode; $PAGE; tap Down 8; tap F8; enc -1; tap F8; wait 15000"
+run "$sd" "wait 500; poke macromode; $PAGE; tap Down 9; tap F8; enc -1; tap F8; wait 15000"
 check "a bare header with the key applies, and an unknown line survives a save" "2|macro.mode 1|x.keep me" "$(mode)|$(keyline "$sd")|$(grep '^x.keep' "$sd/Workspace/project.mtff")"
 printf 'tffproj 1\nmt 12345678 2324\nmacro.mode 0\nx.future 5\n' >"$sd/Workspace/project.mtff"
 run "$sd" "wait 500; poke macromode"
 check "a stale stamp: the project-wide key still applies" "1" "$(mode)"
 printf 'tffproj 2 ff=1.5.0 build=cafe123 cap=40000\nmacro.mode 1\n' >"$sd/Workspace/project.mtff"
 cp "$sd/Workspace/project.mtff" "$WORK/newer.keep"
-run "$sd" "wait 500; poke macromode; $PAGE; tap Down 7; tap F8; enc 1; tap F8; wait 15000"
+run "$sd" "wait 500; poke macromode; $PAGE; tap Down 8; tap F8; enc 1; tap F8; wait 15000"
 check "a newer format: nothing applied (Per patch at load), the file stays byte for byte" "same" "$(cmp -s "$sd/Workspace/project.mtff" "$WORK/newer.keep" && echo same || echo changed)"
 check "a newer format: the mode read at the load was Per patch" "0" "$(grep '^macromode ' "$WORK/poke.out" | head -1 | awk '{print $2}')"
 
@@ -157,7 +165,7 @@ run "$sd" "wait 500; poke macromode 1; poke synthlib engine 0 1; poke synthlib e
 check "changing the project setting leaves the patches already in the project as they are" "add add add add add add" "$(pmodes)"
 # the page row does the same as the poke
 card5 e
-run "$sd" "wait 500; poke macromode 0; poke synthlib engine 0 1; $PAGE; tap Down 7; tap F8; enc 1; tap F8; wait 300; poke patchmode 0; poke synthlib engine 1 1; poke patchmode 1; poke macromode"
+run "$sd" "wait 500; poke macromode 0; poke synthlib engine 0 1; $PAGE; tap Down 8; tap F8; enc 1; tap F8; wait 300; poke patchmode 0; poke synthlib engine 1 1; poke patchmode 1; poke macromode"
 check "the Macro depth row on the page: the patch there before keeps its mode, a patch added after it takes Add" "scale add 1" "$(pmodes) $(mode)"
 # a library load while a part holds a patch: the part's own project patch is replaced by the loaded one, which takes the project mode
 card5 f
@@ -174,7 +182,7 @@ check "Projects/Alpha has macro.mode 0, Beta macro.mode 1, Gamma no key" "macro.
 
 echo "### 7: the nine rows that came from the Config group Project Settings"
 # EDITS: name, row in the old Config group (0 Performance presets, 1 Pattern divider ... 9 Snap to zero), row on the page, encoder turns
-EDITS=("div 1 1 2" "aa 5 2 -1" "lim 6 3 1" "sends 7 4 -1" "head 8 5 -1" "s2z 9 6 -1" "scale 2 11 3" "root 3 12 2" "lay 4 13 -2")
+EDITS=("div 1 1 2" "aa 5 3 -1" "lim 6 4 1" "sends 7 5 -1" "head 8 6 -1" "s2z 9 7 -1" "scale 2 13 3" "root 3 14 2" "lay 4 15 -2")
 gen() {   # $1 old: Config, the group Project Settings. new: the page (File F7). The script of the edits, then the values and a Save As
     local which="$1" pos=0 out="wait 500; projvals; " spec n o p e t
     if [ "$which" = old ]; then out+="tap Config; wait 800; tap Right; wait 300; "; else out+="$PAGE; "; fi

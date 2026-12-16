@@ -15,8 +15,8 @@ fi
 fails=0; checks=0
 check() { checks=$((checks+1)); if [ "$2" = ok ]; then printf 'ok    %s\n' "$1"; else fails=$((fails+1)); printf 'FAIL  %s\n      %s\n' "$1" "$2"; fi; }
 near() { awk -v a="$1" -v b="$2" -v tol="${3:-0.004}" 'BEGIN {d = a - b; if (d < 0) d = -d; exit !(b > 0 && d <= b * tol)}'; }
-# the Project Settings page: File F7, the Tuning group is the row above the last one (MPE out is last, so Down 20 then Up) (row 12 Scale file, row 13 Note names). ed ROW DELTA opens the list of a row, moves it by DELTA, applies
-GO="wait 500; tap File; wait 800; tap F7; wait 800; tap Down 20; tap Up; tap F8; wait 300;"
+# the Project Settings page: File F7, the Tuning group is the row above the last one (MPE out is the last row, so Down 30 stops on it, then Up 1) (row 12 Scale file, row 13 Note names). ed ROW DELTA opens the list of a row, moves it by DELTA, applies
+GO="wait 500; tap File; wait 800; tap F7; wait 800; tap Down 30; tap Up 1; tap F8; wait 300;"
 ed() { local r=$1 d=$2 t="tap Up 20; tap Down $1; tap F8; wait 200;"
     if [ "${LISTKEYS:-enc}" = tap ]; then
         while [ "$d" -gt 0 ]; do t="$t tap Down; wait 50;"; d=$((d-1)); done

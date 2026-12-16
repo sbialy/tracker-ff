@@ -83,6 +83,19 @@ static void wdogRefresh()
     WDOG1->WSR = 0xAAAA;
 }
 
+// The boot cause (review 2.1 finding 8). The record stays after its report, so "a valid record and uptime under 60 s" also halted the first
+// fault after any later warm reset (console reboot, firmware hand-over, the reset key combo). restartMarker is the armed word: stopAndRecord
+// writes it right before its restart, and ResetISR (startup_mimxrt1051.cpp, right after the .bss clear) moves it into faultBoot and clears
+// it, so only the boot a fault restart began carries the latch. A stop before ResetISR took it still sees the armed marker.
+static bool faultBoot;        // .bss: false on every boot until ffFaultBootTake
+static bool faultBootTakenUi; // ffFaultRestartTake answered this boot
+
+extern "C" void ffFaultBootTake(void)
+{
+    faultBoot = faultState.restartMarker == kRestartMarker;
+    faultState.restartMarker = 0;
+}
+
 // Keep the record and restart once. A second stop within kFaultLoopMs of a boot that a fault restart began stays halted and silent: the halt
 // loop keeps kicking the watchdog (armed or not), so the halted unit is not reset by it every 10 s.
 static void stopAndRecord(const uint32_t* frame, uint32_t magic, uint32_t pc, uint32_t lr, uint32_t xpsr, uint32_t cfsr)
@@ -91,8 +104,7 @@ static void stopAndRecord(const uint32_t* frame, uint32_t magic, uint32_t pc, ui
     faultCapture(frame, pc);
     ff_audio_fault_mute();
     uint32_t* r = faultState.record;
-    const uint32_t old = r[0];
-    const bool again = (old == kFaultMagic || old == kWdogMagic) && r[5] == ~(r[1] ^ old) && millis() < kFaultLoopMs;
+    const bool again = (faultBoot || faultState.restartMarker == kRestartMarker) && millis() < kFaultLoopMs;
     r[1] = pc;
     r[2] = lr;
     r[3] = xpsr;
@@ -191,11 +203,12 @@ extern "C" __attribute__((naked)) void WDOG1_IRQHandler(void)
                    "b ffImxWdogTrip\n\t");
 }
 
-// The first boot after a fault restart (once): the Mini counts it as a forced start. Cleared on read, so a later start never re-enters it.
+// The first boot after a fault restart (once): the Mini counts it as a forced start. Answers once per boot, and a later start never
+// re-enters it (ffFaultBootTake cleared the marker at this boot's reset).
 extern "C" bool ffFaultRestartTake()
 {
-    const bool pending = faultState.restartMarker == kRestartMarker;
-    faultState.restartMarker = 0;
+    const bool pending = faultBoot && !faultBootTakenUi;
+    faultBootTakenUi = true;
     return pending;
 }
 

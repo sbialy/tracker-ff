@@ -23,7 +23,7 @@
 //
 // What is counted: allocations made by the firmware code of core/ and synth-open/. The host's own stand-ins (host_*.cpp, the FT812 model, the
 // console transport, ASan itself) are recognised by their caller and served from the system heap uncounted (UISHOT_HOST_SYMTAB, host_symtab.txt next to
-// the binary by the Makefile). malloc() called directly (Profiler.cpp, plug_host.cpp, plug_bench.cpp) is not modelled. Not modelled either:
+// the binary by the Makefile). malloc() called directly (Profiler.cpp, plug_host.cpp) is not modelled. Not modelled either:
 // libc's own allocations (printf buffers), the FatFs and USB buffers, anything before Profiler::init.
 // Not with SAN= builds (ASan replaces operator new, the two do not compose): the gate runs both builds.
 #if defined(__has_feature)
@@ -42,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <mutex>
@@ -115,6 +116,7 @@ std::unordered_map<void*, Live>& sideTable()
     return *t;
 }
 thread_local bool t_in = false;
+thread_local int t_nothrow = 0;   // inside new (std::nothrow): the IMX model returns the null (PlatformTrackerIMX.cpp, review 2.1 R2-1)
 
 Chunk* at(Model& m, uint32_t off) { return reinterpret_cast<Chunk*>(m.heap + off); }
 
@@ -221,20 +223,49 @@ void loadSyms(Model& m)
             path = alt.c_str();
         }
     }
-    FILE* f = path ? fopen(path, "r") : nullptr;
-    if (!f)
-        return;
-    g_syms = new std::vector<SymEnt>();
-    while (fgets(buf, sizeof buf, f))
+    // gapfill-modsfix: the table is complete when its last line is "# end N" with N the entries before it (host_symtab.py). A cut or empty table
+    // (a make relinking this OUT while the sim starts: plus_smoke rc=139 in a loaded TIER=all) used to load as it was, haveSyms came out false or
+    // half the callers looked like firmware and the first big host allocation (the 25 MB EveModel buffer) was charged to the IMX heap model and
+    // returned null before the guard was armed. The Makefile renames the tables now, so a reader sees the old or the new one, and a table that is
+    // still cut is read again for 5 s, then the sim stops with a message (never a silent wrong model)
+    for (int attempt = 0;; attempt++)
     {
-        buf[strcspn(buf, "\r\n")] = 0;
-        char* sp1 = strchr(buf, ' ');
-        if (!sp1 || !sp1[1] || sp1[2] != ' ')
-            continue;
-        g_syms->push_back({uintptr_t(strtoull(buf, nullptr, 16)), sp1[1] == 'H', strdup(sp1 + 3)});
+        FILE* f = path ? fopen(path, "r") : nullptr;
+        if (!f)
+            return;
+        auto* v = new std::vector<SymEnt>();
+        long declared = -1;
+        while (fgets(buf, sizeof buf, f))
+        {
+            buf[strcspn(buf, "\r\n")] = 0;
+            if (!strncmp(buf, "# end ", 6))
+            {
+                declared = atol(buf + 6);
+                continue;
+            }
+            char* sp1 = strchr(buf, ' ');
+            if (!sp1 || !sp1[1] || sp1[2] != ' ')
+                continue;
+            v->push_back({uintptr_t(strtoull(buf, nullptr, 16)), sp1[1] == 'H', strdup(sp1 + 3)});
+        }
+        fclose(f);
+        if (declared == long(v->size()) && !v->empty())
+        {
+            g_syms = v;
+            m.haveSyms = true;
+            return;
+        }
+        for (auto& e : *v)
+            free(const_cast<char*>(e.name));
+        delete v;
+        if (attempt >= 100)
+        {
+            fprintf(stderr, "heapmodel: %s is cut or has no end marker (a make relinking this build, or a table of an older Makefile): cannot tell the host's "
+                            "allocations from the firmware's, stopping (run make again)\n", path);
+            _exit(97);
+        }
+        usleep(50000);
     }
-    fclose(f);
-    m.haveSyms = !g_syms->empty();
 }
 
 const SymEnt* symAt(uintptr_t linkAddr)
@@ -282,7 +313,8 @@ bool hostCaller(Model& m, const char** siteName)
             continue;
         if (!strncmp(e->name, "_ZN12_GLOBAL__N_110hostCaller", 29) || !strncmp(e->name, "_ZN12_GLOBAL__N_18allocate", 26) || !strncmp(e->name, "_Znwm", 5) ||
             !strncmp(e->name, "_Znam", 5) || !strncmp(e->name, "_ZnwmRKSt9nothrow_t", 19) || !strncmp(e->name, "_ZnamRKSt9nothrow_t", 19) ||
-            !strncmp(e->name, "_Z16hostHeapAllocatem", 21) || !strncmp(e->name, "_ZN12_GLOBAL__N_15allocEm", 25))
+            !strncmp(e->name, "_Z16hostHeapAllocatem", 21) || !strncmp(e->name, "_ZN12_GLOBAL__N_15allocEm", 25) ||
+            !strcmp(e->name, "_malloc_r"))
             continue;   // this file and the fault injection allocator in front of it (host_fault.cpp)
         host = e->host;
         name = e->name;
@@ -455,7 +487,12 @@ void* allocateImx(Model& m, size_t size)
         std::lock_guard<std::mutex> lock(m.mu);
         const size_t charged = imxheap::charge(size);
         const uint32_t a = imxheap::alloc(charged, false);
-        if (!a)
+        if (!a && t_nothrow)
+        {
+            // the image's nothrow new is _malloc_r without the guard: the caller gets the null and takes its fallback
+            fprintf(stderr, "imxheap: nothrow new(%zu) returns null, caller %s\n", charged, imxheap::firmwareBacktrace(2).c_str());
+        }
+        else if (!a)
         {
             imxheap::onNull(charged, imxheap::firmwareBacktrace(2));
         }
@@ -552,9 +589,25 @@ static void release(void* p)
     free(p);
 }
 
+struct HostHeapNoThrow
+{
+    HostHeapNoThrow();
+    ~HostHeapNoThrow();
+};
+HostHeapNoThrow::HostHeapNoThrow() { t_nothrow++; }
+HostHeapNoThrow::~HostHeapNoThrow() { t_nothrow--; }
+
 // The global operator new / delete family is defined in host_fault.cpp (allocation fault injection), which forwards here.
 void* hostHeapAllocate(size_t size) { return allocate(size); }
 void hostHeapRelease(void* p) { release(p); }
+// newlib's malloc without the image's guard: the IMX hostAlloc of plug_host.cpp calls it so a plugin that asks for more than is free gets a
+// null (review 2.1 R2-1). Host only, the Mac libc has no _malloc_r. free() of the block goes through imx_heap_shim.h to hostHeapRelease.
+struct _reent;
+extern "C" void* _malloc_r(struct _reent*, size_t size)
+{
+    HostHeapNoThrow nothrow;
+    return allocate(size);
+}
 
 // ---- reports -------------------------------------------------------------------------------------------------------------------------
 // the arena command of the console (UsbTest.cpp) on the Mac: size, in use, peak, allocations, big blocks that fell back to the heap, small

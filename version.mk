@@ -10,15 +10,15 @@ ORIGINAL_VER_MINOR := 0
 ORIGINAL_VER_PATCH := 0
 ORIGINAL_VER_BETA  := 255
 
-# Tracker+ (IMX): tracker-ff 2.0.0, same number as the original Tracker image (SYNTH_OPEN_VER below)
+# Tracker+ (IMX): tracker-ff 2.1.0, same number as the original Tracker image (SYNTH_OPEN_VER below)
 PLUS_VER_MAJOR     := 2
-PLUS_VER_MINOR     := 0
+PLUS_VER_MINOR     := 1
 PLUS_VER_PATCH     := 0
 PLUS_VER_BETA      := 255
 
-# Tracker Mini (IMX): tracker-ff 2.0.0
+# Tracker Mini (IMX): tracker-ff 2.1.0
 MINI_VER_MAJOR     := 2
-MINI_VER_MINOR     := 0
+MINI_VER_MINOR     := 1
 MINI_VER_PATCH     := 0
 MINI_VER_BETA      := 255
 
@@ -40,10 +40,10 @@ else
 endif
 
 # make original SYNTH_OPEN=1 is tracker-ff: the edition text on the Config screen becomes "tracker-ff"
-# (label "2.0.0 tracker-ff", next to the build hash) and the numeric FW_VER is the tracker-ff version, which is also
+# (label "2.1.0 tracker-ff", next to the build hash) and the numeric FW_VER is the tracker-ff version, which is also
 # written into project, instrument, pattern and config headers (informational, nothing checks it on load).
 # SYNTH_OPEN_VER names the .ptf. A stock make original keeps the numbers above, so its image does not change.
-SYNTH_OPEN_VER := 2.0.0
+SYNTH_OPEN_VER := 2.1.0
 ifeq ($(SYNTH_OPEN),1)
   FW_EDITION_TEXT := tracker-ff
   _so_ver_num := $(firstword $(subst -, ,$(SYNTH_OPEN_VER)))
@@ -55,8 +55,8 @@ ifeq ($(SYNTH_OPEN),1)
   endif
   endif
 else ifneq ($(filter MINI PLUS,$(PRODUCT)),)
-  # Tracker+ and Mini images are tracker-ff 2.0.0 too: Config > Firmware shows "2.0.0 tracker-ff" and the files are
-  # TrackerPlus_FF_2.0.0.ptf and TrackerMini_FF_2.0.0.ptf (IMX_EDITION_TAG, the FF tag of PolyendTracker_FF_2.0.0.ptf)
+  # Tracker+ and Mini images are tracker-ff 2.1.0 too: Config > Firmware shows "2.1.0 tracker-ff" and the files are
+  # TrackerPlus_FF_2.1.0.ptf and TrackerMini_FF_2.1.0.ptf (IMX_EDITION_TAG, the FF tag of PolyendTracker_FF_2.1.0.ptf)
   FW_EDITION_TEXT := tracker-ff
 else
   FW_EDITION_TEXT := $(EDITION_NAME)

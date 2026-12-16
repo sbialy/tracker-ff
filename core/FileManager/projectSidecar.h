@@ -28,6 +28,16 @@ void stamp(uint32_t crc, uint32_t size);         // the project.mt just read or 
 // A project open has just read the project.mt of the project folder (stamp ran for it): that stamp, not the one of the Workspace copy (which
 // gets the project's name and path written into it), is what that open's project.mtff is compared with
 void openStampKeep();
+#ifndef PLATFORM_IMX
+// The original's one question per old project (project.mtff eng.done / eng.ours): is a user open waiting to ask (1), is the question shown (2)
+uint8_t engAskState();
+bool takeEngAsk();                               // true once: the screen shows the question now
+void engAnswer(bool yes, const char* dir);       // Insert = yes, Delete = no, dir = the Workspace
+#endif
+#ifdef PLATFORM_IMX
+uint8_t engOursPreload(const char* dir);         // the parts on our open engines, before the engines attach (synth_engineset.h)
+void engUsedOurs(const char* dir);               // the "use ours" action switched the parts: eng.done 1 and the live eng.ours go to the Workspace project.mtff
+#endif
 uint8_t pairsPreload(const char* dir);           // the stereo pair links, before the instruments load (stereoPairs.h)
 void projectClosing();                           // a project is closing: settings that act while files load go back to the old behaviour
 

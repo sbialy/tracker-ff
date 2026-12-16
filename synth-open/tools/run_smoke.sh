@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds and runs synth-open/tools/host_smoke_test.cpp (host, NOT firmware) for an engine set:
 #   synth-open/tools/run_smoke.sh "ACD VAP WTFM CHIP"      (default: ACD FAT VAP WTFM)
-#   TRIM=1 synth-open/tools/run_smoke.sh "..."             also builds with -DFW_TRIM (std::map registry, as make ... TRIM=1)
+#   TRIM=1 synth-open/tools/run_smoke.sh "..."             also builds with -DFW_TRIM (std::map registry, as every SYNTH_OPEN image)
 #   PLUGENG=1 synth-open/tools/run_smoke.sh "..."          adds a plugin engine stand-in (JU6's numbers) to the run time engine list
 # Uses the same engine list as the firmware build (synth-open/engines.mk), so every built engine gets a note.
 # Needs clang++ (macOS: x86_64 build via Rosetta, as the test always was) and make.

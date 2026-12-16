@@ -19,6 +19,7 @@
 #include "ff_seams.h"
 #include "open_load.h"
 #include "open_patch.h"
+#include "note_vel.h"   // PLUG_EXT_NOTE: the real note velocity for a plugin engine (ABI 1.6)
 #include "../core/source/mtTuning.h" // pure arithmetic as well
 #include "../core/source/tapeFx.h" // pure arithmetic, no firmware includes: the host builds of this file (run_smoke.sh) have no core/source on the path
 
@@ -192,6 +193,9 @@ struct Voice
 
 // The sequencer's id of the note it is sending (open::noteTag), 0 outside a sequencer send. Read by onMidi, which runs inside the send.
 uint16_t gNoteTag = 0;
+#ifdef UI_SHOT_HOST
+uint32_t gHostOverlaps = 0; // ui_shot only (`poke overlaps`, fx_glide_sim.sh): note-ons that took over a voice that was still gated (a legato overlap)
+#endif
 // The MPE member channel (2..16) of the note-on or note-off that is being sent (open::mpeNote), 0 outside it. Read by onMidi like the tag
 uint8_t gMpeChan = 0;
 // How the note-off of that send ends the note (open::noteTag): 0 Release, 2 Cut, 3 Fade (the New Note Action of the replaced note's part)
@@ -649,6 +653,10 @@ class OpenInstrument final : public Instrument
     int waveRef(int param, char* out, size_t cap) const
     {
         return patch && engine ? patch->waveRef(param, out, cap) : -1;
+    }
+    bool setWaveRef(int param, const char* path)
+    {
+        return patch && engine && patch->setWaveRef(param, path);
     }
     const EngineDef* livePatch(const float** v, int* n) const
     {
@@ -1192,6 +1200,9 @@ class OpenInstrument final : public Instrument
         n.velocity = def && def->volumeParam < 0 ? float(velocity) * (1.0f / 127.0f) : 1.0f;
         n.reused = reused;
         n.overlap = reused && v->v.gate;
+#ifdef UI_SHOT_HOST
+        gHostOverlaps += n.overlap;
+#endif
         if (!reused)
         {
             v->v = ot::audio::SynthVoice{};
@@ -1200,7 +1211,7 @@ class OpenInstrument final : public Instrument
             v->age = 0;
         }
         v->v.slotScratch = &scratch;
-        v->v.slot = uint8_t(id);
+        v->v.slot = uint8_t(this->id);   // the part (0..2): the note id parameter shadows the member here
         v->v.note = note;
         v->id = id; // a reused (mono legato) voice is the new note's now: the earlier note's off no longer matches it
         v->v.gate = true;
@@ -1220,6 +1231,7 @@ class OpenInstrument final : public Instrument
         v->press = chan != 0 ? mpePress[chan] : uint8_t(127);
         v->v.bend = v->v.bendStart = bend + tapeBendNow() + v->tuneSt + float(v->nbend) * mpeStep;
         v->vel = float(velocity) * (1.0f / 127.0f);
+        notevel::set(velocity);   // PLUG_EXT_NOTE: a plugin engine reads the note's own velocity in note_on (n.velocity stays 1.0 with a Volume param)
         v->on = true;
         const auto clk = host.clock();
         const uint32_t t0 = clk ? clk() : 0;
@@ -1797,6 +1809,11 @@ class OpenSynth final
         if (part < 0 || part >= int(instruments.size()) || !instruments[part]) return -1;
         return static_cast<OpenInstrument&>(*instruments[part]).waveRef(param, out, cap);
     }
+    bool partSetWaveRef(int part, int param, const char* path)
+    {
+        if (part < 0 || part >= int(instruments.size()) || !instruments[part]) return false;
+        return static_cast<OpenInstrument&>(*instruments[part]).setWaveRef(param, path);
+    }
     uint8_t partAuto(int part, float* v)
     {
         if (part < 0 || part >= int(instruments.size()) || !instruments[part])
@@ -2217,6 +2234,10 @@ int open::partWaveRef(int part, int param, char* out, size_t cap)
 {
     return gActive ? gActive->partWaveRef(part, param, out, cap) : -1;
 }
+bool open::partSetWaveRef(int part, int param, const char* path)
+{
+    return gActive && gActive->partSetWaveRef(part, param, path);
+}
 
 const open::EngineDef* open::partPatch(int part, const float** values, int* count)
 {
@@ -2305,7 +2326,8 @@ uint32_t open::governorCuts() { return gActive ? gActive->governor.cuts() : 0; }
 
 #ifdef UI_SHOT_HOST
 // The simulator's read only views of a part (ui_shot, host_poke.cpp): they read the Voice records of this file
-namespace polysynth::open { int hostVoices(int part, char* buf, unsigned n); }
+namespace polysynth::open { int hostVoices(int part, char* buf, unsigned n); uint32_t hostOverlaps(); }
+uint32_t polysynth::open::hostOverlaps() { return gHostOverlaps; }
 // ui_shot only (host_poke.cpp `poke voices`, synth_nna_sim.sh): the voices of part `part` that are on, "cap C n=N [slot:gate:note:id:fade:nnaLeft ...]", -1 for no such part
 int polysynth::open::hostVoices(int part, char* buf, unsigned n)
 {

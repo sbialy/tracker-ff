@@ -12,6 +12,7 @@
 #include "polyassert.h"
 #include "sdram.h"
 #include "devhooks.h" // FEATURE_EXT_HOOKS: ext_power_down (ext_hooks.h)
+extern "C" void ffCleanShutdown(void); // Tracker.cpp: a clean reboot drops the insert start marker (ff_hooks.h is not on this build's include path)
 #ifdef FEATURE_USB_AUDIO
 #include "usb_audio_ff.h"
 #endif
@@ -57,7 +58,7 @@ void PlatformImpl::setPowerMode(bool mode)
     if (mode == true)
     {
         Snooze.wakeUp();
-        resetMCU();
+        resetMCURaw();
     }
     else
     {
@@ -321,13 +322,27 @@ void PlatformImpl::ackFaultRecord()
 // the cause of a record is its magic (the record stays 24 B): kFaultMagic = a fault, kWdogMagic = the software watchdog below
 constexpr uint32_t kWdogMagic = 0xFA17D09E;
 
+// The boot cause (review 2.1 finding 8). The record stays after its report, so "a valid record and uptime under 60 s" also halted the first
+// fault after any later warm reset (console reboot, firmware hand-over, restart mode). Now stopAndRecord arms faultBootArm right before
+// its restart, and the reset handler (mk20dx128.c ResetHandler, right after the .bss clear) moves it into faultBootLatch and clears it:
+// only the boot a fault restart began carries the latch. A stop before the reset handler took it still sees the armed word.
+constexpr uint32_t kFaultBootArm = 0xFB007A11u;
+static uint32_t faultBootArm __attribute__((section(".noinit.fault_boot")));
+static bool faultBootLatch; // .bss: false on every boot until ffFaultBootTake
+
+extern "C" void ffFaultBootTake(void)
+{
+    faultBootLatch = faultBootArm == kFaultBootArm;
+    faultBootArm = 0;
+}
+
 // Keep the record and restart once. A second stop within kFaultLoopMs of a boot that a fault restart began stays halted and silent.
+// Interrupts off first: a stray interrupt (unused_isr) gets here at its own priority, and SysTick or the MIDI UART must not run on top.
 static void stopAndRecord(uint32_t magic, uint32_t pc, uint32_t lr, uint32_t xpsr, uint32_t cfsr)
 {
+    __disable_irq();
     ff_audio_fault_mute();
-    const uint32_t old = faultRecord[0];
-    const bool again = (old == kFaultMagic || old == kWdogMagic) && faultRecord[5] == ~(faultRecord[1] ^ old) &&
-                       systick_millis_count < kFaultLoopMs;
+    const bool again = (faultBootLatch || faultBootArm == kFaultBootArm) && systick_millis_count < kFaultLoopMs;
     faultRecord[1] = pc;
     faultRecord[2] = lr;
     faultRecord[3] = xpsr;
@@ -336,6 +351,7 @@ static void stopAndRecord(uint32_t magic, uint32_t pc, uint32_t lr, uint32_t xps
     faultRecord[5] = ~(faultRecord[1] ^ magic);
     if (!again)
     {
+        faultBootArm = kFaultBootArm;
         resetWithMarker(power_off_guard::kRestartMarker);
     }
 }
@@ -525,7 +541,16 @@ PlatformImpl::PowerButtonCallback PlatformImpl::getPowerButtonCallback()
     return powerButtonCallback;
 }
 
+// The clean reset (the console's reboot, ext_module recovery, a wake): the insert start marker of this session is not a crash. Only while
+// the unit is running and not powering off, the card is not touched otherwise. Emergency restarts (restartMCU) and faults use resetMCURaw
+// and keep the marker, a real crash during an insert start still enters safe mode at the next boot.
 void PlatformImpl::resetMCU()
+{
+    if (getPowerMode() && !powerOffGuardArmed()) ffCleanShutdown();
+    resetMCURaw();
+}
+
+void PlatformImpl::resetMCURaw()
 {
 #ifndef TRACKER_MINI
     saveStartState(1);

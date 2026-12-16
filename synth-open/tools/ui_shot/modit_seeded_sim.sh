@@ -6,10 +6,10 @@
 #   S1  project.mt: the golden is the file the host import script leaves, it stops before the Workspace autosave (WorkspaceProjectSave.cpp). The unit
 #       saves project.mt after the import, with the imported play order (the 128 order bytes of the MOD, +1). `wsave` is that save: the file then
 #       carries a play order that is not just [1, 0, 0 ...]
-#   S2  pattern_01.mtp: the import clears a pattern with clearPattern, which resets the FX types and leaves the FX value bytes (clearStepStored).
-#       The unit imports into the project that was open, the golden into a blank one, so the value bytes of FX slots with type 0 differ and
-#       the pattern crc with them. Everything else is equal. A blank start and a start from a project with such leftover bytes are compared
-#       byte by byte, only value bytes of type 0 slots (and the crc) may differ
+#   S2  pattern_01.mtp: the unit imports into the project that was open, the golden into a blank one. clearPattern used to reset the FX types
+#       only and leave the FX value bytes, tempoRezerwa and the header padding of the buffer (found again on 2.1.0-int 4c53189f: the two pattern
+#       files differed by 144 B, then 198 B on a second import). It zeroes the whole pattern now, so a blank start and a start from a project
+#       with such leftover bytes must give the same file byte for byte, the crc included
 #   S3  project.mtff differs in the build tag and the project.mt crc word (the unit's own build id, the saved project.mt): nothing to compare
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED (n failing of m)".
 set -uo pipefail
@@ -24,6 +24,7 @@ if [ -z "${BIN_PREBUILT:-}" ]; then
     make -s -C "$HERE" -j4 >"$ROOT/build/ui-shot.make.log" 2>&1 || { tail -30 "$ROOT/build/ui-shot.make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "no ui_shot binary $BIN"; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 fails=0; checks=0
 pass() { checks=$((checks+1)); printf 'ok    %s\n' "$1"; }
 fail() { checks=$((checks+1)); fails=$((fails+1)); printf 'FAIL  %s\n      %s\n' "$1" "${2:-}"; }
@@ -60,19 +61,11 @@ if rd(ws + '/project.mt')[16:16 + 128] != pl_saved: bad('seeded start saves anot
 a = rd(work + '/blank.pattern_01.mtp'); b = rd(ws + '/patterns/pattern_01.mtp')
 if len(a) != len(b): bad('pattern sizes differ')
 else:
-    # layout: 28 byte header, 16 tracks of (length byte + 128 steps of 8 bytes: note, instrument, fx0 type/value, fx1 type/value, volume, micromove), crc
-    allowed = set(); ntrack = 16; per = (len(a) - 28 - 4) // ntrack
-    for t in range(ntrack):
-        base = 28 + t * per + 1
-        for st in range((per - 1) // 8):
-            o = base + st * 8
-            for k in (2, 4):
-                if a[o + k] == 0 and b[o + k] == 0: allowed.add(o + k + 1)
-    diff = [i for i in range(len(a) - 4) if a[i] != b[i]]
-    stray = [i for i in diff if i not in allowed]
-    if stray: bad('pattern bytes that differ outside the FX value of a type 0 slot: %s' % stray[:12])
-    if not diff: bad('seeded and blank pattern are equal: the seed carried no FX value bytes, the check proves nothing')
-    print('      pattern_01: %d stale FX value bytes under type 0, crc differs: %s' % (len(diff), a[-4:] != b[-4:]))
+    # clearPattern zeroes the whole pattern now (the FX value bytes under type 0, tempoRezerwa and the header padding used to stay): the
+    # import is the same file whatever the buffer held, the crc with it
+    diff = [i for i in range(len(a)) if a[i] != b[i]]
+    if diff: bad('pattern_01 of the seeded start differs from the blank start at %d bytes, first offsets %s' % (len(diff), diff[:12]))
+    print('      pattern_01: %d bytes differ from the blank start' % len(diff))
 sys.exit(0 if ok else 1)
 PY
 if [ "$fails" -eq 0 ]; then echo "RESULT: GREEN"; exit 0; fi

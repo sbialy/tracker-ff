@@ -295,6 +295,17 @@ void Sequencer::chordCaptureMidiOff(uint8_t note)
 // the first empty one). Any other note takes the stock path (spread to the next armed track, dropped with one armed track) and waits in
 // recJoinPend: the note that completes an exact chord pulls those members back into the group's step and clears their own steps, so a triad played
 // note by note still joins. Sample instruments, drum kits (PERC, T-Type) and Config > Record join Off never join.
+// The pend list (see recJoinPendAdd) is a file static, not a Sequencer member: a member grows the Sequencer by 8 B and moves currentPattern, player and
+// every later field, which breaks the extras layout (ext_layout.def, extras ABI 2.0). The Sequencer is a singleton, so one list is enough.
+static constexpr uint8_t kRecJoinPendMax = 6;   // equals strRecJoin::kPendMax (asserted in recJoinStart, that type is private)
+struct RecJoinPendList
+{
+    uint8_t count;
+    uint8_t note[kRecJoinPendMax];
+    uint8_t track[kRecJoinPendMax];
+};
+static FF_SDRAM_NOINIT RecJoinPendList recJoinPend;   // SDRAM on the Tracker+ and Mini (no DTCM left there), never read before recJoinStart zeroes count
+
 void Sequencer::recJoinStart(uint8_t track, uint8_t step, uint8_t note)
 {
     recJoin.count = 1;
@@ -305,7 +316,8 @@ void Sequencer::recJoinStart(uint8_t track, uint8_t step, uint8_t note)
     recJoin.t0 = seqClockUs;
     recJoin.tLast = seqClockUs;
     recJoin.strumOwn = false;
-    recJoin.pendCount = 0;
+    static_assert(strRecJoin::kPendMax == kRecJoinPendMax, "the pend list size");
+    recJoinPend.count = 0;
 }
 
 // A drum kit instrument (PERC stored 4, T-Type stored 13) picks the DRUM by note number, so a chord on it adds a drum nobody played. Identified by the
@@ -381,13 +393,13 @@ bool Sequencer::recJoinMemberHeld()
 void Sequencer::recJoinPendAdd(uint8_t track, uint8_t note)
 {
     strRecJoin& j = recJoin;
-    if (!j.count || j.pendCount >= strRecJoin::kPendMax)
+    if (!j.count || recJoinPend.count >= strRecJoin::kPendMax)
     {
         return;
     }
-    j.pendNote[j.pendCount] = note;
-    j.pendTrack[j.pendCount] = track;
-    j.pendCount++;
+    recJoinPend.note[recJoinPend.count] = note;
+    recJoinPend.track[recJoinPend.count] = track;
+    recJoinPend.count++;
     j.tLast = seqClockUs;
 }
 
@@ -398,23 +410,23 @@ bool Sequencer::recJoinPendValid(uint8_t i, int inst)
     bool held = false;
     for (uint8_t h = 0; h < liveRecHeldNotesCount; h++)
     {
-        held |= liveRecHeldNotes[h].note == j.pendNote[i];
+        held |= liveRecHeldNotes[h].note == recJoinPend.note[i];
     }
     if (!held)
     {
         return false;
     }
-    const uint8_t pt = j.pendTrack[i];
+    const uint8_t pt = recJoinPend.track[i];
     if (pt == kRecJoinNoTrack)
     {
         return true;
     }
-    if (pt >= kAllTracks || (pt == j.track && player.track[pt].recNoteOnStepIdx == j.step) || !player.track[pt].recOpen || player.track[pt].stepSent.note != j.pendNote[i])
+    if (pt >= kAllTracks || (pt == j.track && player.track[pt].recNoteOnStepIdx == j.step) || !player.track[pt].recOpen || player.track[pt].stepSent.note != recJoinPend.note[i])
     {
         return false;
     }
     const strPattern::strTrack::strStep& ps = currentPattern->track[pt].step[player.track[pt].recNoteOnStepIdx];
-    return ps.note == int8_t(j.pendNote[i]) && ps.instrument == inst;
+    return ps.note == int8_t(recJoinPend.note[i]) && ps.instrument == inst;
 }
 
 #ifdef RECJOIN_DEBUG
@@ -463,12 +475,12 @@ bool Sequencer::recJoinTry(uint8_t track, uint8_t note, uint8_t velocity)
     uint8_t n = j.count;
     uint8_t pendUse[strRecJoin::kPendMax];
     uint8_t pendN = 0;
-    for (uint8_t i = 0; i < j.pendCount && n + 1u < sizeof(notes); i++)
+    for (uint8_t i = 0; i < recJoinPend.count && n + 1u < sizeof(notes); i++)
     {
-        if (recJoinPendValid(i, inst) && j.pendNote[i] != note)
+        if (recJoinPendValid(i, inst) && recJoinPend.note[i] != note)
         {
             pendUse[pendN++] = i;
-            notes[n++] = j.pendNote[i];
+            notes[n++] = recJoinPend.note[i];
         }
     }
     notes[n++] = note;
@@ -489,7 +501,7 @@ bool Sequencer::recJoinTry(uint8_t track, uint8_t note, uint8_t velocity)
     for (uint8_t k = 0; k < pendN; k++)
     {
         const uint8_t i = pendUse[k];
-        const uint8_t pt = j.pendTrack[i];
+        const uint8_t pt = recJoinPend.track[i];
         if (pt != kRecJoinNoTrack)
         {
             clearStep(&currentPattern->track[pt].step[player.track[pt].recNoteOnStepIdx]);
@@ -505,9 +517,9 @@ bool Sequencer::recJoinTry(uint8_t track, uint8_t note, uint8_t velocity)
                 ffHookSeqLiveNoteOff(*this, pt);
             }
         }
-        j.notes[j.count++] = j.pendNote[i];
+        j.notes[j.count++] = recJoinPend.note[i];
     }
-    j.pendCount = 0;
+    recJoinPend.count = 0;
     j.notes[j.count++] = note;
     j.tLast = seqClockUs;
     st.note = int8_t(m.bass);

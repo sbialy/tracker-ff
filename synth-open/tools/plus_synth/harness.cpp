@@ -7,9 +7,11 @@
 // ({ptr, size}). The one dynamic span this file passes (setup()) is built swapped (span10()), the render call takes fixed-extent spans
 // (a plain pointer, same in both). The FileSystem the lib may call is a stub that never reads its span arguments.
 // The lib is never disassembled or patched (its licence, synth/lib/LICENSE-PROPRIETARY.txt): it runs as a black box.
+#include "note_vel.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 #include <memory>
 #include <span>
 #include "PolySynth/Synth.h"
@@ -55,6 +57,164 @@ class NoFs : public polysynth::FileSystem
     void createFolder(const std::string&) override {}
 };
 
+#if defined(FF_PSYN_GUEST)
+// psyn_guest_test.sh: a patch store in guest memory, so a .psyn patch can be saved and loaded again (8 files of up to 16 KB)
+class MemFs : public polysynth::FileSystem
+{
+  public:
+    std::vector<std::string_view> listFiles(const std::string&, std::function<bool(const std::string&)>, tiny_optional<int>) override { return {}; }
+    std::optional<FileHandle> open(const std::string& path, OpenOptions o) override
+    {
+        const bool w = (int(o) & int(OpenOptions::kWrite)) != 0;
+        for (int i = 0; i < 8; i++)
+            if (f_[i].used && f_[i].name == path)
+            {
+                if (w) f_[i].data.clear();
+                f_[i].pos = 0;
+                return reinterpret_cast<FileHandle>(uintptr_t(i + 1));
+            }
+        if (!w) return std::nullopt;
+        for (int i = 0; i < 8; i++)
+            if (!f_[i].used)
+            {
+                f_[i].used = true;
+                f_[i].name = path;
+                f_[i].data.clear();
+                f_[i].pos = 0;
+                return reinterpret_cast<FileHandle>(uintptr_t(i + 1));
+            }
+        return std::nullopt;
+    }
+    void close(FileHandle) override {}
+    bool write(FileHandle h, std::span<const uint8_t> d) override
+    {
+        auto& f = f_[int(reinterpret_cast<uintptr_t>(h)) - 1];
+        const uint8_t* p = lib_ptr(d);
+        f.data.insert(f.data.end(), p, p + lib_len(d));
+        return true;
+    }
+    int32_t read(FileHandle h, std::span<uint8_t> b) override
+    {
+        auto& f = f_[int(reinterpret_cast<uintptr_t>(h)) - 1];
+        const size_t n = std::min(lib_len(b), f.data.size() - f.pos);
+        std::memcpy(lib_ptr(b), f.data.data() + f.pos, n);
+        f.pos += n;
+        return int32_t(n);
+    }
+    bool seek(FileHandle h, int off) override
+    {
+        auto& f = f_[int(reinterpret_cast<uintptr_t>(h)) - 1];
+        const long p = long(f.pos) + off;
+        if (p < 0 || size_t(p) > f.data.size()) return false;
+        f.pos = size_t(p);
+        return true;
+    }
+    void createFolder(const std::string&) override {}
+
+  private:
+    struct File
+    {
+        bool used = false;
+        std::string name;
+        std::vector<uint8_t> data;
+        size_t pos = 0;
+    } f_[8];
+};
+#endif
+
+#if defined(FF_ALIAS_GUEST)
+// alias_guest_test.sh (engine id alias, T-I3): a card in guest memory that LOGS every call the closed lib makes (open, read sizes, seek, list)
+// so the test can pin how the lib reads a .patch file. Files are seeded by the host through h3_put (path in h2_path, bytes in h2_fsbuf).
+// The log is text in h3_log. Paths are kept as the lib gives them (relative to the file system root).
+extern "C" { char h3_log[12288]; int h3_loglen; }
+class LogFs : public polysynth::FileSystem
+{
+  public:
+    struct File { std::string name; std::vector<uint8_t> data; size_t pos = 0; bool used = false; };
+    static File files[16];
+    static void log(const char* fmt, long a = 0, long b = 0, const char* s = "")
+    {
+        if (h3_loglen > int(sizeof h3_log) - 200) return;
+        h3_loglen += snprintf(h3_log + h3_loglen, sizeof h3_log - size_t(h3_loglen), fmt, a, b, s);
+    }
+    std::vector<std::string_view> listFiles(const std::string& path, std::function<bool(const std::string&)> matcher, tiny_optional<int> maxFiles) override
+    {
+        log("L %ld %ld %s\n", maxFiles ? *maxFiles : -1, 0, path.c_str());
+        names.clear();
+        std::string dir = path;
+        while (!dir.empty() && dir.back() == '/') dir.pop_back();
+        for (auto& f : files)
+        {
+            if (!f.used) continue;
+            const size_t k = f.name.rfind('/');
+            const std::string d = k == std::string::npos ? "" : f.name.substr(0, k);
+            if (d != dir) continue;
+            const std::string b = k == std::string::npos ? f.name : f.name.substr(k + 1);
+            if (!matcher || matcher(b)) names.push_back(b);
+            if (maxFiles && int(names.size()) >= *maxFiles) break;
+        }
+        std::vector<std::string_view> v;
+        for (const auto& n : names) v.emplace_back(n);
+        log("L= %ld %ld %s\n", long(v.size()));
+        return v;
+    }
+    std::optional<FileHandle> open(const std::string& path, OpenOptions o) override
+    {
+        const bool w = (int(o) & int(OpenOptions::kWrite)) != 0;
+        log("O %ld %ld %s\n", w ? 1 : 0, 0, path.c_str());
+        for (int i = 0; i < 16; i++)
+            if (files[i].used && files[i].name == path)
+            {
+                if (w) files[i].data.clear();
+                files[i].pos = 0;
+                return reinterpret_cast<FileHandle>(uintptr_t(i + 1));
+            }
+        if (!w) return std::nullopt;
+        for (int i = 0; i < 16; i++)
+            if (!files[i].used)
+            {
+                files[i].used = true;
+                files[i].name = path;
+                files[i].data.clear();
+                files[i].pos = 0;
+                return reinterpret_cast<FileHandle>(uintptr_t(i + 1));
+            }
+        return std::nullopt;
+    }
+    void close(FileHandle h) override { log("C %ld %ld %s\n", long(files[int(reinterpret_cast<uintptr_t>(h)) - 1].pos)); }
+    bool write(FileHandle h, std::span<const uint8_t> d) override
+    {
+        auto& f = files[int(reinterpret_cast<uintptr_t>(h)) - 1];
+        const uint8_t* p = lib_ptr(d);
+        log("W %ld %ld %s\n", long(lib_len(d)));
+        f.data.insert(f.data.end(), p, p + lib_len(d));
+        return true;
+    }
+    int32_t read(FileHandle h, std::span<uint8_t> b) override
+    {
+        auto& f = files[int(reinterpret_cast<uintptr_t>(h)) - 1];
+        const size_t n = std::min(lib_len(b), f.data.size() - f.pos);
+        std::memcpy(lib_ptr(b), f.data.data() + f.pos, n);
+        log("R %ld %ld %s\n", long(lib_len(b)), long(n));
+        f.pos += n;
+        return int32_t(n);
+    }
+    bool seek(FileHandle h, int off) override
+    {
+        auto& f = files[int(reinterpret_cast<uintptr_t>(h)) - 1];
+        const long p = long(f.pos) + off;
+        const bool ok = p >= 0 && size_t(p) <= f.data.size();
+        log("S %ld %ld %s\n", off, ok ? 1 : 0);
+        if (!ok) return false;
+        f.pos = size_t(p);
+        return true;
+    }
+    void createFolder(const std::string& path) override { log("M %ld %ld %s\n", 0, 0, path.c_str()); }
+    std::vector<std::string> names;
+};
+LogFs::File LogFs::files[16];
+#endif
+
 class Keys : public polysynth::MidiSource
 {
   public:
@@ -98,7 +258,11 @@ int h_init(int type, int voices)
     g_synth = polysynth::Synth::createSynth([](size_t) -> void* { return nullptr; });   // as the firmware: no large buffer modules
     if (!g_synth) return -1;
     h_step = 11;
+#if defined(FF_PSYN_GUEST)
+    g_synth->addFileSystem(polysynth::Synth::FileSystemId::kPatches, std::make_unique<MemFs>());   // psyn_guest_test: save and reload
+#else
     g_synth->addFileSystem(polysynth::Synth::FileSystemId::kPatches, std::make_unique<NoFs>());
+#endif
     g_synth->addFileSystem(polysynth::Synth::FileSystemId::kWorkspace, std::make_unique<NoFs>());
     h_step = 12;
     g_store = g_synth->createPatchStore(polysynth::Synth::FileSystemId::kPatches, true);
@@ -414,6 +578,30 @@ int h2_init()
     return 0;
 }
 void h2_addfs(int id) { g2_synth->addFileSystem(static_cast<polysynth::Synth::FileSystemId>(id), std::make_unique<HostFs>(id)); }
+#if defined(FF_ALIAS_GUEST)
+// alias_guest_test: the logging card instead of the host file system trap
+void h3_addfs(int id) { g2_synth->addFileSystem(static_cast<polysynth::Synth::FileSystemId>(id), std::make_unique<LogFs>()); }
+int h3_put(int len)   // path in h2_path, bytes in h2_fsbuf
+{
+    for (auto& f : LogFs::files)
+        if (!f.used || f.name == h2_path)
+        {
+            f.used = true;
+            f.name = h2_path;
+            f.data.assign(h2_fsbuf, h2_fsbuf + len);
+            return 1;
+        }
+    return 0;
+}
+int h3_get(int i)   // file i: path in h2_path, bytes in h2_fsbuf, the length (-1 when unused)
+{
+    if (i < 0 || i >= 16 || !LogFs::files[i].used) return -1;
+    std::strncpy(h2_path, LogFs::files[i].name.c_str(), sizeof h2_path - 1);
+    std::memcpy(h2_fsbuf, LogFs::files[i].data.data(), LogFs::files[i].data.size());
+    return int(LogFs::files[i].data.size());
+}
+void h3_logclear() { h3_loglen = 0; h3_log[0] = 0; }
+#endif
 int h2_store(int fs, int folders)
 {
     for (int i = 0; i < 4; i++)
@@ -601,7 +789,7 @@ struct NoCache
 };
 void* hAlloc(uint32_t, uint32_t) { return nullptr; }   // init only on the unit (beginAlloc), no engine of the set asks
 uint32_t hCycles() { return 0; }
-const void* hQuery(uint32_t) { return nullptr; }
+const void* hQuery(uint32_t id) { return id == PLUG_EXT_NOTE ? &notevel::g_note : nullptr; }   // ABI 1.6: the note velocity PlugSynthVoice.cpp writes before every note_on
 float hSin(float x) { return sinf(x); }
 float hCos(float x) { return cosf(x); }
 float hTan(float x) { return tanf(x); }
@@ -620,17 +808,21 @@ const plug_host g_plugHost = {
 extern "C"
 {
 uint8_t h2_plg[64 * 1024];
-// loads h2_plg[0..len) into code slot `slot` (0..2) and registers the engine: its type id, or plugimx::attach's error, -100 - plug::Err
-int h2_plug_attach(int slot, int len)
+// loads h2_plg[0..len) into code slot `slot` (0..2) and registers the engine: its type id, or plugimx::attach's error, -100 - plug::Err.
+// wantType: the type the manifest listed (-1 any), the image's attachFile checks it and the tables against the slot (review 2.1 12, R2-17)
+int h2_plug_attach(int slot, int len, int wantType)
 {
     if (slot < 0 || slot >= polysynth::plugimx::kSlots || len <= 0 || len > int(sizeof h2_plg)) return -2;
     polysynth::plugimx::detach(slot);
     uint32_t entry = 0;
     NoCache ops;
     uint8_t* s = g_plugSlot[slot];
-    const plug::Err e = plug::loadImage(h2_plg, uint32_t(len), PLUG_KIND_SYNTH, s, plug::kImxSynthSlotBytes, uint32_t(uintptr_t(s)), entry, ops);
+    plug::Span span;
+    const plug::Err e = plug::loadImage(h2_plg, uint32_t(len), PLUG_KIND_SYNTH, s, plug::kImxSynthSlotBytes, uint32_t(uintptr_t(s)), entry, ops, &span);
     if (e != plug::kOk) return -100 - int(e);
-    return polysynth::plugimx::attach(slot, entry, &g_plugHost);
+    const int r = polysynth::plugimx::attach(slot, entry, &g_plugHost, &span, wantType);
+    if (r < 0) polysynth::plugimx::detach(slot);
+    return r;
 }
 void h2_plug_detach(int slot) { polysynth::plugimx::detach(slot); }
 // paraphony (the plus sim's Synth::plugChordPara and plugNoteChord, host_plusproxy.cpp): PlugSynthVoice chordInfo and noteChord.
@@ -673,7 +865,7 @@ int32_t imxFiles(uint32_t op, uint32_t a, uint32_t b, void* buf, uint32_t n, con
         h2_files_path[sizeof h2_files_path - 1] = 0;
     }
     else h2_files_path[0] = 0;
-    if (op == kFilesRead || op == kFilesReadPath)
+    if (op == kFilesRead || op == kFilesReadPath || op == kSampleLoad)
     {
         int32_t whole = -1;
         uint32_t done = 0;
@@ -693,7 +885,7 @@ int32_t imxFiles(uint32_t op, uint32_t a, uint32_t b, void* buf, uint32_t n, con
     }
     h2_files = { op, a, b, n < sizeof h2_files_name ? n : uint32_t(sizeof h2_files_name), 0 };
     h2_files_trap();
-    if (buf && n && h2_files.ret >= 0 && (op == kFilesName || op == kFilesNext))
+    if (buf && n && h2_files.ret >= 0 && (op == kFilesName || op == kFilesNext || op == kSamplePin))
     {
         const uint32_t k = n < sizeof h2_files_name ? n : uint32_t(sizeof h2_files_name);
         std::memcpy(buf, h2_files_name, k);
@@ -716,3 +908,171 @@ int h2_view(int typeId, int count, int n)
 }
 void h2_note_chord(int part, int note, int cs) { polysynth::plugimx::noteChord(part, uint8_t(note), uint8_t(cs & 0xFF), int8_t(uint8_t(cs >> 8))); }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// ABI 1.5 cpu_rules on the IMX plugin loader (PlugSynthVoice.cpp moduleCpuRule, cpu_rules_guest.py): a fake synth engine of this guest declares
+// its rules, h2_cpu_fake attaches it through the image's attach(), h2_cpu_ask reads what the Patch Vary would read (synthvary::cpuLimit, the
+// module hook first and the host table of SynthVaryRule.h behind it)
+#include "SynthVaryRule.h"
+#include "audio/synth_engine.h"
+namespace
+{
+const char* const kFakeNames[] = { "Antialias", "A Wave", "Foo", "Level" };
+plug_synth_param g_fakeParams[4];
+plug_cpu_rule g_fakeRules[PLUG_CPU_RULES_MAX + 1];
+plug_ext_synth g_fakeExt;
+plug_desc g_fakeDesc;
+void fakeNoteOn(void*, const void*, const void*) {}
+void fakeNoteOff(void*, const void*) {}
+uint32_t fakeRender(void*, const void*, float, float, float*, float*) { return 0; }
+const void* fakeQuery(uint32_t id) { return id == PLUG_EXT_SYNTH ? &g_fakeExt : nullptr; }
+const plug_desc* fakeEntry(const plug_host*, uint32_t)
+{
+    g_fakeDesc = plug_desc{};
+    g_fakeDesc.struct_size = sizeof(plug_desc);
+    g_fakeDesc.kind = PLUG_KIND_SYNTH;
+    g_fakeDesc.name = "FAKE";
+    g_fakeDesc.query = fakeQuery;
+    return &g_fakeDesc;
+}
+}   // namespace
+extern "C"
+{
+uint32_t h2_cpu_cap_bits, h2_cpu_mask;
+// the engine of type `type` in slot `slot`, mode 0: ABI 1.5 with three rules (Antialias cap 5, Foo cap 0, an index past param_count),
+// 1: struct_size of ABI 1.4 (ends at view, the rules are not read), 2: PLUG_CPU_RULES_MAX + 1 entries (ignored whole), 3: count 0.
+// Returns attach()'s answer (the type id)
+int h2_cpu_fake(int slot, int type, int mode)
+{
+    for (int i = 0; i < 4; i++)
+        g_fakeParams[i] = plug_synth_param{ kFakeNames[i], 0.0f, 0.0f, 10.0f, uint8_t(PLUG_FMT_PCT), uint8_t(PLUG_CURVE_LINEAR), nullptr };
+    const plug_cpu_rule kRules[] = { PLUG_CPU_CAP_RULE(0, 5.0f), PLUG_CPU_CAP_RULE(2, 0.0f), PLUG_CPU_CAP_RULE(9, 0.0f) };
+    std::memset(g_fakeRules, 0, sizeof g_fakeRules);
+    std::memcpy(g_fakeRules, kRules, sizeof kRules);
+    if (mode == 2)
+        for (uint32_t i = 0; i <= PLUG_CPU_RULES_MAX; i++) g_fakeRules[i] = plug_cpu_rule PLUG_CPU_CAP_RULE(0, 5.0f);
+    g_fakeExt = plug_ext_synth{};
+    g_fakeExt.struct_size = mode == 1 ? uint32_t(offsetof(plug_ext_synth, cpu_rules)) : uint32_t(sizeof(plug_ext_synth));
+    g_fakeExt.layout = PLUG_SYNTH_LAYOUT(sizeof(ot::audio::SynthVoice), sizeof(ot::audio::SynthParams), sizeof(ot::audio::SynthNote),
+                                         sizeof(ot::audio::SynthSlotScratch));
+    g_fakeExt.stored = type;
+    g_fakeExt.patch_engine = type;
+    g_fakeExt.type_id = type;
+    g_fakeExt.name = "FAKE";
+    g_fakeExt.params = g_fakeParams;
+    g_fakeExt.param_count = 4;
+    g_fakeExt.volume_param = -1;
+    g_fakeExt.max_voices = 1;
+    g_fakeExt.note_on = fakeNoteOn;
+    g_fakeExt.note_off = fakeNoteOff;
+    g_fakeExt.render = fakeRender;
+    g_fakeExt.cpu_rules = g_fakeRules;
+    g_fakeExt.cpu_rule_count = mode == 0 ? 3 : mode == 2 ? PLUG_CPU_RULES_MAX + 1 : 0;
+    polysynth::plugimx::detach(slot);
+    return polysynth::plugimx::attach(slot, uint32_t(uintptr_t(fakeEntry)), &g_plugHost);
+}
+// the parameter named in h2_buf of engine `type`: 1 when the module hook answered, else 0 (the table answers or no rule). The answer
+// of synthvary::cpuLimit (what Synth::varyPatch uses) is left in h2_cpu_cap_bits (float bits) and h2_cpu_mask
+int h2_cpu_ask(int type)
+{
+    float c = -1.0f;
+    uint32_t m = 0;
+    const bool hook = synthvary::g_moduleCpuRule && synthvary::g_moduleCpuRule(type, h2_buf, &c, &m);
+    const synthvary::CpuLimit l = synthvary::cpuLimit(type, h2_buf);
+    std::memcpy(&h2_cpu_cap_bits, &l.cap, 4);
+    h2_cpu_mask = l.mask;
+    return hook ? 1 : 0;
+}
+}
+
+#if defined(FF_PSYN_GUEST)
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// psyn_guest_test.sh (round poly-psyn-host-210): the CE .psyn host of the image (core/synth/engines/PsynSynthVoice.cpp) in this guest. The
+// card is one file the test writes into h2_psyn (name in h2_psyn_name, h2_psyn_len bytes), the Model list is a synthtypes::List of the
+// stock built-ins. Host tooling only.
+#include "PsynSynthVoice.h"
+#include "synth_types.h"
+extern "C"
+{
+uint8_t h2_psyn[192 * 1024];
+int h2_psyn_len;
+char h2_psyn_name[48];
+char h2_psyn_msg[2][48];
+}
+namespace
+{
+synthtypes::List g_types;
+// the card's stored number map /System/Synths/psyn_ids.txt (PsynIds.h), -1: no such file
+char g_ids[512];
+int g_idsLen = -1;
+bool idsPath(const char* path)
+{
+    const size_t l = std::strlen(path);
+    return l >= 12 && !std::strcmp(path + l - 12, "psyn_ids.txt");
+}
+int psynList(const char*, char* names, int max)
+{
+    if (max < 1 || h2_psyn_len <= 0) return 0;
+    snprintf(names, 48, "%s", h2_psyn_name);
+    return 1;
+}
+int32_t psynRead(const char* path, uint32_t off, void* buf, uint32_t cap)
+{
+    if (idsPath(path))
+    {
+        if (g_idsLen < 0 || off > uint32_t(g_idsLen)) return -1;
+        const uint32_t n = std::min<uint32_t>(cap, uint32_t(g_idsLen) - off);
+        std::memcpy(buf, g_ids + off, n);
+        return int32_t(n);
+    }
+    if (off > uint32_t(h2_psyn_len)) return -1;
+    const uint32_t n = std::min<uint32_t>(cap, uint32_t(h2_psyn_len) - off);
+    std::memcpy(buf, h2_psyn + off, n);
+    return int32_t(n);
+}
+int32_t psynWrite(const char* path, const void* buf, uint32_t len)
+{
+    if (!idsPath(path) || len > sizeof g_ids) return -1;
+    std::memcpy(g_ids, buf, len);
+    g_idsLen = int(len);
+    return int32_t(len);
+}
+}   // namespace
+extern "C"
+{
+// lists the card's .psyn (PsynSynthVoice.cpp scan): how many joined the list
+int h2_psyn_scan()
+{
+    static const int32_t kTypes[synthtypes::kBuiltins] = { 1, 2, 4, 5, 6, 7, 8 };
+    static const char* const kNames[synthtypes::kBuiltins] = { "ACD", "FAT", "VAP", "WTFM", "PERC", "DIRT", "CHIP" };
+    g_types.reset(kTypes, kNames);
+    return polysynth::psynimx::scan(polysynth::psynimx::Io{ psynList, psynRead, psynWrite }, g_types);
+}
+// the stored number the scan gave the .psyn, -1 none
+int h2_psyn_stored()
+{
+    for (int st = polysynth::psynimx::kStoredFirst; st <= polysynth::psynimx::kStoredLast; st++)
+        if (g_types.uiForStored(st) >= 0) return st;
+    return -1;
+}
+// Synth::attachCardEngine for a .psyn: its type id or -1
+int h2_psyn_attach(int stored) { return polysynth::psynimx::attach(stored) ? polysynth::psynimx::kTypeBase + stored : -1; }
+int h2_psyn_missing(int stored) { return g_types.missing(stored) ? 1 : 0; }
+int h2_psyn_refused() { return polysynth::psynimx::refusedCount(); }
+int h2_psyn_refusal() { return polysynth::psynimx::refusalText(h2_psyn_msg[0], 48, h2_psyn_msg[1], 48) ? 1 : 0; }
+int h2_psyn_used() { return int(polysynth::psynimx::arenaUsed()); }
+// saves the patch of h_init under the name in h2_buf, 1 on success
+int h_psyn_save() { return g_store && g_patch ? int(g_store->savePatch(std::string(h2_buf), *g_patch)) : -1; }
+// a new patch of type `type` loaded from the name in h2_buf takes the instrument's place: the load result (1 ok)
+int h_psyn_reload(int type)
+{
+    if (!g_store || !g_instr) return -1;
+    auto p = g_store->createPatch(type);
+    if (!p) return -2;
+    const int r = int(g_store->loadPatch(std::string(h2_buf), *p, true));
+    g_patch = std::move(p);
+    g_instr->assignPatch(g_patch);
+    return r;
+}
+}
+#endif

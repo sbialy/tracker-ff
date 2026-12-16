@@ -45,7 +45,7 @@ SD Card
 *(If the `/Themes/` folder doesn't exist, the Tracker creates it automatically upon entering the Config menu).*
 
 ### Selecting a Theme
-1. On your Tracker, open **Config** (`Shift + Master` or via Menu).
+1. On your Tracker, open **Config** (the Config key or via Menu).
 2. Scroll to **Display theme**.
 3. Turn the jog wheel to cycle through built-in themes (`Original`, `Monochrome`, `Anniversary`) and your custom themes from `/Themes/`.
 

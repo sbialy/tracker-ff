@@ -12,6 +12,7 @@
 
 #include "core/songTimer.h"
 
+#include "CardLayout.h"
 #include "TrackerImpl.h"
 #include "cr_section_macros.h"
 
@@ -34,7 +35,9 @@ static void functPads(uint8_t pad, uint8_t state, int16_t velo);
 
 static void functMenu(uint8_t state);
 
-__NOINIT(EXTERNAL_RAM) static char s_infoText[220];
+__NOINIT(EXTERNAL_RAM) static char s_infoText[260];
+// The Images folder of the card (CardLayout.h: <system root>/Images or the old /Images), resolved when the viewer starts
+static char s_imagesDir[24];
 static void functMiniMiddle();
 
 void cImageViewer::update()
@@ -43,8 +46,8 @@ void cImageViewer::update()
     {
         if (display.getImgLoadState() == 0 || display.getImgLoadState() == 3)
         {
-            char path[64];
-            snprintf(path, sizeof(path), "Images/%s/%d", actualFolderName, imageNumber);
+            char path[96];
+            snprintf(path, sizeof(path), "%s/%s/%d", s_imagesDir, actualFolderName, imageNumber);
 
             if (display.readImgFromSd(path, ImageViewerJpegAddress, 800, 390))
             {
@@ -78,6 +81,7 @@ void cImageViewer::start(uint32_t options)
     }
 
     strcpy(actualFolderName, &manualFolderNames[options][0]);
+    cardlayout::dir(TrackerImpl::getInstance()->getPlatform()->getFileSystem(), cardlayout::kImages, s_imagesDir, sizeof s_imagesDir);
 
     songTimer.hide();
 
@@ -143,15 +147,15 @@ void cImageViewer::setDefaultScreenFunct()
 bool cImageViewer::imageExists(uint8_t number)
 {
     FileSystem* fileSystem = TrackerImpl::getInstance()->getPlatform()->getFileSystem();
-    char path[64];
+    char path[96];
 
-    snprintf(path, sizeof(path), "Images/%s/%d.jpg", actualFolderName, number);
+    snprintf(path, sizeof(path), "%s/%s/%d.jpg", s_imagesDir, actualFolderName, number);
     if (fileSystem->exists(path))
     {
         return true;
     }
 
-    snprintf(path, sizeof(path), "Images/%s/%d.jpeg", actualFolderName, number);
+    snprintf(path, sizeof(path), "%s/%s/%d.jpeg", s_imagesDir, actualFolderName, number);
     return fileSystem->exists(path);
 }
 
@@ -174,12 +178,15 @@ void cImageViewer::refreshImage()
 
         snprintf(s_infoText,
                  sizeof(s_infoText),
-                 "No images found in /Images/%s/"
+                 "No images found in %s/%s/"
                  "\n\nPlace up to 48 baseline JPEG images (max 800 x 390 px) in:"
-                 "\n/Images/%s/1.jpg ... /Images/%s/48.jpg"
+                 "\n%s/%s/1.jpg ... %s/%s/48.jpg"
                  "\n\nUse Left/Right, the Jog-wheel, or Pads 1-48 to switch images.",
+                 s_imagesDir,
                  actualFolderName,
+                 s_imagesDir,
                  actualFolderName,
+                 s_imagesDir,
                  actualFolderName);
 
         display.setControlShow(infoTextBox);

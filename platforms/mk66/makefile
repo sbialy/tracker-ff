@@ -21,14 +21,13 @@ CORE_BUILD_DIR	?= $(TRACKER_DIR)/build-MK66-$(PRODUCT)
 
 # Real flash image = text + data (.data load image sits after .text). 0xFF000 keeps the last 4 KB sector free.
 FLASH_IMG_MAX	?= 1044480
-# TRIM=1 (top Makefile, SYNTH_OPEN=1 builds only): the platform at -Os, -DFW_TRIM, linked against newlib-nano. The top
+# SYNTH_OPEN=1 (top Makefile) is the trim build: the platform at -Os, -DFW_TRIM, linked against newlib-nano. The top
 # Makefile also gives it its own BUILD_DIR (build-trim) so the objects never mix with a plain build.
-TRIM		?=
 # Extra linker flags (the SYNTH_OPEN build asks for a link map: -Xlinker -Map=...)
 LINK_EXTRA	?=
 # binutils 2.39 and newer warn about the RWX LOAD segment (the AUDIO_CORE_RAM code is meant to be there, the MK66 has no
-# MMU or NX). Older ld (the pinned 10.3, binutils 2.35) rejects the flag, so ask ld whether it knows it. Image bytes are unchanged.
-NO_WARN_RWX	:= $(shell $(TOOLCHAIN)ld --help 2>/dev/null | grep -q -e --no-warn-rwx-segments && echo -Xlinker --no-warn-rwx-segments)
+# MMU or NX). The 12.3 ld knows the flag. Image bytes are unchanged.
+NO_WARN_RWX	:= -Xlinker --no-warn-rwx-segments
 BUILD_DIR	:= build
 OBJ_DIR 	:= $(BUILD_DIR)/obj/
 RM 			:= rm -rf
@@ -55,13 +54,10 @@ ifeq ($(USB_MSC),1)
 CPP_SRCS	+= $(wildcard ./usbmsc/*.cpp)
 endif
 ASM_SRCS 	+= $(shell find ./3rdparty/ -name *.S)
-# TRIM=1 only: word-wise memcpy / memset, newlib-nano's are byte loops (about 8 cycles per byte) and the audio interrupt uses them
-# every block. TRIM_FASTMEM=0 leaves them out (A/B builds that isolate the nano link)
-TRIM_FASTMEM ?= 1
-ifeq ($(TRIM),1)
-ifneq ($(TRIM_FASTMEM),0)
+# SYNTH_OPEN=1 only: word-wise memcpy / memset, newlib-nano's are byte loops (about 8 cycles per byte) and the audio interrupt uses them
+# every block.
+ifeq ($(SYNTH_OPEN),1)
 ASM_SRCS 	+= ./source/fastmem.S
-endif
 endif
 
 _CPP_OBJS	= $(patsubst ./%.cpp, %.o, $(CPP_SRCS))
@@ -98,7 +94,7 @@ endif
 # USB_MSC=1: the SD card can be a USB drive for the computer (mass storage, Bulk-Only, SCSI transparent) in Drive mode.
 # Compiled in, switched at start like USB_AUDIO: the descriptor set is picked in usb_init from the EEPROM boot flag of
 # Config > Features > USB drive (off by default). Off enumerates exactly like a build without it (usbmsc/test/usb_desc_test.sh).
-# Pass the same flag to the core (the top Makefile does, it reaches both). Dev images only until the device rows pass.
+# Pass the same flag to the core (the top Makefile does, it reaches both). In the release recipe (USB_MSC=1 in config/ff_release.mk), off at run time until the user turns it on.
 USB_MSC	?= 0
 ifeq ($(USB_MSC),1)
 DEFINES+=-DFEATURE_USB_MSC
@@ -106,36 +102,36 @@ INCLUDES+=-I./usbmsc
 endif
 
 COMPILER_OPTIONS=-fno-common -g -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb -fstack-usage -specs=nano.specs -Wall -Wextra -c -ffunction-sections -fdata-sections -ffreestanding -fno-builtin 
-# Crash-class warnings, warn only, see core/makefile (CRASH_WARN= switches them off)
-CRASH_WARN ?= -Wstack-usage=512 -Wvla
-COMPILER_OPTIONS+=$(CRASH_WARN)
+# Crash-class warnings, warn only, see core/makefile
+COMPILER_OPTIONS+=-Wstack-usage=512 -Wvla
+# PATH_MAP_FLAGS (set by the top Makefile for make original): -ffile-prefix-map=<repo root>=. keeps __FILE__ strings independent of the checkout path
+COMPILER_OPTIONS+=$(PATH_MAP_FLAGS)
 ifdef DEBUG
 COMPILER_OPTIONS+=-Og -DDEBUG
 else
 COMPILER_OPTIONS+=-O2 -DNDEBUG
 endif
 
-ifeq ($(TRIM),1)
+ifeq ($(SYNTH_OPEN),1)
 # The compile flags above already say -specs=nano.specs, the stock link line does not (full newlib and libstdc++).
 # %f (about 50 UI call sites) comes from our own _printf_float hook (source/printf_float.cpp, ff::fm::formatFloat), which replaces
 # newlib's weak one, so the link needs no -u _printf_float and carries no dtoa / mprec. scanf float is not used
-COMPILER_OPTIONS+=-Os $(if $(filter 1,$(FW_LTO)),-flto)
+COMPILER_OPTIONS+=-Os -flto
 DEFINES+=-DFW_TRIM
 TRIM_LINK	:= -specs=nano.specs
 endif
 
-# SDRAM_FILE_POOLS=1 (top Makefile, SYNTH_OPEN=1 builds): the FatFs FIL pool and the SdFile pool stay in the SDRAM
+# SYNTH_OPEN=1 (top Makefile, the SYNTH_OPEN builds): the FatFs FIL pool and the SdFile pool stay in the SDRAM
 # as before tracker-ce 5b6b0f2, which moved them (about 19.6 KB) into the internal RAM the plugin slots and heap need.
+# The runtime extension hooks (FEATURE_EXT_HOOKS: PlatformImpl power down, util.cpp LOGE) are part of every SYNTH_OPEN image too, no switch.
 # The stock build leaves it off and stays byte-identical to upstream.
-ifeq ($(SDRAM_FILE_POOLS),1)
+ifeq ($(SYNTH_OPEN),1)
 DEFINES+=-DFW_SDRAM_FILE_POOLS
+DEFINES+=-DFEATURE_EXT_HOOKS
 endif
 
-ifeq ($(PRODUCT), MINI)
-DEFINES+=-DTRACKER_MINI
-else ifeq ($(PRODUCT), ORIGINAL)
-else 
-$(error Invalid PRODUCT value $(PRODUCT))
+ifneq ($(PRODUCT), ORIGINAL)
+$(error Invalid PRODUCT value $(PRODUCT), the MK66 platform builds the ORIGINAL only)
 endif
 
 CPP_OPTIONS=-std=gnu++17 -felide-constructors -includecstdint -fno-rtti -fno-exceptions 

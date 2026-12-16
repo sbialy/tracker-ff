@@ -45,7 +45,7 @@ AUDIO_CORE_RAM void audioEngine::updateSynthAuto(int synthIdx)
     synthAutoMask[synthIdx] = mask;
 }
 
-void audioEngine::resetSynthAuto()
+AUDIO_COLD_OS void audioEngine::resetSynthAuto()
 {
     DISABLE_AUDIO_INTERRUPTS();
     for (int synthIdx = 0; synthIdx < kSynthParts; synthIdx++)

@@ -57,6 +57,36 @@ static bool isSilentOrMissing(const audio_block_t* block)
 }
 #endif
 
+#if defined(AUDIO_FX_MUTE) && !defined(AUDIO_NULL_IS_SILENCE)
+// Cold: only while a missing input block is met (the stock reverb returns then). Muted, the tail rings on zeros: a block of them, nullptr
+// when not muted or the pool is empty.
+__attribute__((noinline)) AUDIO_CORE_FLASH audio_block_t* AudioEffectPolyverb::allocateZeroed()
+{
+    if (!muteGate.muted())
+        return nullptr;
+    audio_block_t* b = allocate();
+    if (b != nullptr)
+        memset(b->data, 0, sizeof(b->data));
+    return b;
+}
+#endif
+
+#if defined(AUDIO_FX_MUTE) && defined(PLATFORM_IMX)
+// Tracker+ / Mini: the rare mute paths out of the SRAM_ITC update (a few hundred bytes of room there), same steps as the inline ones of the MK66.
+__attribute__((noinline)) AUDIO_CORE_FLASH void AudioEffectPolyverb::muteSleepSlow(uint8_t muteStep)
+{
+    if (muteStep == FxMuteGate::kEnterSleep)
+        reverb.Reset();
+    muteGate.sleep(this);
+}
+
+__attribute__((noinline)) AUDIO_CORE_FLASH void AudioEffectPolyverb::muteFadeSlow(audio_block_t* left, audio_block_t* right)
+{
+    FxMuteGate::ramp(left->data, muteGate.rampFrom(), muteGate.rampTo());
+    FxMuteGate::ramp(right->data, muteGate.rampFrom(), muteGate.rampTo());
+}
+#endif
+
 AUDIO_CORE_RAM void AudioEffectPolyverb::update(void)
 {
     if (isBlockedUpdate)
@@ -65,17 +95,23 @@ AUDIO_CORE_RAM void AudioEffectPolyverb::update(void)
     audio_block_t* block_left;
     audio_block_t* block_right;
 
-#ifdef AUDIO_NULL_IS_SILENCE
+#ifdef AUDIO_FX_MUTE
     const FxMuteGate::Step muteStep = muteGate.step();
     if (muteStep >= FxMuteGate::kEnterSleep)
     {
         // muted, the tail has rung and faded: a clean reverb for the wake (the SRAM lines zeroed once), then the reverb and its send
         // mixer leave update_all (their queued inputs released)
+#ifdef PLATFORM_IMX
+        muteSleepSlow(muteStep);
+#else
         if (muteStep == FxMuteGate::kEnterSleep)
             reverb.Reset();
         muteGate.sleep(this);
+#endif
         return;
     }
+#endif
+#ifdef AUDIO_NULL_IS_SILENCE
     // a missing input is silence: the reverb tail keeps ringing (stock took a block of zeros here, and left the other input unread)
     block_left = receiveWritable(0);
 #ifdef FW_STEREO_SENDS
@@ -88,6 +124,7 @@ AUDIO_CORE_RAM void AudioEffectPolyverb::update(void)
     block_right = receiveWritable(1);
     const bool silentIn = isSilentOrMissing(block_left) && isSilentOrMissing(block_right);
 #endif
+#ifndef PLATFORM_IMX // the quiet sleep of the reverb (Reverb::IsQuiet) exists on SYNTH_OPEN images only (the MK66 side of the rule), Tracker+ / Mini always run it
     if (silentIn && reverb.IsQuiet())
     {
         // Silent input and a reverb that has decayed below 1 LSB everywhere (the line buffers are zero): nothing to compute, nothing to
@@ -104,6 +141,9 @@ AUDIO_CORE_RAM void AudioEffectPolyverb::update(void)
         reverb.SkipQuiet(AUDIO_BLOCK_SAMPLES);
         return;
     }
+#else
+    (void)silentIn;
+#endif
     if (block_left == NULL)
     {
         block_left = allocate();
@@ -136,9 +176,19 @@ AUDIO_CORE_RAM void AudioEffectPolyverb::update(void)
     }
 #else
     block_left = receiveWritable(0);
+#ifdef AUDIO_FX_MUTE
+    // Muted (the tail rings, then fades): a missing input block is silence, as on the Original. The stock reverb returns here and the tail
+    // would freeze, not ring, whenever no track hands its send mixer a block. Not muted: unchanged.
+    if (block_left == NULL)
+        block_left = allocateZeroed();
+#endif
     if (block_left == NULL)
         return;
     block_right = receiveWritable(1);
+#ifdef AUDIO_FX_MUTE
+    if (block_right == NULL)
+        block_right = allocateZeroed();
+#endif
     if (block_right == NULL)
     {
         release(block_left);
@@ -147,19 +197,32 @@ AUDIO_CORE_RAM void AudioEffectPolyverb::update(void)
 #endif
 
 #ifdef FW_STEREO_SENDS
-    reverb.Process(block_left->data, block_right->data, AUDIO_BLOCK_SAMPLES, isSilentOrMissing(block_side) ? nullptr : block_side->data);
+    {
+        // a silent side while the side tail rings (review 2.1 R2-25): the side lines run on zeros, the loop is the one of a side block
+        static const int16_t kSideZero[AUDIO_BLOCK_SAMPLES] = {};
+        const int16_t* const sideData = isSilentOrMissing(block_side) ? nullptr : block_side->data;
+        reverb.Process(block_left->data, block_right->data, AUDIO_BLOCK_SAMPLES,
+                       sideData != nullptr ? sideData : (reverb.SideTailPending() ? kSideZero : nullptr));
+        reverb.SideBlockDone(sideData != nullptr, AUDIO_BLOCK_SAMPLES);
+    }
     if (block_side)
         release(block_side);
 #else
     reverb.Process(block_left->data, block_right->data, AUDIO_BLOCK_SAMPLES);
 #endif
-#ifdef AUDIO_NULL_IS_SILENCE
+#if defined(AUDIO_NULL_IS_SILENCE) && !defined(PLATFORM_IMX)
     if (!silentIn)
         reverb.ClearQuiet();
+#endif
+#ifdef AUDIO_FX_MUTE
     if (muteStep == FxMuteGate::kFade)
     {
+#ifdef PLATFORM_IMX
+        muteFadeSlow(block_left, block_right);
+#else
         FxMuteGate::ramp(block_left->data, muteGate.rampFrom(), muteGate.rampTo());
         FxMuteGate::ramp(block_right->data, muteGate.rampFrom(), muteGate.rampTo());
+#endif
     }
 #endif
 

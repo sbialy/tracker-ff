@@ -27,7 +27,7 @@ render() {   # render SIM NAME BODY SOURCE: one card, one capture. SOURCE: the s
     local sd="$WORK/sd-$name"
     rm -rf "$sd"; mkdir -p "$sd/Plugins/Master" "$sd/Plugins/Synth"
     rm -f "$WORK/poke" "$WORK/poke.out"
-    UISHOT_POKE="$WORK/poke" UI_SHOT_FATFS_REOPEN=1 "$sim" "$sd" "wait 500; sampletonehz 0 330 6000; samplestereo 1 $src; tap Pattern; wait 300; tempo 120; plen 16; $KICKS; $body; audio 1; wav $WORK/$name.wav; tap Play; wait 6000; tap Play; wav off" > "$WORK/$name.log" 2>&1 || { echo "ui_shot failed ($name)"; tail -3 "$WORK/$name.log"; return 1; }
+    UISHOT_POKE="$WORK/poke" "$sim" "$sd" "wait 500; sampletonehz 0 330 6000; samplestereo 1 $src; tap Pattern; wait 300; tempo 120; plen 16; $KICKS; $body; audio 1; wav $WORK/$name.wav; tap Play; wait 6000; tap Play; wav off" > "$WORK/$name.log" 2>&1 || { echo "ui_shot failed ($name)"; tail -3 "$WORK/$name.log"; return 1; }
     cp "$WORK/poke.out" "$WORK/$name.poke.txt" 2>/dev/null
     [ -s "$WORK/$name.wav" ] || { echo "no WAV ($name)"; return 1; }
 }

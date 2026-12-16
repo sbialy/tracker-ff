@@ -1,6 +1,6 @@
 // Capture, the image's half (ref/capture-move-redesign.md, mtCapture.h): the ring in SDRAM, the tap that writes one event per played note,
 // and the forwarders of the take logic (mtSequencer_captureMod.cpp). In the release image (FEATURE_CAPTURE_MODULE) the take logic is the Capture
-// tenant of /Plugins/Ext/extras.plg: it is loaded with the bundle a few seconds after start (or by the first MOD/IT use, or a Capture press), the
+// tenant of /Plugins/Ext/extras-abi<major>.plg: it is loaded with the bundle a few seconds after start (or by the first MOD/IT use, or a Capture press), the
 // indicator stays hidden while it is not loaded, and the tap keeps filling the ring meanwhile.
 #include "interruptsControl.h"
 #include "mtAudioEngine.h"
@@ -91,7 +91,7 @@ uint8_t Sequencer::captureIndicator()
         return kCapIndHidden;
     }
 #ifdef FEATURE_CAPTURE_MODULE
-    // the bundle loads once the plugin host's key window is over (about 4.8 s after start): the image id and the card read are a stall of
+    // the bundle loads once the plugin host's key window is over (about 4.8 s after start): the card read and the relocation are a stall of
     // the main loop that should not land on the first played note. A missing or refused file is tried again by a Capture press only.
     if (!ext_hooks.capture && !s_tried && ++s_ticks >= 80)
     {
@@ -143,7 +143,7 @@ bool Sequencer::captureCommit()
     {
         if (st == 1)   // ext::ModitState::kMissing: the loader's text names MOD/IT, a Capture press names Capture
         {
-            mtPopups.show(0, "Capture needs extras.plg", "Copy it to Plugins/Ext");
+            mtPopups.show(0, "Capture needs the extras file", line2 ? line2 : "Copy it to Plugins/Ext");
         }
         else if (line2)
         {
@@ -151,7 +151,7 @@ bool Sequencer::captureCommit()
         }
         else
         {
-            mtPopups.show(0, line1 ? line1 : "Capture needs extras.plg");
+            mtPopups.show(0, line1 ? line1 : "Capture needs the extras file");
         }
         return false;
     }

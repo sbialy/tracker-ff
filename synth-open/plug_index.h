@@ -62,7 +62,10 @@ inline Err checkHeader(const plug_file_header& h, uint32_t wantKind)
         (h.flags & PLUG_F_S16))
         return kAbi;
     // the CRC does not cover these 64 bytes: bound every size before any sum (no wrap with a damaged file)
-    if (h.header_size > 1024 || h.image_size > 65536 || h.bss_size > 65536 || h.rebase_count > 16384) return kTooBig;
+    // plugins keep 64 KB, the extension kind (the card console module and extras-abi<major>.plg) 256 KB: the extras bundle's image passed 64 KB
+    // with the fonts and themes (ext_abi.h EXT_REL_BYTES, relocation offsets in words), checkLayout still bounds it by the room it loads into
+    const uint32_t maxImage = wantKind == PLUG_KIND_EXT ? 262144u : 65536u;
+    if (h.header_size > 1024 || h.image_size > maxImage || h.bss_size > 65536 || h.rebase_count > 16384) return kTooBig;
     return kOk;
 }
 

@@ -5,9 +5,13 @@
 #include "ThemeManager.h"
 #include "mtSequencer.h"
 #include "stereoPairs.h"
+#include "track_eq.h"
 #include "mtTuning.h"
 #include "mtTuneScale.h"
+#include "midiLearn.h"
 #include "ff_hooks.h"
+#include "ff_host_seam.h"
+#include "interruptsControl.h"
 
 #include "imageViewer/imageViewerDefs.h"
 
@@ -57,7 +61,7 @@ cMenuGroup menuBase(menuBase, 0, baseMenuGroupCount);
 // stock CE: the group with its ten rows. FF: one row that opens the Project Settings page (File F7), where the nine per-project rows are
 cMenuGroup menuProject(menuBase, "Project Settings", projectMenuGroupCount);
 cMenuGroup menuGeneral(menuBase, "General", generalMenuGroupCount);
-cMenuGroup menuMidi(menuBase, "MIDI", 11 + kSampleTracks + kFfMidiMenuRows);   // + Program in, the last row (a row past the count is not shown)
+cMenuGroup menuMidi(menuBase, "MIDI", 11 + kSampleTracks + kFfMidiMenuRows + 1);   // + Program in and MIDI Glide, the last rows (a row past the count is not shown)
 
 #ifdef PLATFORM_IMX
 cMenuGroup menuUsb(menuBase, "USB", 2);
@@ -261,7 +265,7 @@ const strItemTypeListText ccInModeSetup{ &mtConfig.midi.ccInMode, 4, midiIn };
 const strItemTypeListText ccInChannelSetup{ &mtConfig.midi.ccInChannel, 17, notesChannel };
 const strItemTypeListText middleCSetup{ &mtConfig.midi.middleC, 4, middleC };
 const strItemTypeListTextWithAction slaveClockCompSetup{ &mtConfig.midi.slaveClockComp, std::size(slaveClockComp),  slaveClockComp, setSlaveClockCompValue };
-const strItemTypeListText programInSetup{ &mtConfig.midi.programIn, 2, onOffStateTexts };
+const strItemTypeListText programInSetup{ &mtConfig.midi.programIn, kProgramInModes, programInModeTexts };
 
 cMenuItem melClockIn(menuMidi, "Clock in", nullptr, menuTypeItemListText, &clockInSetup);
 cMenuItem melClockOut(menuMidi, "Clock out", nullptr, menuTypeItemListText, &clockOutSetup);
@@ -314,9 +318,11 @@ cMenuItem melSlaveClockComp(menuMidi,
                             slaveClockCompDesc,
                             menuTypeItemListTextWithAction,
                             &slaveClockCompSetup);
-static const char* const programInDesc =
-  "A MIDI Program Change 1 to 16 on channel 1 to 3 picks bank slot 1 to 16 of Synth 1 to 3 (the Patch FX slot). On the Synth play page it picks the slot of the side on that channel. USB and MIDI In jack.";
+static const char programInDesc[] = EXTRAS_TEXT_REF(EXTRAS_TEXT_H_PROGRAM_IN);   // the text is in extrasTextsData.cpp
 cMenuItem melProgramIn(menuMidi, "Program in", programInDesc, menuTypeItemListText, &programInSetup);
+static const char midiGlideDesc[] = EXTRAS_TEXT_REF(EXTRAS_TEXT_H_MIDI_GLIDE);   // the text is in extrasTextsData.cpp
+const strItemTypeListText midiGlideModeSetup{ &mtConfig.midi.glideMode, kMidiGlideModes, midiGlideModeTexts };
+cMenuItem melMidiGlide(menuMidi, "MIDI Glide", midiGlideDesc, menuTypeItemListText, &midiGlideModeSetup);
 
 // Linked stereo pairs (stereoPairs.h): mtMidi skips the follower track of a pair, so its "Track N in channel" row would do nothing. It is not listed while
 // the pair is linked (the value stays in mtConfig, unlinking lists the row again). Same trick as the USB entry: the children are rewritten in order
@@ -342,6 +348,7 @@ void midiMenuSync()
     {
         menuMidi.setChild(n++, &melProgramIn, melProgramIn.getName());   // Program in, the last row
     }
+    menuMidi.setChild(n++, &melMidiGlide, melMidiGlide.getName()); // MIDI Glide, the last row
     menuMidi.setCount(n);
 }
 
@@ -825,7 +832,7 @@ void cConfigEditor::itemEditorOpen(menu_item_t type,
     itemEditorShown = 1;
 
     showConfigItemLabel(title);
-    showConfigItemDesctription(description);
+    showConfigItemDesctription(extrasTextResolve(description));   // a long help text may live in extras.plg (extrasTexts.h)
 
     switch (type)
     {

@@ -126,7 +126,8 @@ class cHorizontalTracker : public cDisplayControl
                         const strFont* font,
                         const char* string,
                         int8_t length,
-                        int16_t w_limit = 800);
+                        int16_t w_limit = 800,
+                        bool skipFirst = false);
 
     int16_t lastFontHandle;
 

@@ -6,6 +6,7 @@
 #include "RestartMode.h"
 #include "TrackerImpl.h"
 #include "feature_flags.h"
+#include "ff_hooks.h"
 #ifdef FEATURE_FEATURES
 #include "features.h"
 #endif
@@ -87,6 +88,7 @@ void mtSleep::goLowPower()
     features::flush(); // every changed feature file is written before the power goes (the 1 s debounce would lose it)
 #endif
     restartOnce = false;
+    ffHookCleanShutdown(); // a power off right after a project load: the insert start marker is not a crash
 #if defined(EXT_IMX)
     ext_imx_power_down(); // Tracker+ / Mini: the extension module is never called again (synth-open/ext_imx.cpp)
 #endif

@@ -220,7 +220,7 @@ for v in 1 2; do
 done
 # off through the page writes version 3 on 0 and the next start keeps it off (a user who turns it off stays off)
 fresh capturetog; mkdir -p "$O/capturetog/sd/Features"; printf 'feature 1\nid capture\nversion 2\non 0\n' > "$O/capturetog/sd/Features/capture.cfg"
-run capturetog "" "features;$NAV;tap Down 5;wait 300;tap F8;wait 500;tap F8;wait 300;tap Up;wait 200;tap F8;wait 600;wait 1500;features"
+run capturetog "" "features;$NAV;tap Down 4;wait 300;tap F8;wait 500;tap F8;wait 300;tap Up;wait 200;tap F8;wait 600;wait 1500;features"
 end capturetog || r=1
 has capturetog "feature capture on 0 listed 1 value Off" || { echo "    the page did not switch Capture off: $(grep -E 'feature ' "$O/capturetog/log.txt" | tail -3 | tr '\n' ' ')"; r=1; }
 [ "$(cfg capturetog capture)" = "feature 1 id capture version 3 on 0 " ] || { echo "    capture.cfg: $(cfg capturetog capture)"; r=1; }

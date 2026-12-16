@@ -1,7 +1,10 @@
+#include "ff_host_seam.h"
 #include "mtAudioEngine.h"
 #include "Platform.h"
 #include "VoiceStreamManager.h"
 #include "stereoPairs.h"
+#include "track_eq.h"
+#include "send_fx.h"
 #ifdef FEATURE_SYNTH
 #include "PolySynth/sdk/SynthVoiceSDK.h"
 #endif
@@ -27,6 +30,16 @@
 #include <stdlib.h>
 
 #include "mtAudioEngine_ff.inc"
+#include "instrMods.h"
+
+// instrMods.h: the tracking amounts and LFO variants of the sample instruments (project.mtff instr.N.mods), cleared in audioEngine::init and by every project load
+__NOINIT(EXTERNAL_RAM) static instrmods::Store s_instrMods;
+instrmods::Store& instrmods::store() { return s_instrMods; }
+// G10 free slots: the runtime of each voice (block rate state, sums), zeroed by playerEngine::init. Trivial type, no static constructor on SDRAM
+__NOINIT(EXTERNAL_RAM) static instrmods::Voice s_freeVoices[audioEngine::kVoices];
+__NOINIT(EXTERNAL_RAM) static uint16_t s_trigCounts[audioEngine::kVoices];   // G11 Trig env: note ons per track, zeroed by playerEngine::init
+uint16_t* instrmods::trigCounts() { return s_trigCounts; }
+static_assert(audioEngine::kVoices == instrmods::kTrigTracks, "one Trig env source per voice");
 
 static constexpr int kSdStreamBufferSize = (256 + 64) * 1024;
 extern uint8_t externalRamScratchBuff[];
@@ -212,7 +225,7 @@ AUDIO_COLD_OS void audioEngine::beginDelay()
                  mtProject.values.delayFilterFrequency);
 }
 
-void audioEngine::beginReverb()
+AUDIO_COLD_OS void audioEngine::beginReverb()
 {
     polyverb->reset();
     polyverb->setTime(mtProject.values.reverb.size);
@@ -224,6 +237,8 @@ void audioEngine::beginReverb()
 
 AUDIO_COLD_OS void audioEngine::init(Platform* platform, [[maybe_unused]] Synth* synth)
 {
+    instrmods::clear(s_instrMods);
+    trackeq::init();   // the per track EQ flat before the audio runs (IMX: its state is in the external RAM with no init)
     usbStreamPlatform = platform;
     codec = platform->getCodecAudio();
     radio = platform->getRadio();
@@ -317,18 +332,31 @@ AUDIO_COLD_OS void audioEngine::init(Platform* platform, [[maybe_unused]] Synth*
     voiceStreamManager.init(platform->getFileSystem());
 }
 
+#if defined(PLATFORM_IMX) && defined(AUDIO_FX_MUTE)
+__attribute__((noinline)) AUDIO_CORE_FLASH void audioEngine::syncFxMuteFlash()
+{
+    mixerAndFxs.syncFxMute(fxDelayMuted(), fxReverbMuted(), fxAutoMuteActive());
+}
+#endif
+
 AUDIO_CORE_RAM void audioEngine::update()
 {
-#ifdef AUDIO_NULL_IS_SILENCE
-    // the Mixer's Mute of delay and reverb, whatever path set the flags (keys, Solo, project load, new project)
-    // USB 8+3 auto mute (fx_auto_mute.h): the debounce, once per block. A change re-reads every send gain (the refresh bits are served
-    // below, in this same call), the FX gate then follows the effective mute.
+#if defined(AUDIO_NULL_IS_SILENCE) && !defined(PLATFORM_IMX) // Tracker+ / Mini: usbAudioStreaming() is always 0, no 8+3 mode
+    // USB 8+3 auto mute (fx_auto_mute.h, MK66 only): the debounce, once per block. A change re-reads every send gain (the refresh bits are
+    // served below, in this same call), the FX gate then follows the effective mute.
     if (usbStreamPlatform != nullptr &&
         fxAutoMute.tick(usbStreamPlatform->usbAudioStreaming(), AudioStream::renderMode))
     {
         refreshSendsInIrq();
     }
+#endif
+#ifdef AUDIO_FX_MUTE
+    // the Mixer's Mute of delay and reverb, whatever path set the flags (keys, Solo, project load, new project)
+#ifdef PLATFORM_IMX
+    syncFxMuteFlash(); // Tracker+ / Mini: out of line in flash, SRAM_ITC room
+#else
     mixerAndFxs.syncFxMute(fxDelayMuted(), fxReverbMuted(), fxAutoMuteActive());
+#endif
 #endif
     recorder.update();
 
@@ -374,6 +402,9 @@ void audioEngine::updateSdStream()
 AUDIO_CORE_RAM void audioEngine::updateAudioBuffers(void* left, void* right, int length)
 {
     (void)length;
+#ifdef PLATFORM_IMX
+    output.getUsbStream()->syncActive();
+#endif
     output.getStream()->setOutBuffers(left, right);
     AudioStream::update_all();
 }
@@ -411,6 +442,7 @@ AUDIO_COLD_OS void audioEngine::connectVoiceToMixer(AudioVoice* voice, MixerAndF
                           0,
                           mixerAndFxs->getPreFxMixer(MixerAndFxs<kVoices>::FxType::kDelay),
                           idx));
+    mixerAndFxs->setModSend(idx, new AudioConnection(voice->getFilter(), 0, mixerAndFxs->getModMixer(), idx, false)); // m8g-modfx: FX 61
     FF_AE_SIDE_CONNECT_VOICE(voice, idx); // stereo sends: the same filter output into the side mixers
 }
 #else
@@ -434,8 +466,8 @@ AUDIO_COLD_OS void audioEngine::connectVoiceToMixer(AudioVoice* voice, MixerAndF
                           mixerAndFxs->getPreFxMixer(MixerAndFxs<kVoices>::FxType::kReverb),
                           idx));
     connections.push_back(
-      new AudioConnection(voice->getFilter(AudioVoice::VoiceChannels::kRight),
-                          0,
+      new AudioConnection(voice->getFilterOutput(), // the right filter, or the left one while the voice mirror holds
+                          AudioVoice::VoiceChannels::kRight,
                           mixerAndFxs->getPreFxMixer(MixerAndFxs<kVoices>::FxType::kReverb),
                           kVoices + kInputsChannels + idx));
 
@@ -445,10 +477,13 @@ AUDIO_COLD_OS void audioEngine::connectVoiceToMixer(AudioVoice* voice, MixerAndF
                           mixerAndFxs->getPreFxMixer(MixerAndFxs<kVoices>::FxType::kDelay),
                           idx));
     connections.push_back(
-      new AudioConnection(voice->getFilter(AudioVoice::VoiceChannels::kRight),
-                          0,
+      new AudioConnection(voice->getFilterOutput(), // the right filter, or the left one while the voice mirror holds
+                          AudioVoice::VoiceChannels::kRight,
                           mixerAndFxs->getPreFxMixer(MixerAndFxs<kVoices>::FxType::kDelay),
                           kVoices + kInputsChannels + idx));
+    // m8g-modfx: the FX 61 send, the left chain (the ModFX send is mono)
+    mixerAndFxs->setModSend(
+      idx, new AudioConnection(voice->getFilter(AudioVoice::VoiceChannels::kLeft), 0, mixerAndFxs->getModMixer(), idx, false));
 }
 #endif
 
@@ -613,33 +648,32 @@ AUDIO_COLD_OS void audioEngine::connectInputToOutput(AudioInput* input, AudioOut
 
 AUDIO_COLD_OS void audioEngine::connectMixerToOutput(MixerAndFxs<kVoices>* mixerAndFxs, AudioOutput* output)
 {
-#if defined(FEATURE_FF_DIRT) || defined(FEATURE_PLUG_HOST)
+    // m8g-modfx: the master mix goes straight to its destination as before the ModFX work. The ModFX stream outputs to the same inputs
+    // are made unconnected: MixerAndFxs::enableModFx() moves the master links into the stream at the first FX 61 send
+#if defined(FEATURE_PLUG_HOST)
     // through the master inserts (Dirt, then the plugin node: off, the blocks pass untouched), AudioOutput connects them
     // to the limiters
-    connections.push_back(
-      new AudioConnection(mixerAndFxs->getTracksAndSendsMixer(MixerAndFxChannelType::kLeft),
-                          0,
-                          output->getMasterInsert(),
-                          0));
-
-    connections.push_back(
-      new AudioConnection(mixerAndFxs->getTracksAndSendsMixer(MixerAndFxChannelType::kRight),
-                          0,
-                          output->getMasterInsert(),
-                          1));
+    AudioStream* masterDst[2] = { output->getMasterInsert(), output->getMasterInsert() };
+    const unsigned char masterIdx[2] = { 0, 1 };
 #else
-    connections.push_back(
-      new AudioConnection(mixerAndFxs->getTracksAndSendsMixer(MixerAndFxChannelType::kLeft),
-                          0,
-                          output->getLimiter(AudioOutput::OutputChannels::kLeft),
-                          0));
-
-    connections.push_back(
-      new AudioConnection(mixerAndFxs->getTracksAndSendsMixer(MixerAndFxChannelType::kRight),
-                          0,
-                          output->getLimiter(AudioOutput::OutputChannels::kRight),
-                          0));
+    AudioStream* masterDst[2] = { output->getLimiter(AudioOutput::OutputChannels::kLeft),
+                                  output->getLimiter(AudioOutput::OutputChannels::kRight) };
+    const unsigned char masterIdx[2] = { 0, 0 };
 #endif
+    AudioConnection* master[2];
+    AudioConnection* modOut[2];
+    for (int ch = 0; ch < 2; ch++)
+    {
+        master[ch] = new AudioConnection(
+          mixerAndFxs->getTracksAndSendsMixer(ch == 0 ? MixerAndFxChannelType::kLeft : MixerAndFxChannelType::kRight),
+          0,
+          masterDst[ch],
+          masterIdx[ch]);
+        connections.push_back(master[ch]);
+        modOut[ch] = new AudioConnection(mixerAndFxs->getModFx(), ch, masterDst[ch], masterIdx[ch], false);
+        connections.push_back(modOut[ch]);
+    }
+    mixerAndFxs->setModFxLinks(master[0], master[1], modOut[0], modOut[1]);
 
 #ifdef PLATFORM_IMX
     static constexpr int kPolyverbLeftUsbStreamIdx = 16;
@@ -930,7 +964,8 @@ AUDIO_COLD_OS void audioEngine::connectOutputToExportQueue(AudioOutput* output, 
     // (the master level analysers of the export queues had no reader: no connection)
 }
 
-AUDIO_CORE_RAM void audioEngine::endAllFx(bool synthOnly)
+// Play, Stop and record start only: cold audio code, flash on the Tracker+ and the Mini where the audio core's RAM is full (config.h)
+AUDIO_CORE_RAM_COLD void audioEngine::endAllFx(bool synthOnly)
 {
     if (!synthOnly)
     {
@@ -939,10 +974,18 @@ AUDIO_CORE_RAM void audioEngine::endAllFx(bool synthOnly)
             for (uint8_t n = 0; n < kSeqFxSlots; n++)
                 instrumentPlayer[i].endFx(instrumentPlayer[i].lastSeqFx[n], n);
         }
+
+        // the M FX bend of a MIDI track does not stick past the end of the FX (z3phyr2, 579e2976)
+        for (int channel = 0; channel < kMidiInstrumentsCount; channel++)
+        {
+            centerPitchbend((int8_t)(channel + 1), false);
+        }
     }
 #ifdef FEATURE_SYNTH
     for (int synthIdx = 0; synthIdx < kSynthParts; synthIdx++)
     {
+        centerPitchbend((int8_t)(synthIdx + 1), true);
+
         for (auto& fxIdAndSynthParam : fxIdToSynthParam)
         {
             for (uint8_t n = 0; n < kSeqFxSlots; n++)
@@ -1008,7 +1051,7 @@ void audioEngine::refreshTrackVolume()
         instrumentPlayer[track].setRefreshBit(VOLUME_MASK);
     }
 }
-void audioEngine::refreshReverbVolume()
+AUDIO_COLD_OS void audioEngine::refreshReverbVolume()
 {
     for (uint8_t track = 0; track < 8; track++)
     {
@@ -1018,7 +1061,7 @@ void audioEngine::refreshReverbVolume()
     refreshSynthParam(SynthParam::kReverbSend);
 #endif
 }
-void audioEngine::refreshDelayVolume()
+AUDIO_COLD_OS void audioEngine::refreshDelayVolume()
 {
     for (uint8_t track = 0; track < 8; track++)
     {
@@ -1072,7 +1115,7 @@ void audioEngine::refreshLineInStreamVolume()
     }
 }
 
-void audioEngine::forceLineInStreamVolume(uint8_t value)
+AUDIO_COLD_OS void audioEngine::forceLineInStreamVolume(uint8_t value)
 {
     tracksAndFxsMixer[(int)MixerAndFxChannelType::kLeft]->gain(3, mixAmpLogValues[value]);
     tracksAndFxsMixer[(int)MixerAndFxChannelType::kRight]->gain(3, mixAmpLogValues[value]);
@@ -1168,7 +1211,7 @@ void audioEngine::unmuteHeadphones()
     codec->setMasterVolume((float)mtConfig.audioCodecConfig.volume / 100.0f);
 }
 
-void audioEngine::setPreviewVolume(uint8_t value)
+AUDIO_COLD_OS void audioEngine::setPreviewVolume(uint8_t value)
 {
     finalMixer[AudioOutput::OutputChannels::kLeft]->gain(
       AudioOutput::FinalMixInputs::kSdCardPreview, mixAmpLogValues[value]);
@@ -1184,7 +1227,7 @@ void audioEngine::setInterpolationEnable(bool value)
     }
 }
 
-void audioEngine::setDelayFeedback(uint8_t value)
+AUDIO_COLD_OS void audioEngine::setDelayFeedback(uint8_t value)
 {
     delay->setFeedback(value / 100.0);
 }
@@ -1232,7 +1275,7 @@ void audioEngine::setLimiterAttack(uint16_t attack)
     limiter[AudioOutput::OutputChannels::kLeft]->setAttack(attack);
     limiter[AudioOutput::OutputChannels::kRight]->setAttack(attack);
 }
-void audioEngine::setLimiterRelease(float release)
+AUDIO_COLD_OS void audioEngine::setLimiterRelease(float release)
 {
     limiter[AudioOutput::OutputChannels::kLeft]->setRelease(release);
     limiter[AudioOutput::OutputChannels::kRight]->setRelease(release);
@@ -1243,7 +1286,7 @@ void audioEngine::setLimiterThreshold(uint16_t threshold)
     limiter[AudioOutput::OutputChannels::kRight]->setThreshold(threshold);
 }
 
-void audioEngine::setLimiterSidechain(uint8_t sidechain)
+AUDIO_COLD_OS void audioEngine::setLimiterSidechain(uint8_t sidechain)
 {
     limiter[AudioOutput::OutputChannels::kLeft]->setSidechainEnable((bool)sidechain);
     limiter[AudioOutput::OutputChannels::kRight]->setSidechainEnable((bool)sidechain);
@@ -1252,9 +1295,12 @@ void audioEngine::setLimiterSidechain(uint8_t sidechain)
 
 #ifndef PLATFORM_IMX
     output.getLimiterSidechainMux()->setOut(mux);
+    output.getLimiterSidechainMux()->setEnabled(sidechain != 0);
 #else
     output.getLimiterSidechainMux(AudioOutput::OutputChannels::kLeft)->setOut(mux);
+    output.getLimiterSidechainMux(AudioOutput::OutputChannels::kLeft)->setEnabled(sidechain != 0);
     output.getLimiterSidechainMux(AudioOutput::OutputChannels::kRight)->setOut(mux);
+    output.getLimiterSidechainMux(AudioOutput::OutputChannels::kRight)->setEnabled(sidechain != 0);
 #endif
 }
 #ifdef FEATURE_SYNTH
@@ -1327,7 +1373,7 @@ AUDIO_CORE_RAM void audioEngine::endSynthFx(uint8_t fx_id, uint8_t fx_n, uint8_t
     cleanSynthParam(fxIdToSynthParam[fx_id], synthIdx, fxNumberToSynthValuesSource[fx_n]);
 }
 
-void audioEngine::refreshSynthInstrumentParams(SynthPartSettings& synthSettings, int synthIdx)
+AUDIO_COLD_OS void audioEngine::refreshSynthInstrumentParams(SynthPartSettings& synthSettings, int synthIdx)
 {
     setSynthParam(
       SynthParam::kVolume, synthIdx, synthSettings.gainDb, SynthValuesSource::kInstrument);
@@ -1347,7 +1393,7 @@ void audioEngine::refreshSynthInstrumentParams(SynthPartSettings& synthSettings,
     }
 }
 
-float audioEngine::getSynthVoiceRMS(uint8_t channel, int synthIdx)
+AUDIO_COLD_OS float audioEngine::getSynthVoiceRMS(uint8_t channel, int synthIdx)
 {
     if (channel > 1)
         channel = 1;
@@ -1399,12 +1445,12 @@ AUDIO_CORE_RAM void audioEngine::setSynthDelaySend(int synthIdx, float value)
     {
         gain = fxDelayMuted()
                  ? AMP_MUTED
-                 : sendsAmpLogValues[(int)value] * mixAmpLogValues[mtProject.values.delayVolume];
+                 : sendsAmpLogValues[(int)value] * mixAmpLogValues[sendfx::delayVol()];
     }
     else if (mtProject.values.sendsMode == sendsModePostFader)
     {
         float gainFromDelay =
-          sendsAmpLogValues[(int)value] * mixAmpLogValues[mtProject.values.delayVolume];
+          sendsAmpLogValues[(int)value] * mixAmpLogValues[sendfx::delayVol()];
         float gainFromVolume =
           polysynth::sdk::dbToAmplitude(calculateParamValue(synthIdx, SynthParam::kVolume));
 
@@ -1423,12 +1469,12 @@ AUDIO_CORE_RAM void audioEngine::setSynthReverbSend(int synthIdx, float value)
     {
         gain = fxReverbMuted()
                  ? AMP_MUTED
-                 : sendsAmpLogValues[(int)value] * mixAmpLogValues[mtProject.values.reverbVolume];
+                 : sendsAmpLogValues[(int)value] * mixAmpLogValues[sendfx::reverbVol()];
     }
     else if (mtProject.values.sendsMode == sendsModePostFader)
     {
         float gainFromReverb =
-          sendsAmpLogValues[(int)value] * mixAmpLogValues[mtProject.values.reverbVolume];
+          sendsAmpLogValues[(int)value] * mixAmpLogValues[sendfx::reverbVol()];
         float gainFromVolume =
           polysynth::sdk::dbToAmplitude(calculateParamValue(synthIdx, SynthParam::kVolume));
 
@@ -1695,7 +1741,7 @@ float audioEngine::getDryMixAverageRMS()
     return localVal;
 }
 // 0  - left channel, 1 - right channel
-float audioEngine::getDelayRMS(uint8_t channel)
+AUDIO_COLD_OS float audioEngine::getDelayRMS(uint8_t channel)
 {
     if (channel > 1)
         channel = 1;
@@ -1708,7 +1754,7 @@ float audioEngine::getDelayRMS(uint8_t channel)
     return localVal;
 }
 // 0  - left channel, 1 - right channel
-float audioEngine::getReverbRMS(uint8_t channel)
+AUDIO_COLD_OS float audioEngine::getReverbRMS(uint8_t channel)
 {
     if (channel > 1)
         channel = 1;
@@ -1721,7 +1767,7 @@ float audioEngine::getReverbRMS(uint8_t channel)
     return localVal;
 }
 // 0  - left channel, 1 - right channel
-float audioEngine::getLineInRMS(uint8_t channel)
+AUDIO_COLD_OS float audioEngine::getLineInRMS(uint8_t channel)
 {
     assert(channel <= 1);
     float localVal = -1.0f;
@@ -1783,22 +1829,16 @@ void audioEngine::setSnapToZeroEnable(bool enabled)
     AudioPlayMemory::enableSnapToZero(enabled);
 }
 
-void audioEngine::setSaturationType(SaturationType type)
+AUDIO_COLD_OS void audioEngine::setSaturationType(SaturationType type)
 {
 #ifdef FEATURE_PLUG_HOST
     // the reserved "Inserts" value (plug::kSatInserts): the master insert plugins on top of the mixer stage picked on the
     // Inserts page (Hard Clip, Soft Clip or Soft Knee, the project sidecar)
     if (type >= SaturationType::kSaturationTypeEnd) type = SaturationType(plug::mixerStage());
 #endif
-#if defined(FEATURE_SAT_SOFTKNEE) && !defined(FEATURE_FF_DIRT)
+#if defined(FEATURE_SAT_SOFTKNEE)
     // 5..9: the Dirt entries of FF builds, not in this one (plug_host.cpp migrates the project at load)
     if (type > SaturationType::kOverdrive2 && type < SaturationType::kSoftKnee) type = SaturationType::kHardClip;
-#endif
-#ifdef FEATURE_FF_DIRT
-    // the Dirt entries run the mixers at hard clip and the master bus insert (synth-open/ff_dirt.h) on top
-    const bool dirt = type >= SaturationType::kDirtSoft;
-    output.getDirt()->setMode(dirt ? type - SaturationType::kDirtSoft + 1 : 0);
-    if (dirt) type = SaturationType::kHardClip;
 #endif
     getMixerAndFx()->getTracksMixer(MixerAndFxChannelType::kLeft)->setSaturationType(type);
     getMixerAndFx()->getTracksMixer(MixerAndFxChannelType::kRight)->setSaturationType(type);
@@ -1816,7 +1856,7 @@ void audioEngine::setOutputSource(OutputSourceType source)
 }
 #endif
 
-void audioEngine::setInputConfigOutsideRecorderInterfaceModule()
+AUDIO_COLD_OS void audioEngine::setInputConfigOutsideRecorderInterfaceModule()
 {
     codec->setInputType(Sgtl5000::InputType::kLineIn);
     codec->setLineInLevel(0);
@@ -1874,6 +1914,7 @@ AUDIO_COLD_OS playerEngine::playerEngine()
     playMemPtr.push_back(audioVoice.getMemoryPlayer());
     filterPtr.push_back(audioVoice.getFilter());
     bitDepthPtr.push_back(audioVoice.getBitDepth());
+    audioVoice.getBitDepth()->setEqVoice(int8_t(nChannel), int8_t(nChannel));   // the per track EQ (track_eq.h): this voice reads the EQ of its track, a pair follower the leader's
     ampPtr.push_back(audioVoice.getAmplifier());
     rmsPtr.push_back(audioVoice.getRMS());
 #else
@@ -1882,6 +1923,7 @@ AUDIO_COLD_OS playerEngine::playerEngine()
         playMemPtr.push_back(audioVoice.getMemoryPlayer((AudioVoice::VoiceChannels)channel));
         filterPtr.push_back(audioVoice.getFilter((AudioVoice::VoiceChannels)channel));
         bitDepthPtr.push_back(audioVoice.getBitDepth((AudioVoice::VoiceChannels)channel));
+        audioVoice.getBitDepth((AudioVoice::VoiceChannels)channel)->setEqVoice(int8_t(nChannel), int8_t(nChannel * trackeq::kChannels + channel));   // per track EQ, L and R
         ampPtr.push_back(audioVoice.getAmplifier((AudioVoice::VoiceChannels)channel));
         panningAmplifierPtr.push_back(
           audioVoice.getPanningAmplifier((AudioVoice::VoiceChannels)channel));
@@ -2019,6 +2061,7 @@ AUDIO_CORE_RAM void playerEngine ::modOverdrive(uint8_t value)
     for (int channel = 0; channel < (int)filterPtr.size(); channel++)
     {
         filterPtr[channel]->setOverdriveAmount(value);
+        filterPtr[channel]->setDriveMode(instrmods::drive(instrmods::store(), currentInstrument_idx));
     }
 }
 
@@ -2110,7 +2153,7 @@ AUDIO_CORE_RAM void playerEngine ::modDelaySend(uint8_t value)
 
         float gain = fxDelayMuted()
                        ? AMP_MUTED
-                       : sendsAmpLogValues[value] * mixAmpLogValues[mtProject.values.delayVolume];
+                       : sendsAmpLogValues[value] * mixAmpLogValues[sendfx::delayVol()];
 #ifndef PLATFORM_IMX
         setPairSend(preDelayMixer, gain);
 #else
@@ -2122,7 +2165,7 @@ AUDIO_CORE_RAM void playerEngine ::modDelaySend(uint8_t value)
     {
         bool isMute = (fxDelayMuted() || mtProject.values.trackMute[nChannel]);
         float gainFromDelay =
-          sendsAmpLogValues[value] * mixAmpLogValues[mtProject.values.delayVolume];
+          sendsAmpLogValues[value] * mixAmpLogValues[sendfx::delayVol()];
         float gainFromVolume = getMostSignificantAmount() *
                                ampLogValues[getMostSignificantVolume()] *
                                mixAmpLogValues[mtProject.values.trackVolume[nChannel]];
@@ -2147,7 +2190,7 @@ AUDIO_CORE_RAM void playerEngine ::modReverbSend(uint8_t value)
     {
         float gain = fxReverbMuted()
                        ? AMP_MUTED
-                       : sendsAmpLogValues[value] * mixAmpLogValues[mtProject.values.reverbVolume];
+                       : sendsAmpLogValues[value] * mixAmpLogValues[sendfx::reverbVol()];
 #ifndef PLATFORM_IMX
         setPairSend(prePolyverbMixer, gain);
 #else
@@ -2159,7 +2202,7 @@ AUDIO_CORE_RAM void playerEngine ::modReverbSend(uint8_t value)
     {
         bool isMute = (fxReverbMuted() || mtProject.values.trackMute[nChannel]);
         float gainFromReverb =
-          sendsAmpLogValues[value] * mixAmpLogValues[mtProject.values.reverbVolume];
+          sendsAmpLogValues[value] * mixAmpLogValues[sendfx::reverbVol()];
         float gainFromVolume = getMostSignificantAmount() *
                                ampLogValues[getMostSignificantVolume()] *
                                mixAmpLogValues[mtProject.values.trackVolume[nChannel]];
@@ -2287,9 +2330,27 @@ void playerEngine::modSeqPoints(uint32_t sp, uint32_t ep, uint8_t fx_n)
     }
 }
 
+// Tracker+ and Mini: flash, not ITC. The exclusive read and write is 8 B more than the plain |= and the ITC has 8 B left after review 2.1
+// round 3: out of ITC it costs one veneer for the ITC callers and frees its 12 B (finding 21)
+#ifdef PLATFORM_IMX
+void playerEngine::setRefreshBit(uint32_t mask)
+#else
 AUDIO_CORE_RAM void playerEngine::setRefreshBit(uint32_t mask)
+#endif
 {
-    refreshRegister |= mask;
+    // The UI pages (main loop) and the audio interrupt (note on, the sequencer) set bits, the interrupt clears them. An exclusive read and
+    // write (LDREX/STREX) that retries when the interrupt came in between, so no side loses a bit (finding 21). The interrupt itself is never
+    // preempted by the main loop: its plain |= and &= stay. The host sim spells the same loop out to put its preempt point between the
+    // load and the store (isr_share_sim.sh R1), the firmware takes the compiler's fetch-or (the smallest form, this is ITC code)
+#ifdef UI_SHOT_HOST
+    uint32_t old = __atomic_load_n(&refreshRegister, __ATOMIC_RELAXED);
+    FF_HOST_PREEMPT(FF_PREEMPT_REFRESH_BIT);
+    while (!__atomic_compare_exchange_n(&refreshRegister, &old, old | mask, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+    {
+    }
+#else
+    __atomic_fetch_or(&refreshRegister, mask, __ATOMIC_RELAXED);
+#endif
 }
 
 AUDIO_CORE_RAM void playerEngine ::changeFilterType(uint8_t type)
@@ -2341,7 +2402,7 @@ float playerEngine ::fmap(float x, float in_min, float in_max, float out_min, fl
     return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
 }
 
-uint8_t playerEngine ::noteOnWithoutInstrument(std::vector<int16_t*> addr,
+AUDIO_COLD_OS uint8_t playerEngine ::noteOnWithoutInstrument(std::vector<int16_t*> addr,
                                                uint32_t len,
                                                uint8_t type,
                                                uint8_t note,
@@ -2556,6 +2617,11 @@ void audioEngine::clearDelay()
     }
 #endif
 }
+void audioEngine::resetDelay()
+{
+    if (delay != nullptr)
+        delay->clear();
+}
 void audioEngine::clearReverb()
 {
     polyverb->reset();
@@ -2571,19 +2637,21 @@ void audioEngine::clearReverb()
 #endif
 }
 
-void audioEngine::resetLimiter()
+AUDIO_COLD_OS void audioEngine::resetLimiter()
 {
     limiter[AudioOutput::OutputChannels::kLeft]->begin();
     limiter[AudioOutput::OutputChannels::kRight]->begin();
 
+    const bool scEnabled = mtProject.values.limiterSidechain != 0;
+    const uint8_t scMux = mtProject.values.limiterSidechain ? mtProject.values.limiterSidechain - 1 : 0;
 #ifndef PLATFORM_IMX
-    output.getLimiterSidechainMux()->setOut(
-      mtProject.values.limiterSidechain ? mtProject.values.limiterSidechain - 1 : 0);
+    output.getLimiterSidechainMux()->setOut(scMux);
+    output.getLimiterSidechainMux()->setEnabled(scEnabled);
 #else
-    output.getLimiterSidechainMux(AudioOutput::OutputChannels::kLeft)
-      ->setOut(mtProject.values.limiterSidechain ? mtProject.values.limiterSidechain - 1 : 0);
-    output.getLimiterSidechainMux(AudioOutput::OutputChannels::kRight)
-      ->setOut(mtProject.values.limiterSidechain ? mtProject.values.limiterSidechain - 1 : 0);
+    output.getLimiterSidechainMux(AudioOutput::OutputChannels::kLeft)->setOut(scMux);
+    output.getLimiterSidechainMux(AudioOutput::OutputChannels::kLeft)->setEnabled(scEnabled);
+    output.getLimiterSidechainMux(AudioOutput::OutputChannels::kRight)->setOut(scMux);
+    output.getLimiterSidechainMux(AudioOutput::OutputChannels::kRight)->setEnabled(scEnabled);
 #endif
 }
 
@@ -2677,9 +2745,13 @@ AUDIO_COLD_OS void playerEngine::init(
     {
         playMemPtr[channel]->init(timer, channel, nChannel);
     }
+    fm = &s_freeVoices[nChannel];
+    memset(fm, 0, sizeof(*fm));
+    fm->rnd = 0x9E3779B9u + nChannel;
+    s_trigCounts[nChannel] = 0;
 }
 
-uint32_t playerEngine::getEnvelopeWtPosMod()
+AUDIO_COLD_OS uint32_t playerEngine::getEnvelopeWtPosMod()
 {
     if ((envelopePtr[envWtPos]->isKeyPressed() == 1) || (envelopePtr[envWtPos]->getPhase() != 0))
     {
@@ -2714,7 +2786,7 @@ uint32_t playerEngine::getEnvelopeWtPosMod()
     }
 }
 
-uint32_t playerEngine::getEnvelopeGranPosMod()
+AUDIO_COLD_OS uint32_t playerEngine::getEnvelopeGranPosMod()
 {
 
     if ((envelopePtr[envGranPos]->isKeyPressed() == 1) ||
@@ -2745,7 +2817,7 @@ uint32_t playerEngine::getEnvelopeGranPosMod()
     }
 }
 
-uint32_t playerEngine::getEnvelopeGranLenMod()
+AUDIO_COLD_OS uint32_t playerEngine::getEnvelopeGranLenMod()
 {
     uint32_t sampleLen = mtProject.instrument[currentInstrument_idx].sample.length;
     int32_t maxGrainLen = (sampleLen > 0 && sampleLen < MAX_GRANULAR_LENGTH)
@@ -2806,6 +2878,9 @@ void playerEngine::calcLfoBasedEnvelope(envelopeGenerator::strEnv* env,
         return;
     }
 
+    if (isAmp && loopMode == 1 && fm != nullptr && ampShapeSetup(env, lfo, periodTime))
+        return;
+
     switch (lfo->shape)
     {
         case lfoShapeReverseSaw:
@@ -2858,6 +2933,74 @@ void playerEngine::calcLfoBasedEnvelope(envelopeGenerator::strEnv* env,
             env->release = 0;
             break;
     }
+}
+
+// Volume LFO shapes that are not the stock loop (instrMods.h, volshapes round). The Amp envelope is the integer kernel of AudioPlayMemory, which
+// stays as it is: Once is a plain one shot envelope of the shape (loop 0, sustain 0 ends the voice after the period, a Random Once is a sustain at one
+// random level), Exp up and Exp down keep the Saw and Rev Saw loop and freeModsBlock bends the ramp once per block, Drunk is a sustain
+// level that freeModsBlock steps once per period. true = env is set up, calcLfoBasedEnvelope returns
+AUDIO_CORE_RAM_COLD __attribute__((noinline)) bool playerEngine::ampShapeSetup(envelopeGenerator::strEnv* env, strInstrument::strEnvBasedLfo* lfo, float periodTime)
+{
+    const uint8_t var = instrmods::var(instrmods::store(), currentInstrument_idx, envAmp);
+    const bool once = instrmods::isOnce(lfo->shape, lfo->wtSust);
+    if (var == instrmods::kVarExpUp || var == instrmods::kVarExpDown || (var == instrmods::kVarNone && !once))
+        return false;   // the stock Saw / Rev Saw loop timing (Exp up and down are bent per block), or a plain looping shape
+    constexpr float kOnceRelease = 10.0f;   // ms, a note off in the middle of the period
+    env->delay = 0;
+    env->attack = 0;
+    env->hold = 0;
+    env->decay = 0;
+    env->release = kOnceRelease;
+    env->sustain = 0.0f;
+    env->loop = 0;
+    if (var == instrmods::kVarDrunk)
+    {
+        fm->ampPeriod = periodTime;
+        fm->ampLevel = fm->ampLevel < 0.02f ? 0.5f : fm->ampLevel;
+        env->sustain = fm->ampLevel;
+    }
+    else if (lfo->shape == lfoShapeRandom)
+    {
+        fm->rnd = fm->rnd * 1664525u + 1013904223u;
+        env->sustain = 0.02f + 0.98f * float(fm->rnd >> 8) * (1.0f / 16777216.0f);
+    }
+    else if (lfo->shape == lfoShapeTriangle)
+    {
+        env->attack = periodTime / 2;
+        env->decay = periodTime / 2;
+    }
+    else
+        env->hold = periodTime / 2;   // Square: high for half the period, then the sustain 0 ends the voice
+    return true;
+}
+
+AUDIO_CORE_FLASH bool playerEngine::ampLfoIsRandom(uint8_t instr_idx) const
+{
+    const strInstrument& in = mtProject.instrument[instr_idx];
+    return in.envelope[envAmp].loop == 1 && in.lfo[envAmp].shape == lfoShapeRandom && !instrmods::isOnce(in.lfo[envAmp].shape, in.lfo[envAmp].wtSust) &&
+           instrmods::var(instrmods::store(), instr_idx, envAmp) != instrmods::kVarDrunk;
+}
+
+// Once per block while the Amp LFO has a bent shape (called from freeModsBlock)
+AUDIO_CORE_RAM_COLD __attribute__((noinline)) void playerEngine::ampShapeBlock()
+{
+    instrmods::Voice& v = *fm;
+    if (v.ampVar == instrmods::kVarDrunk)
+    {
+        v.ampAcc += instrmods::kBlockMs;
+        if (v.ampPeriod > 0.0f && v.ampAcc >= v.ampPeriod)
+        {
+            v.ampAcc = 0.0f;
+            v.rnd = v.rnd * 1664525u + 1013904223u;
+            float l = instrmods::drunkStep(v.ampLevel < 0.02f ? 0.5f : v.ampLevel, float(v.rnd >> 8) * (1.0f / 16777216.0f), 1.0f);
+            v.ampLevel = l < 0.02f ? 0.02f : l;   // 0 would end the voice
+            for (int channel = 0; channel < (int)playMemPtr.size(); channel++)
+                playMemPtr[channel]->envelopeSustain(v.ampLevel);
+        }
+        return;
+    }
+    for (int channel = 0; channel < (int)playMemPtr.size(); channel++)
+        playMemPtr[channel]->envelopeCurveBlock(v.ampVar);
 }
 
 AUDIO_CORE_FLASH float playerEngine::getRMSValue()
@@ -2992,6 +3135,7 @@ AUDIO_COLD_OS void audioEngine::setStereoPairs(uint8_t mask)
     for (int k = 0; k < stereopairs::kPairs; k++)
         now |= uint8_t((instrumentPlayer[2 * k].pairFollower != nullptr ? 1u : 0u) << k);
     stereopairs::g_mask = now;
+    trackeq::refreshSources(now);   // the follower voice of a linked pair runs the leader track's EQ
 #ifdef FW_STEREO_SENDS
     delay->setStereoIn(now != 0);
     refreshLineInStreamDelaySend(); // the line in side sends follow "a pair is linked"
@@ -3003,3 +3147,93 @@ AUDIO_COLD_OS void audioEngine::setStereoPairs(uint8_t mask)
     (void)mask;
 #endif
 }
+
+// gapfill-g12: the send effect step FX (send_fx.h)
+namespace sendfx
+{
+volatile uint8_t g_delayVol = kNone;
+volatile uint8_t g_reverbVol = kNone;
+namespace
+{
+uint8_t s_active = 0;   // bit i: FX kFirst + i moved its parameter since the last Stop
+float s_size = 0.0f;    // XRS, XRD: kept while a freeze holds the reverb, applied when it lets go
+float s_damp = 0.0f;
+bool s_freeze = false;
+constexpr float kReverbInputGain = 0.1f; // AudioEffectPolyverb's constructor
+
+void applyReverb()
+{
+    AudioEffectPolyverb* r = engine.getMixerAndFx()->getPolyverb();
+    if (s_freeze)
+    {
+        // the tail circulates with no loss (decay 1.0, no damping) and nothing new goes in
+        r->setTime(1.0f);
+        r->setDamp(1.0f);
+        r->setInputGain(0.0f);
+        return;
+    }
+    r->setTime((s_active & (1u << 2)) ? s_size : mtProject.values.reverb.size);
+    r->setDamp(1.0f - ((s_active & (1u << 3)) ? s_damp : mtProject.values.reverb.damp));
+    r->setInputGain(kReverbInputGain);
+}
+} // namespace
+
+uint8_t activeMask() { return s_active; }
+
+void step(uint8_t fx, uint8_t v)
+{
+    if (fx < kFirst || fx > kLast)
+        return;
+    const uint8_t bit = uint8_t(1u << (fx - kFirst));
+    s_active |= bit;
+    AudioEffectShortDelay* d = engine.getMixerAndFx()->getDelay();
+    switch (fx - kFirst)
+    {
+        case 0: // XDT: v sixths of a step at the tempo of this step
+        {
+            const float tempo = sequencer.getCurrentTempo();
+            if (tempo > 0.0f)
+                d->setTime(float(v) * (15000.0f / kTicksPerStep) / tempo); // setTime clamps to MAX_SHORT_DELAY_TIME
+            break;
+        }
+        case 1: d->setFeedback(float(v) / 100.0f); break; // XDF, 0..99 % as the Delay page
+        case 2: s_size = float(v) / 100.0f; applyReverb(); break; // XRS, 0..100 % as the Reverb page Size
+        case 3: s_damp = float(v) / 100.0f; applyReverb(); break; // XRD, 0..100 % Damping
+        case 4: s_freeze = v != 0; applyReverb(); break; // XRZ, 0 lets go, 1 holds the tail
+        case 5: engine.getMixerAndFx()->getModFx()->setReturn(mixAmpLogValues[v > 100 ? 100 : v]); break; // VMX
+        case 6: g_delayVol = v > 100 ? 100 : v; engine.refreshSendsFromSeq(); break; // VDE
+        default: g_reverbVol = v > 100 ? 100 : v; engine.refreshSendsFromSeq(); break; // VRE
+    }
+}
+
+void clearSeq()
+{
+    const uint8_t a = s_active;
+    if (a == 0)
+        return;
+    s_active = 0;
+    if (a & 0x03)
+    {
+        engine.setDelayFeedback(mtProject.values.delayFeedback);
+        engine.setDelayTime(mtProject.values.delayTime);
+        engine.setDelayParams(mtProject.values.delayParams); // a synced delay takes its rate back
+    }
+    if (a & 0x1C)
+    {
+        s_freeze = false;
+        applyReverb();
+    }
+    if (a & 0x20)
+        engine.getMixerAndFx()->getModFx()->setReturn(1.0f);
+    if (a & 0x40)
+    {
+        g_delayVol = kNone;
+        engine.refreshDelayVolume();
+    }
+    if (a & 0x80)
+    {
+        g_reverbVol = kNone;
+        engine.refreshReverbVolume();
+    }
+}
+} // namespace sendfx

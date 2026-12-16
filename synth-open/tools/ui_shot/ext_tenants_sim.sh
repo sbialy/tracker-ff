@@ -32,10 +32,10 @@ card() {
 runsim() { ASAN_OPTIONS=detect_leaks=0 "$1" "$2" "wait 500; $3" 2>&1 | grep -E '^(theme|selftest) '; }
 expect() { if grep -qE "$2" <<<"$3"; then pass "$1"; else fail "$1" "got: $(tr '\n' '|' <<<"$3")"; fi; }
 
-out1=$(runsim "$EXT_BIN" "$(card t1)" "theme 3"); expect "T1 extras.plg: custom theme applied through the module hook" '^theme 3 ok 1 current 3 count 4 bg 123456 .* hook set$' "$out1"
+out1=$(runsim "$EXT_BIN" "$(card t1)" "theme 3"); expect "T1 extras.plg: custom theme applied through the module hook" '^theme 3 ok 1 current 3 count 4 disp [0-9a-f]+ bg 123456 .* hook set$' "$out1"
 out=$(runsim "$EXT_BIN" "$(card t2 none)" "theme 3"); expect "T2 no extras.plg: default theme, hook null" '^theme 3 ok 0 current 0 count 4 .* hook null$' "$out"
 out=$(runsim "$EXT_BIN" "$(card t3 --no-table)" "theme 3"); expect "T3 round 1 extras.plg (no table): refused, default theme" '^theme 3 ok 0 current 0 .* hook null$' "$out"
-out4=$(runsim "$PLAIN_BIN" "$(card t4 none)" "theme 3"); expect "T4 resident parser applies the theme" '^theme 3 ok 1 current 3 count 4 bg 123456 .* hook resident$' "$out4"
+out4=$(runsim "$PLAIN_BIN" "$(card t4 none)" "theme 3"); expect "T4 resident parser applies the theme" '^theme 3 ok 1 current 3 count 4 disp [0-9a-f]+ bg 123456 .* hook resident$' "$out4"
 c1=$(sed -n 's/.* custom \([0-9a-f]*\) .*/\1/p' <<<"$out1"); c4=$(sed -n 's/.* custom \([0-9a-f]*\) .*/\1/p' <<<"$out4")
 if [ -n "$c1" ] && [ "$c1" = "$c4" ]; then pass "T4 module and resident parser write the same theme ($c1)"; else fail "T4 same theme bytes" "module $c1 resident $c4"; fi
 

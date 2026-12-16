@@ -58,7 +58,8 @@ const CacheOps& simOps();
 void syncCode(const void* p, uint32_t n);
 
 // Loads a .plg held whole in file[0..len) into synth slot part (kind PLUG_KIND_SYNTH) or the insert slot (part -1, any insert kind).
-Err load(const uint8_t* file, uint32_t len, uint32_t kind, int part, uint32_t& entryAddr);
+// span (optional): where the image's text and rw run (plug_load.h loadImage)
+Err load(const uint8_t* file, uint32_t len, uint32_t kind, int part, uint32_t& entryAddr, Span* span = nullptr);
 
 // The services table (plug_abi.h struct plug_host). alloc takes from the arena the caller sets around a plugin's init (beginAlloc
 // to endAlloc), flags 0 and 1 both come from it (the IMX has no spare SRAM heap, R3.2).

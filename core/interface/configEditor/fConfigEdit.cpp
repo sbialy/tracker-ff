@@ -1,3 +1,6 @@
+#include "interruptsControl.h"
+#include "midiLearn.h"
+#include "ff_hooks.h"
 #include "Platform.h"
 #include "mtNoteName.h"
 #include "feature_flags.h"
@@ -81,6 +84,7 @@ static void functMiniMiddle();
 //##########################################################################################
 void cConfigEditor::update()
 {
+    ffHookConfigUpdate();
     uint8_t managerStatus = newFileManager.getStatus();
 
     if (managerStatus == fmBrowseFirmwaresEnd)
@@ -175,6 +179,11 @@ void cConfigEditor::start(uint32_t options)
 
 void cConfigEditor::stop()
 {
+    DISABLE_AUDIO_INTERRUPTS();
+    midilearn::armed = false;   // the learn gesture ends with the page, a CC it took and the page did not use goes too (finding 10)
+    midilearn::captured = -1;
+    ENABLE_AUDIO_INTERRUPTS();
+    ffHookConfigStop();
     updateConfig(true);
 
     songTimer.show();
@@ -182,9 +191,9 @@ void cConfigEditor::stop()
     // czyszczenie dynamicznie zaalokowanej pamieci na liste
     if (ptrTempValuesList != nullptr)
     {
-        for (uint16_t i = 0; i < lastTempListLength; i++)
+        if (lastTempListLength > 0)
         {
-            delete[] ptrTempValuesList[i];
+            delete[] ptrTempValuesList[0]; // the one slab of all the strings
         }
 
         delete[] ptrTempValuesList;

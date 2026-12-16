@@ -7,6 +7,18 @@ namespace
 std::string autoPatchPath(const char* folder, const std::string& name); // Synth_auto_imx.inc
 }
 #endif
+namespace
+{
+// Before the lib opens a Workspace slot file (<name>.patch): a replace of it (copyWorkspacePatches, useOurEngines, through <f>.tmp and <f>.bak)
+// cut by a power loss left the old file at <f>.bak, it goes back (review 2.1 r1 finding 9 had it for slot 0 only)
+void recoverWorkspaceFile(FileSystem* fs, const std::string& name)
+{
+    if (fs)
+    {
+        filereplace::recoverOn(fs, fmt::format("{}/{}.patch", kWorkspaceFolder, name).c_str());
+    }
+}
+}
 
 // Audio callback: copies the slot's row over the live patch, only the params that differ (a copy of equal values sends nothing)
 bool Synth::applyPatchBankSlot(int part, int slot)
@@ -174,13 +186,18 @@ void Synth::patchCfgApply(int part)
 #endif
     }
     const SlotCfgRow& r = want < 0 ? shadow : b.cfg[want];
+    // A note on in the audio interrupt walks the macro lists (PlugSynthVoice velocityAmount, the macro values): erased and rebuilt with the
+    // interrupt masked, it never sees a list half way (R2-8)
+    DISABLE_AUDIO_INTERRUPTS();
     cfgToPatch(*p, r);
+    FF_HOST_PREEMPT(FF_PREEMPT_PATCH_CFG);
 #if defined(FEATURE_PART_AUTO)
     for (int k = 0; k < polysynth::open::kModSlots; k++)
     {
         partauto::setFull(part, k, r.mod[k]);
     }
 #endif
+    ENABLE_AUDIO_INTERRUPTS();
     b.cfgApplied = want;
 }
 
@@ -283,7 +300,10 @@ int Synth::varyPatch(int part, uint32_t entropy)
         q.curve = varyCurve(d.editCurve);
         q.discrete = d.isEnum;
         q.whole = kinds && (maskBit(b.roundMask, i) || (maskBit(b.switchMask, i) && d.displayName.rfind("Ratio", 0) == 0));
-        q.skip = d.displayName == "Volume";
+        q.skip = d.displayName == "Volume" || synthvary::waveFileRow(d.displayName.c_str(), d.isEnum, d.minValue, d.maxValue);
+        const synthvary::CpuLimit lim = synthvary::cpuLimit(static_cast<int>(*parts[part].instrumentTypeId), d.displayName.c_str());
+        q.cap = lim.cap;
+        q.mask = lim.mask;
         float v = q.before;
         if (synthvary::draw(q, percent, rng, v))
         {
@@ -404,6 +424,7 @@ void Synth::reloadPatchBank(int part)
     for (int slot = 1; slot < kPatchSlots; slot++)
     {
         const std::string name = slotFileName(part, slot);
+        recoverWorkspaceFile(filesystem, name); // the lib opens the file itself: a replace cut by a power loss left it at .bak
         const auto type = patchStoreWorkspace->loadPatchInstrumentType(name);
         if (!type || static_cast<int>(*type) != typeId || !patchStoreWorkspace->loadPatch(name, *scratch, false))
         {
@@ -428,14 +449,21 @@ void Synth::revertCurrentPatch(int part, const std::string& previousName)
     if (open == 0 || parts[part].missing || !patchStoreWorkspace)
     {
         loadPatchFromWorkspace(part, previousName);
-        return;
     }
-    restorePatchFx(part);
-    if (patchStoreWorkspace->loadPatch(slotFileName(part, open), *parts[part].patch, true))
+    else
     {
-        parts[part].patchName = previousName;
-        parts[part].patchDirty = false;
+        restorePatchFx(part);
+        if (patchStoreWorkspace->loadPatch(slotFileName(part, open), *parts[part].patch, true))
+        {
+            parts[part].patchName = previousName;
+            parts[part].patchDirty = false;
+        }
     }
+#if defined(FEATURE_PART_AUTO)
+    // the browsed patch's sample pin goes, the open slot's file brings its own back (field 101, none when it has none, finding 10)
+    polysynth::open::ModSlot unused[polysynth::open::kModSlots];
+    autoReadSlots(part, autoWorkspacePath(part), unused, true);
+#endif
 }
 
 Synth::SlotSelect Synth::selectPatchSlot(int part, int slot)
@@ -612,7 +640,7 @@ void Synth::loadSlotNames(int part)
     polysynth::open::clearSlotNames(b.names); // no file: no names, the default Morph target
     b.namesBad = 0;
     const std::string path = namesFilePath(part);
-    if (!filesystem || !filesystem->exists(path.c_str()))
+    if (!filesystem || !filereplace::recoverOn(filesystem, path.c_str())) // a replace cut by a power loss left it at <P>.names.bak
     {
         return;
     }
@@ -756,6 +784,7 @@ bool Synth::restoreSlotZeroBackup(int part)
         return false;
     }
     const std::string backup = backupFileName(part);
+    recoverWorkspaceFile(filesystem, backup);
     const auto type = patchStoreWorkspace->loadPatchInstrumentType(backup);
     if (!type || static_cast<int>(*type) != static_cast<int>(*parts[part].instrumentTypeId))
     {

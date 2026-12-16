@@ -17,8 +17,10 @@
 //   midion NOTE [VEL] / midioff NOTE   a note from the USB MIDI input (notes in: USB and jack, omni), as mtMidi.cpp hands it on
 //   setstep T S NOTE INSTR FX0T FX0V FX1T FX1V   write a step of the pattern on screen (NOTE -1 = empty, FX type ids of mtSequencer.h)
 //   step T S           print a step: "step T S note N instr I fx0 T:V fx1 T:V"
+//   learn set SLOT IN TARGET LO HI | arm [SLOT] | armed | takecap | del SLOT | list | vols   the MIDI learn rows of Project Settings and the list (learn_sim.sh)
 //   seed [N|reroll]   print the project's random seed (seeded random takes), set it (0 Off) or press Reroll seed
 //   saveproj NAME / openproj NAME / newproj   the file manager's project save and open (folder "Projects") and a new project, run to the end
+//   notesout usb|jack|both   Config > MIDI > Notes out; dinout (Tracker+ / Mini sims) prints the bytes the DIN out got as "dinout 90 3c 64 ..."
 //   now                print the rendered audio time in ms (the clock of the midilog lines, "audio 1")
 //   stepv T S          print the volume and micro-move of a step: "stepv T S vol V move M" (-1 = not set)
 //   cursor             print the pattern editor cursor: "cursor track T step S param P edit E"
@@ -53,6 +55,10 @@
 //   padon padoff voices view waitview cardstats audiostats card   the synth engine scenario commands (host_synthcmd.cpp)
 // Buttons: F1..F8 Params Performance File Config Master SampleLoad SamplePlay SampleEdit SampleRec Song Note Instr Vol Fx Pattern
 //          Play Copy Insert Up Delete Rec Shift Left Down Right
+#include "djf_dsp.h"
+#include "instrMods.h"
+#include "midiLearn.h"
+#include "mtTranspose.h"
 #include "host_platform.h"
 #include "tapeFx.h"
 #include "stereoPairs.h"
@@ -65,6 +71,7 @@
 #include "play_memory.h"
 
 #include "Tracker.h"
+#include "TrackerImpl.h"
 #include "core/interface.h"
 #include "display.h"
 #include "mtStructs.h"
@@ -76,6 +83,8 @@
 #include "ThemeManager.h"
 #include "Themes.h"
 #include "mtTestGlue.h"
+#include "extrasTexts.h"
+#include "mtRandomNameGenerator.h"
 #include "mtTest.h"
 #include "mtMidi.h"
 #include "host_imxmidi.h"
@@ -141,6 +150,7 @@ extern Sequencer::strPattern copyPastePattern;   // mtSequencer_patternEdit.cpp:
 #include <chrono>
 #include <string>
 #include <sys/stat.h>
+int uishotPatternPoison = -1;   // ff_hooks.h ffHookPatternPoison: the stale bytes of a pattern buffer for "modimport ... poison=NN"
 
 std::string g_sdRootForStat;
 bool hostSynthCommand(const std::string& c, std::istringstream& is);
@@ -169,6 +179,8 @@ extern uint32_t hostSeqTimerTicks();   // host_poke.cpp (timerTicks is private t
 extern volatile uint32_t midiUsbDeferredBlocks;   // core/source/mtMidi.cpp
 extern Sequencer::strPattern songTrackCopy[2]; // fileManagerSong.cpp: the scratch "patfile" reads into
 
+extern int g_uishotAudioMask;          // host_stubs.cpp
+extern void (*g_uishotUnmaskHook)();
 namespace
 {
 bool g_audio = false;
@@ -287,15 +299,83 @@ int buttonId(const std::string& n)
     return it == m.end() ? -1 : it->second;
 }
 
+extern "C" unsigned uishotWdogKicks();   // host_stubs.cpp: the kicks core code made itself
+
 // ---- the interrupt race (midi_isr_race_sim.sh). The preempt points of core/include/ff_host_seam.h: at a pattern view redraw of the main loop
 // the "audio interrupt" fires, which runs what midiUpdate runs there (a DIN note on and off through the handlers of mtMidi.cpp). A redraw
 // that starts while the interrupt runs is a redraw the interrupt cut into the main loop's: counted, the row wants none.
 static int g_raceArm;         // interrupts still to fire at the next preempt point
 static bool g_raceInIsr;      // the interrupt runs
 static int g_raceFired, g_raceReentered;
+static int g_raceRemote;      // remoterace: the interrupt is a MIDI remote key (note on and off of the Pattern key), not a plain note
+static int g_uiInIsr, g_uiMain;   // UI input calls (FF_PREEMPT_UI_INPUT) made inside the interrupt and from the main loop
+
+// ---- ISR sharing (isr_share_sim.sh, review 2.1 round 4). "israrm P N ACTION ..." arms N interrupts at preempt point P (ff_host_seam.h). The
+// interrupt fires there, unless the main loop masked the audio interrupt: then it is held and fires at the last unmask (host_stubs.cpp), as the
+// NVIC does with a pending interrupt. "isrstat" prints how many fired inside the write, were held, and ran at the unmask.
+static int g_isrPoint, g_isrArm, g_isrFired, g_isrHeld, g_isrRan;
+static std::string g_isrAct;
+static int g_isrA[3];
+static bool g_isrPending;
+void isrAction()
+{   // what the audio interrupt runs: block = one audio callback, cc CH N V / note CH N V (0 = off) = a USB MIDI message, refresh M = setRefreshBit(M)
+    g_raceInIsr = true;
+    static int16_t l[256], r[256];
+    if (g_isrAct == "block") Tracker::getInstance()->updateAudioBuffers(l, r, 128);
+    else if (g_isrAct == "cc") handleUSBControlChange(uint8_t(g_isrA[0]), uint8_t(g_isrA[1]), uint8_t(g_isrA[2]));
+    else if (g_isrAct == "note" && g_isrA[2]) handleUsbNoteOn(uint8_t(g_isrA[0]), uint8_t(g_isrA[1]), uint8_t(g_isrA[2]));
+    else if (g_isrAct == "note") handleUsbNoteOff(uint8_t(g_isrA[0]), uint8_t(g_isrA[1]), 0);
+    else if (g_isrAct == "refresh") instrumentPlayer[0].setRefreshBit(uint32_t(g_isrA[0]));
+    g_raceInIsr = false;
+}
+static void isrUnmask()
+{
+    if (!g_isrPending) return;
+    g_isrPending = false;
+    g_uishotUnmaskHook = nullptr;
+    g_isrRan++;
+    isrAction();
+}
+
+// the Parts list move (parts_sim.sh R2-12): the "interrupt" reads the Part that plays the way the sequencer does (part[] and tsp[] of s_cur). The row
+// lists give each Part tsp[0] = repeats, so a torn move shows as a pair that does not belong together. ListLock masks it, as the CPU does
+static int g_irqMask, g_partsArm, g_partsFired, g_partsTorn, g_partsDeferred;
+extern "C" void uishotIrqMask(int delta) { g_irqMask += delta; }
 extern "C" void uishotPreempt(int point)
 {
-    if (point != FF_PREEMPT_PATTERN_REFRESH) return;
+#ifdef FEATURE_PARTS
+    if (point == FF_PREEMPT_PARTS_MOVE)
+    {
+        if (!g_partsArm) return;
+        if (g_irqMask > 0) { g_partsDeferred++; return; }
+        const int c = parts::currentPart();
+        if (c < 0) return;
+        g_partsFired++;
+        if (parts::list().tsp[c][0] != int8_t(parts::list().part[c].repeats)) g_partsTorn++;
+        return;
+    }
+#endif
+    if (point == FF_PREEMPT_UI_INPUT)
+    {
+        if (g_raceInIsr) g_uiInIsr++;
+        else g_uiMain++;
+        return;
+    }
+    if (point != FF_PREEMPT_PATTERN_REFRESH)
+    {
+        if (g_raceInIsr || point != g_isrPoint || !g_isrArm) return;
+        g_isrArm--;
+        if (g_uishotAudioMask > 0)
+        {
+            g_isrHeld++;
+            g_isrPending = true;
+            g_uishotUnmaskHook = isrUnmask;
+            return;
+        }
+        g_isrFired++;
+        isrAction();
+        return;
+    }
     if (g_raceInIsr)
     {
         g_raceReentered++;
@@ -305,8 +385,16 @@ extern "C" void uishotPreempt(int point)
     g_raceArm--;
     g_raceFired++;
     g_raceInIsr = true;
-    handleJackNoteOn(1, 60, 100);
-    handleJackNoteOff(1, 60, 0);
+    if (g_raceRemote)
+    {   // the MIDI remote's default channel 16 and first note 36: note 58 is the Pattern key (midiRemote.h)
+        handleUsbNoteOn(16, 58, 100);
+        handleUsbNoteOff(16, 58, 0);
+    }
+    else
+    {
+        handleJackNoteOn(1, 60, 100);
+        handleJackNoteOff(1, 60, 0);
+    }
     g_raceInIsr = false;
 }
 
@@ -426,6 +514,69 @@ bool command(const std::string& line)
         setProjMpeOut();
         return true;
     }
+    if (c == "learn")
+    {   // learn set SLOT IN TARGET LO HI: the MIDI learn rows (Project Settings > MIDI learn) Mapping SLOT, Target (an index of midilearn::kTargetName),
+        // Min, Max, then CC in IN, each through the row's own action. learn arm: the Learn row. learn del SLOT: Delete on that mapping. learn list: the
+        // list as the project.mtff has it, learn vols: the mixer volumes and the volume of the selected instrument (learn_sim.sh)
+        std::string w;
+        is >> w;
+        if (w == "set")
+        {
+            int slot = 0, in = 0, tg = 0, lo = 0, hi = 127;
+            is >> slot >> in >> tg >> lo >> hi;
+            learnSlot = uint8_t(slot);
+            setLearnSlot();
+            learnTarget = uint8_t(tg);
+            learnLo = uint8_t(lo);
+            learnHi = uint8_t(hi);
+            learnIn = uint8_t(in);
+            setLearnIn();
+        }
+        else if (w == "arm")
+        {
+            int slot = -1;
+            is >> slot;
+            if (slot >= 0)
+            {
+                learnSlot = uint8_t(slot);
+                setLearnSlot();
+            }
+            learnArm = 1;
+            setLearnArm();
+        }
+        else if (w == "armed")
+            printf("learn armed %d captured %d\n", int(midilearn::armed), int(midilearn::captured));
+        else if (w == "takecap")
+            learnTakeCapture();
+        else if (w == "del")
+        {
+            int slot = 0;
+            is >> slot;
+            learnSlot = uint8_t(slot);
+            setLearnSlot();
+            learnDeleteAction();
+        }
+        else if (w == "list")
+        {
+            printf("learn n=%d", int(midilearn::list.n));
+            for (int i = 0; i < midilearn::list.n; i++)
+            {
+                const midilearn::Map& k = midilearn::list.m[i];
+                printf(" %d>%d[%d..%d]", int(k.in), int(k.out), int(k.lo), int(k.hi));
+            }
+            printf(" rows slot=%d in=%d target=%d lo=%d hi=%d\n", int(learnSlot), int(learnIn), int(learnTarget), int(learnLo), int(learnHi));
+        }
+        else if (w == "vols")
+        {
+            printf("learn vols");
+            for (int t = 0; t < 8; t++) printf(" %d", int(mtProject.values.trackVolume[t]));
+            printf(" delay %d reverb %d dry %d linein %d instr %d\n", int(mtProject.values.delayVolume), int(mtProject.values.reverbVolume),
+                   int(mtProject.values.dryMixVolume), int(mtProject.values.lineInVolume),
+                   int(mtProject.instrument[mtProject.values.lastUsedInstrument].volume));
+        }
+        fflush(stdout);
+        return true;
+    }
     // The Synth play page's inputs (synth_play_sim.sh), as the handlers of mtMidi.cpp get them from the MIDI libraries. Unlike midion they leave
     // the Config > MIDI settings alone: the page has its own Input and Channel
     if (c == "usbmidi" || c == "dinmidi")
@@ -521,10 +672,35 @@ bool command(const std::string& line)
             printf("mpeburst last ch %d bend %d press %d\n", ch, lastBend[ch], lastPress[ch]);
         return true;
     }
-    if (c == "midirace")
-    {   // midirace N: N interrupts, each at a pattern view redraw of the main loop (the MIDI input takes notes on both inputs, omni)
+    if (c == "israrm")
+    {   // israrm POINT N ACTION [A B C]: see isrAction
+        g_isrPoint = 0; g_isrArm = 1; g_isrA[0] = g_isrA[1] = g_isrA[2] = 0; g_isrAct.clear();
+        is >> g_isrPoint >> g_isrArm >> g_isrAct >> g_isrA[0] >> g_isrA[1] >> g_isrA[2];
+        g_isrFired = g_isrHeld = g_isrRan = 0;
+        return true;
+    }
+    if (c == "isrstat")
+    {
+        printf("isr point %d fired %d held %d ran %d\n", g_isrPoint, g_isrFired, g_isrHeld, g_isrRan);
+        fflush(stdout);
+        g_isrArm = 0;
+        return true;
+    }
+    if (c == "refreshbits")
+    {   // refreshbits [SET]: the refresh register of track 1's player, SET first sets those bits from the main loop (setRefreshBit)
+        unsigned m = 0;
+        if (is >> m) instrumentPlayer[0].setRefreshBit(m);
+        printf("refreshbits %u\n", unsigned(instrumentPlayer[0].refreshBits()));
+        fflush(stdout);
+        return true;
+    }
+    if (c == "midirace" || c == "remoterace")
+    {   // midirace N: N interrupts, each at a pattern view redraw of the main loop (the MIDI input takes notes on both inputs, omni).
+        // remoterace N: the same with a MIDI remote key (Pattern) as the interrupt, prints how many UI input calls ran inside it
         int n = 1;
         is >> n;
+        g_raceRemote = c == "remoterace";
+        g_uiInIsr = g_uiMain = 0;
         mtConfig.midi.notesInMode = notesIn_usb_and_jack;
         mtConfig.midi.notesInChannel = 0;
         g_raceArm = n;
@@ -535,7 +711,9 @@ bool command(const std::string& line)
             run(20);
         }
         run(40);
-        printf("midirace fired=%d reentered=%d\n", g_raceFired, g_raceReentered);
+        if (g_raceRemote) printf("remoterace fired=%d uiInIsr=%d uiMain=%d\n", g_raceFired, g_uiInIsr, g_uiMain);
+        else printf("midirace fired=%d reentered=%d\n", g_raceFired, g_raceReentered);
+        g_raceRemote = 0;
         return true;
     }
     if (c == "dinon" || c == "dinoff" || c == "dincc")
@@ -628,9 +806,10 @@ bool command(const std::string& line)
     }
     if (c == "setstep")
     {
-        int t = 0, st = 0, note = -1, ins = 0, f0t = 0, f0v = 0, f1t = 0, f1v = 0;
-        is >> t >> st >> note >> ins >> f0t >> f0v >> f1t >> f1v;
+        int t = 0, st = 0, note = -1, ins = 0, f0t = 0, f0v = 0, f1t = 0, f1v = 0, vel = -2;
+        is >> t >> st >> note >> ins >> f0t >> f0v >> f1t >> f1v >> vel;   // vel (optional): the step velocity 0..127, -1 default
         auto& step = sequencer.getPatternToUI()->track[t].step[st];
+        if (vel >= -1) step.volume = int8_t(vel);
         step.note = int8_t(note);
         step.instrument = uint8_t(ins);
         step.fx[0].type = uint8_t(f0t);
@@ -733,6 +912,39 @@ bool command(const std::string& line)
         fflush(stdout);
         return true;
     }
+    if (c == "grv")
+    {   // grv G e0 .. e15 sets groove G (1..16, entries in 48ths of a step, 0 skips), "grv G" prints it, bare "grv" prints the per track select
+        int g = 0;
+        if (is >> g && g >= 1 && g <= grooves::kGrooves)
+        {
+            int v;
+            for (int i = 0; i < grooves::kEntries && (is >> v); i++) grooves::store.tab[g - 1][i] = uint8_t(v < 0 ? 0 : v > grooves::kEntryMax ? grooves::kEntryMax : v);
+            printf("grv %d", g);
+            for (int i = 0; i < grooves::kEntries; i++) printf(" %d", int(grooves::store.tab[g - 1][i]));
+            printf("\n");
+            fflush(stdout);
+            return true;
+        }
+        printf("grv");
+        for (int tr = 0; tr < grooves::kTracks; tr++) printf(" %d", int(grooves::store.sel[tr]));
+        printf("\n");
+        fflush(stdout);
+        return true;
+    }
+    if (c == "grvsel")
+    {   // grvsel T G: the groove of track T (0 none), "grvfx" prints the GRV latch of every track (255 = the project setting) and the step length
+        int t = -1, g = 0;
+        if (is >> t >> g) { if (t >= 0 && t < grooves::kTracks) grooves::store.sel[t] = uint8_t(g < 0 ? 0 : g > grooves::kGrooves ? grooves::kGrooves : g); return true; }
+        return true;
+    }
+    if (c == "grvfx")
+    {
+        printf("grvfx");
+        for (int tr = 0; tr < kAllTracks; tr++) printf(" %d/%d", int(sequencer.ptrPlayer->track[tr].grvFx), int(sequencer.ptrPlayer->track[tr].grvLen));
+        printf("\n");
+        fflush(stdout);
+        return true;
+    }
     if (c == "recjoin") { int n = 0; is >> n; mtConfig.common.recJoinOff = n ? 0 : 1; return true; }   // Config > General > Record join: recjoin 1 On, recjoin 0 Off
     if (c == "recmode") { int n = 0; is >> n; mtConfig.common.recReplace = uint8_t(n); return true; }   // Config > General > Recording mode
     if (c == "step")
@@ -761,6 +973,33 @@ bool command(const std::string& line)
         for (int t = 0; t < kAllTracks; t++) printf(" %d", Sequencer::getTrackLastStep(p, t) + 1);
         printf(" label %s\n", patternEditor.cLength);
         fflush(stdout);
+        return true;
+    }
+    if (c == "midiglide")
+    {   // midiglide N: Config > MIDI > MIDI Glide, 0 Off, 1 Legato, 2 Bend
+        int n = 0;
+        is >> n;
+        mtConfig.midi.glideMode = uint8_t(n);
+        return true;
+    }
+    if (c == "transpose")
+    {   // transpose N: Project Settings > Transpose -48..48 semitones, through the row's own action (setProjTranspose). Without N: prints the live value
+        int n = 0;
+        if (is >> n)
+        {
+            projTranspose = uint8_t(n + tsp::kMax);
+            setProjTranspose();
+        }
+        else
+            printf("transpose %d\n", int(tsp::project));
+        return true;
+    }
+    if (c == "patdeflen")
+    {   // patdeflen N: Project Settings > Default pattern length 1..128, through the row's own action (setProjPatLen)
+        int n = 32;
+        is >> n;
+        projPatLen = uint8_t(n - 1);
+        setProjPatLen();
         return true;
     }
     if (c == "rawlen")
@@ -857,6 +1096,15 @@ bool command(const std::string& line)
     }
     if (c == "dirty") { newFileManager.setActualPatternStructChanged(); newFileManager.setProjectStructChanged(); run(40); return true; }   // the Workspace autosave picks the pattern up
     if (c == "recopt") { int n = 0; is >> n; mtConfig.general.recOptions = uint8_t(n); return true; }   // Config > General > Recording options
+    if (c == "font")
+    {   // "font N": Config > Font row N (0 Roboto Mono, 1 Liberation Sans, from the text tenant of extras.plg in the release flavour) through ThemeManager::applyFont
+        int n = 0;
+        is >> n;
+        const bool ok = ThemeManager::applyFont(uint8_t(n));
+        printf("font %d ok %d current %d\n", n, int(ok), int(ThemeManager::getCurrentFontIndex()));
+        fflush(stdout);
+        return true;
+    }
     if (c == "theme")
     {   // "theme N": Config > Theme row N (0 to 2 built in, 3 on the card's /Themes/*.json) through ThemeManager::applyTheme. Prints the result, the
         // theme in use, the background colour and a checksum of themeCustom (what the JSON parser wrote), and whether extras.plg's theme hook is set
@@ -866,8 +1114,8 @@ bool command(const std::string& line)
         uint32_t sum = 0;
         const uint8_t* b = reinterpret_cast<const uint8_t*>(&themeCustom);
         for (size_t i = 0; i < sizeof(themeCustom); i++) sum = sum * 31u + b[i];
-        printf("theme %d ok %d current %d count %d bg %06lx custom %08lx hook %s\n", n, int(ok), int(ThemeManager::getCurrentThemeIndex()),
-               int(ThemeManager::getThemeCount()), static_cast<unsigned long>(themeCustom.backgroundColor & 0xFFFFFF), static_cast<unsigned long>(sum),
+        printf("theme %d ok %d current %d count %d disp %06lx bg %06lx custom %08lx hook %s\n", n, int(ok), int(ThemeManager::getCurrentThemeIndex()),
+               int(ThemeManager::getThemeCount()), static_cast<unsigned long>(display.getTheme().backgroundColor & 0xFFFFFF), static_cast<unsigned long>(themeCustom.backgroundColor & 0xFFFFFF), static_cast<unsigned long>(sum),
 #ifdef FEATURE_THEME_MODULE
                ext_hooks.theme ? "set" : "null"
 #else
@@ -891,6 +1139,32 @@ bool command(const std::string& line)
         printf("selftest started %d status %d phase %d hook %s\n", int(started), mtTest.getMainStatus(), mtTest.getTestPhase(),
 #ifdef FEATURE_SELFTEST_MODULE
                ext_hooks.selftest ? "set" : "null"
+#else
+               "resident"
+#endif
+        );
+        fflush(stdout);
+        return true;
+    }
+    if (c == "texts")
+    {   // "texts": the text tenant of extras.plg (core/source/extrasTexts.h): a random name (the first ask loads the file), the FX description of FX 1,
+        // the Notes layout help (a reference the Config editor resolves), and the credits page (Config > Credits, shot FILE shows it). The wall time of
+        // the first ask is the load of the file in the sim (read, header and CRC rules), not the unit's time
+        const auto t0 = std::chrono::steady_clock::now();
+        const char* name = randomNameGenerator.getRandomName(hostp::platform()->getTimer());
+        const double ms = double(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count()) / 1000.0;
+        char nameCopy[64];
+        strncpy(nameCopy, name, sizeof(nameCopy) - 1);
+        nameCopy[sizeof(nameCopy) - 1] = 0;
+        const char* fx = interfaceGlobals.fxDescPtr(1);
+        const char* help = extrasTextResolve(padLayDesc);
+        uint32_t creditsBytes = 0;
+        const char* credits = static_cast<const char*>(extrasTextBlob(EXTRAS_TEXT_CREDITS, &creditsBytes));
+        openCreditsAction();   // Config > Credits (needs the Config page started: "page config" first)
+        run(40);
+        printf("texts name '%s' first %.3f ms fx %d help %d credits %u hook %s\n", nameCopy, ms, int(fx && fx[0]), int(help && help[0]), unsigned(credits ? creditsBytes : 0),
+#ifdef FEATURE_TEXT_MODULE
+               ext_hooks.texts ? "set" : "null"
 #else
                "resident"
 #endif
@@ -925,6 +1199,69 @@ bool command(const std::string& line)
         fflush(stdout);
         return true;
     }
+    if (c == "seimport")
+    {   // seimport IDX FRAMES: the sample editor's Apply (fSampleEdit.cpp importSampleFromSampleEditor) of a FRAMES long mono ramp into
+        // instrument IDX, run until the file manager leaves the operation. The sample editor clears the status itself, here it stays
+        int idx = 0, frames = 0;
+        is >> idx >> frames;
+        static std::vector<int16_t> buf;
+        buf.assign(size_t(frames > 0 ? frames : 1), 0);
+        for (size_t i = 0; i < buf.size(); i++) buf[i] = int16_t((i * 97) & 0x3FFF);
+        const bool ok = newFileManager.importSampleFromSampleEditor(buf.data(), buf.data(), uint32_t(frames), uint8_t(idx));
+        int waited = 0;
+        do
+        {
+            run(50);
+            waited += 50;
+        } while (newFileManager.getCurrentOperation() != fmNoOperation && waited < 30000);
+        run(200);
+        printf("seimport started %d error %d\n", int(ok), int(newFileManager.getStatus() >= fmError));
+        fflush(stdout);
+        return true;
+    }
+    if (c == "blockdir")
+    {   // blockdir PATH: the card file PATH becomes a NON-EMPTY directory (what the unit's row 4 injection did: the card then refuses the open
+        // of that name but exists() still says it is there). The file is removed first, an existing directory is left as it is
+        is >> a;
+        const std::string path = g_sdRootForStat + "/" + a;
+        struct stat st;
+        if (stat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+        {
+            unlink(path.c_str());
+            mkdir(path.c_str(), 0755);
+        }
+        std::ofstream(path + "/blk.txt") << "x";
+        return true;
+    }
+    if (c == "unblockdir")
+    {   // unblockdir PATH: the card takes PATH again (the blocking directory of blockdir goes away, nothing else is touched)
+        is >> a;
+        const std::string path = g_sdRootForStat + "/" + a;
+        unlink((path + "/blk.txt").c_str());
+        rmdir(path.c_str());
+        return true;
+    }
+    if (c == "patchdirty")
+    {   // patchdirty P: synth part P's patch counts as edited (Synth::setPatchDirty), the next Workspace save writes it
+        int p = 0;
+        is >> p;
+        newFileManager.getSynth()->setPatchDirty(p);
+        return true;
+    }
+    if (c == "wsaveall")
+    {   // the whole Workspace save (WorkspaceProjectSave.cpp, the autosave and the save before an Open): project.mt, the changed patterns and
+        // instruments, the synth patches and the sidecars, run until the file manager is idle again
+        newFileManager.saveProjectToWorkspace(true);
+        int waited = 0;
+        do
+        {
+            run(50);
+            waited += 50;
+        } while (newFileManager.getStatus() != fmIdle && waited < 30000);
+        printf("wsaveall idle %d\n", int(newFileManager.getStatus() == fmIdle));
+        fflush(stdout);
+        return true;
+    }
     if (c == "wsave")
     {   // the Workspace autosave of the Project screen (WorkspaceProjectSave.cpp): project.mt of the open project written now. The device does it after
         // an import (the unit's project.mt then holds the imported play order), the host import scripts end before it (modit_seeded_sim.sh)
@@ -946,12 +1283,14 @@ bool command(const std::string& line)
         if (!ok) {}
         else if (c == "modimport")
         {
-            std::string a, b;
-            is >> a >> b;
+            std::string a, b, poison;
+            is >> a >> b >> poison;   // optional third word "poison=NN" (hex byte): the pattern RAM holds stale bytes, as on the unit
             strncpy(path, a.c_str(), sizeof(path) - 1);
             strncpy(name, b.c_str(), sizeof(name) - 1);
             newFileManager.createNewProjectInWorkspace();
-            ok = newFileManager.openProjectFromWorkspace() && newFileManager.importModAfterLoadNewProject(path, name);
+            ok = newFileManager.openProjectFromWorkspace();
+            uishotPatternPoison = poison.rfind("poison=", 0) == 0 ? int(strtol(poison.c_str() + 7, nullptr, 16)) & 0xFF : -1;
+            ok = ok && newFileManager.importModAfterLoadNewProject(path, name);
         }
         else ok = newFileManager.exportItFile();
         int last = -1, waited = 0;
@@ -964,6 +1303,50 @@ bool command(const std::string& line)
         }
         run(200);
         printf("%s %s %s end status %d (error %d) after %d ms\n", c.c_str(), name, ok ? "started" : "refused", last, int(last >= fmError), waited);
+        fflush(stdout);
+        return true;
+    }
+    if (c == "selrange" || c == "renderload")
+    {   // selrange FIRST_STEP LAST_STEP: the pattern selection of tracks 1 to 8 as the cursor and Shift leave it (render_sim.sh drives Render Selection through the real buttons).
+        // renderload 0|1: Config > Features > Render to instrument (the flag the feature applies)
+        if (c == "renderload") { int v = 1; is >> v; renderLoadOn = v != 0; return true; }
+        int s0 = 0, s1 = 15;
+        is >> s0 >> s1;
+        cPatternEditor::trackerPattern.selectState = 2;
+        cPatternEditor::trackerPattern.selectColumn = 0;
+        cPatternEditor::trackerPattern.selectStartStep = int16_t(s0);
+        cPatternEditor::trackerPattern.selectEndStep = int16_t(s1);
+        cPatternEditor::trackerPattern.selectStartTrack = 0;
+        cPatternEditor::trackerPattern.selectEndTrack = 7;
+        return true;
+    }
+    if (c == "exportopt")
+    {   // exportopt REPEAT DELAY_BYPASS REVERB_BYPASS [MODFX_BYPASS]: the render options of File > Export > Render Options (G13), kept for the next exports
+        int r = 1, d = 0, v = 0, m = 0;
+        is >> r >> d >> v >> m;
+        exporter.repeatCount = uint8_t(r < 1 ? 1 : (r > mtAudioExport::kRepeatMax ? mtAudioExport::kRepeatMax : r));
+        exporter.bypassMask = uint8_t((d ? mtAudioExport::kBypassDelay : 0) | (v ? mtAudioExport::kBypassReverb : 0) | (m ? mtAudioExport::kBypassModFx : 0));
+        return true;
+    }
+    if (c == "djtype")
+    {   // djtype N: the DJ filter type DJT 0 LP:HP, 1 LP:BANDSTOP, 2 BANDSTOP:HP (the value of the DJ Filter page of Master > Limiter)
+        int t = 0;
+        is >> t;
+        djf::setType(uint8_t(t));
+        return true;
+    }
+    if (c == "exportcancel")
+    {   // exportcancel pattern|song|patternstems|songstems MS: start that export, run MS ms of it, then the Cancel of the export screen
+        // (cFileManager::exportSoundCancel). Prints "exportcancel MODE started S status N"
+        std::string m;
+        int ms = 300;
+        is >> m >> ms;
+        const uint8_t mode = m == "song" ? exportSong : m == "patternstems" ? exportPatternStems : m == "songstems" ? exportSongStems : exportPattern;
+        const bool ok = newFileManager.exportSound(mode);
+        run(ms);
+        newFileManager.exportSoundCancel();
+        run(200);
+        printf("exportcancel %s started %d status %d\n", m.c_str(), int(ok), int(exporter.getStatus()));
         fflush(stdout);
         return true;
     }
@@ -1005,11 +1388,16 @@ bool command(const std::string& line)
     if (c == "now") { printf("now %.1f\n", g_audioUs / 1000.0); fflush(stdout); return true; }   // the rendered audio time in ms (the midilog clock)
     if (c == "audio") { int n = 0; is >> n; g_audio = n != 0; return true; }
     if (c == "sampletone")
-    {   // instrument N (0-based) becomes a 4 s sine of 441 Hz in the sample memory, single shot, no file: what the Tape FX proof plays
-        int n = 0;
+    {   // instrument N (0-based) becomes a 4 s sine of 441 Hz in the sample memory, single shot, no file: what the Tape FX proof plays.
+        // "sampletone N TAU_MS VOL": the sine decays with that time constant (g8 RET: each retrigger is a jump of the level),
+        // VOL is the instrument volume in percent (default 100: what a step without a volume plays at)
+        int n = 0, tau = 0, vol = 100;
         is >> n;
+        if (!(is >> tau)) tau = 0;
+        if (!(is >> vol)) vol = 100;
         static int16_t tone[44100 * 4];
-        for (size_t i = 0; i < sizeof(tone) / sizeof(tone[0]); i++) tone[i] = int16_t(12000.0 * std::sin(6.283185307179586 * 441.0 * double(i) / 44100.0));
+        for (size_t i = 0; i < sizeof(tone) / sizeof(tone[0]); i++)
+            tone[i] = int16_t(12000.0 * std::sin(6.283185307179586 * 441.0 * double(i) / 44100.0) * (tau > 0 ? std::exp(-double(i) / (44.1 * tau)) : 1.0));
         auto& in = mtProject.instrument[n];
         in.isActive = 1;
         in.sample.address = tone;
@@ -1017,7 +1405,7 @@ bool command(const std::string& line)
         in.playMode = playModeSingleShot;
         in.startPoint = 0;
         in.endPoint = MAX_16BIT;
-        in.volume = 100;
+        in.volume = uint8_t(vol);
         mtProject.sampleMemory[n].address[0] = tone;
         mtProject.sampleMemory[n].address[1] = tone;
         mtProject.sampleMemory[n].isStreamed = false;
@@ -1063,6 +1451,19 @@ bool command(const std::string& line)
         }
         return true;
     }
+    if (c == "notesout")
+    {   // notesout usb|jack|both: Config > MIDI > Notes out (midilog 1 sets usb). jack = the DIN out: on the Tracker+ and Mini sims the real UartMidiImpl bytes reach the sink "dinout" prints
+        std::string a;
+        is >> a;
+        if (a == "usb") mtConfig.midi.notesOutMode = notesOut_mode_usb;
+        else if (a == "jack") mtConfig.midi.notesOutMode = notesOut_mode_jack;
+        else if (a == "both") mtConfig.midi.notesOutMode = notesOut_mode_usb_and_jack;
+        else return false;
+        return true;
+    }
+#ifdef UISHOT_PLUS
+    if (c == "dinout") { uishotImxDinOutDump(); return true; }   // the DIN out bytes since the last dinout, one "dinout 90 3c 64 ..." line (Tracker+ / Mini sims)
+#endif
     if (c == "midilog") { int n = 0; is >> n; g_midiLog = n != 0; mtConfig.midi.notesOutMode = notesOut_mode_usb; return true; }
     if (c == "arm")
     {   // only track T armed for live recording (what Shift + Rec and the track buttons do), -1: every track armed (the default)
@@ -1166,7 +1567,14 @@ bool command(const std::string& line)
         return true;
     }
     if (c == "fsbusy") { int n = 0; is >> n; hostp::g_asyncBusy = n; return true; }   // isAsyncReadBusy() true: a sample stream reads the card
-    if (c == "fmstatus") { int n = 0; is >> n; newFileManager.setStatus(uint8_t(n)); return true; }   // the file manager's status (fileManagerStatus), 0 = idle
+    if (c == "fmstatus")
+    {   // fmstatus N sets the file manager's status (fileManagerStatus), 0 = idle. Without N it prints it ("fmstatus 0": the console idle)
+        int n = -1;
+        if (is >> n) newFileManager.setStatus(uint8_t(n));
+        else printf("fmstatus %d\n", int(newFileManager.getStatus()));
+        fflush(stdout);
+        return true;
+    }
     if (c == "ftmode")
     {   // the USB storage mode on or off without the UI (Interface::setFileTransferMode): the Capture take file is flushed before the card is lent
         std::string onoff;
@@ -1246,6 +1654,13 @@ bool command(const std::string& line)
         {   // "tune scale msg": the reason of the last refused file, "tune scale": the Scala state, "tune scale file F NAME N PERIOD_MC D1 D2 ..." (F 1 = a Scala tuning, the degrees in 1e-3 cent)
             std::string sub;
             is >> sub;
+            if (sub == "list")
+            {   // "tune scale list": the row list before any scan, as the first reader of the accessors finds it (microtune_scl_sim.sh L9)
+                const int n = tunescale::entries();
+                printf("tune scale list entries %d first %s\n", n, tunescale::list()[0] ? tunescale::list()[0] : "(null)");
+                fflush(stdout);
+                return true;
+            }
             if (sub == "msg") { printf("tune scale msg %s\n", tunescale::message()); fflush(stdout); return true; }
             printf("tune scale file %d name %s n %d period %u deg", int(tuning::cfg.file), tuning::cfg.file ? tuning::fileName : "-", int(tuning::cfg.n), unsigned(tuning::cfg.periodMc));
             if (tuning::cfg.file)
@@ -1314,6 +1729,13 @@ bool command(const std::string& line)
             is >> n >> r >> note >> vol >> ft >> fv;
             tables::pool().table[n - 1].row[r] = tables::rowSanitize(tables::Row{int8_t(note), uint8_t(vol), uint8_t(ft), uint8_t(fv)});
         }
+        else if (w == "fx")
+        {   // "table fx N R COL TYPE VAL": FX column COL 0..2 of row R of table N (m8g-tables, 240 = HOP)
+            int n = 1, r = 0, col = 0, ft = 0, fv = 0;
+            is >> n >> r >> col >> ft >> fv;
+            if (n >= 1 && n <= tables::kTables && r >= 0 && r < tables::kRows && col >= 0 && col < tables::kFxCols)
+                tables::fxSet(tables::pool().table[n - 1], r, col, uint8_t(ft), uint8_t(fv));
+        }
         else if (w == "bind")
         {
             int i = 0, n = 0;
@@ -1324,7 +1746,21 @@ bool command(const std::string& line)
         {   // "table dump N": tabledump N TIC LOOP LEN then the 16 rows as 8 hex digits (N V FXTYPE FXVAL), "table dump bind I": tablebind I N
             std::string x;
             is >> x;
-            if (x == "bind")
+            if (x == "more")
+            {   // "table dump more N": tablemore N then the 16 rows as 8 hex digits (FX2 type, value, FX3 type, value)
+                int n = 0;
+                is >> n;
+                if (n < 1 || n > tables::kTables) return false;
+                printf("tablemore %d", n);
+                for (int r = 0; r < tables::kRows; r++)
+                {
+                    const tables::Table& t = tables::pool().table[n - 1];
+                    printf(" %02x%02x%02x%02x", unsigned(t.more[r][0].type), unsigned(t.more[r][0].val), unsigned(t.more[r][1].type),
+                           unsigned(t.more[r][1].val));
+                }
+                printf("\n");
+            }
+            else if (x == "bind")
             {
                 int i = 0;
                 is >> i;
@@ -1343,10 +1779,10 @@ bool command(const std::string& line)
             fflush(stdout);
         }
         else if (w == "fxok")
-        {   // "table fxok ID": tablefxok ID 0|1, whether a table row takes that FX type (tables::rowFxAllowed, None excluded)
+        {   // "table fxok ID": tablefxok ID 0|1, whether a table row takes that FX type (tables::rowFxAllowed or a runner FX, None excluded)
             int id = 0;
             is >> id;
-            printf("tablefxok %d %d\n", id, id > 0 && id < 256 && id != int(Sequencer::strFxConsts::FX_TYPE_OFF) && tables::rowFxAllowed(uint8_t(id)) ? 1 : 0);
+            printf("tablefxok %d %d\n", id, id > 0 && id < 256 && id != int(Sequencer::strFxConsts::FX_TYPE_OFF) && (tables::rowFxAllowed(uint8_t(id)) || tables::isRunnerFx(uint8_t(id))) ? 1 : 0);
             fflush(stdout);
         }
         else if (w == "run")
@@ -1428,6 +1864,12 @@ bool command(const std::string& line)
     }
     if (c == "eeprom") { int n = 0; is >> n; hostp::g_startState = n; return true; }
     if (c == "reset") { hostp::resetCommand(); return true; }
+    if (c == "reboot")   // the console's reboot: Platform::resetMCU (the clean reset), nothing after it runs on the unit
+    {
+        TrackerImpl::getInstance()->getPlatform()->resetMCU();
+        printf("reboot requested\n");
+        return true;
+    }
     if (c == "stall") { int ms = 0; is >> ms; hostp::stall(uint32_t(ms)); return true; }
     if (c == "restartmode")
     {
@@ -1544,6 +1986,59 @@ bool command(const std::string& line)
         else { printf("vsmiss %u %u\n", voiceStreamManager.getMissCount(0), voiceStreamManager.getMissCount(1)); fflush(stdout); }
         return true;
     }
+    if (c == "modslot")
+    {   // modslot N K TYPE DEST AMOUNT P1 P2 P3 P4 P5: free modulator slot K (1..4) of sample instrument N (0 based) (G10, instrMods.h), mods_free_sim_ui.sh
+        int n = 0, k = 0, t = 0, d = 0, a = 0, pv[5] = {0, 0, 0, 0, 0};
+        is >> n >> k >> t >> d >> a >> pv[0] >> pv[1] >> pv[2] >> pv[3] >> pv[4];
+        if (n >= 0 && n < instrmods::kInstr && k >= 1 && k <= instrmods::kFree)
+            instrmods::store().slot[n][k - 1] = instrmods::Slot{uint8_t(t), uint8_t(d), int8_t(a), {uint8_t(pv[0]), uint8_t(pv[1]), uint8_t(pv[2]), uint8_t(pv[3]), uint8_t(pv[4])}};
+        return true;
+    }
+    if (c == "modamt")
+    {   // modamt N K V: tracking amount K (0..3 note to cutoff, pan, position, finetune, 4..7 the same for velocity) of sample instrument N (0 based), V -100..100 % (m8_modes_sim.sh: the velocity tracking of a step volume)
+        int n = 0, k = 0, v = 0;
+        is >> n >> k >> v;
+        if (n >= 0 && n < instrmods::kInstr && k >= 0 && k < instrmods::kAmt) instrmods::store().amt[n][k] = int8_t(v);
+        return true;
+    }
+    if (c == "lfoenv")
+    {   // lfoenv N SLOT SHAPE SPEED ONCE VAR: the envelope slot SLOT (0 Amp, 1 Pan, 2 Cutoff, 5 Finetune) of instrument N becomes an LFO (loop 1) of the .pti shape
+        // SHAPE (0 Rev Saw, 1 Saw, 2 Triangle, 3 Square, 4 Random) and speed SPEED, ONCE sets the Once flag (wtSust bit 7), VAR the instrMods.h variant (1 Exp up, 2 Exp down, 3 Drunk, -1 leave)
+        // (volshapes round, mods_free_sim_ui.sh section 4)
+        int n = 0, sl = 0, sh = 0, sp = 0, once = 0, var = 0;
+        is >> n >> sl >> sh >> sp >> once >> var;
+        if (n >= 0 && n < instrmods::kInstr && sl >= 0 && sl < envMax)
+        {
+            auto& in = mtProject.instrument[n];
+            in.envelope[sl].enable = 1;
+            in.envelope[sl].loop = 1;
+            in.envelope[sl].amount = 1.0f;
+            in.lfo[sl].shape = uint8_t(sh);
+            in.lfo[sl].speed = uint8_t(sp);
+            in.lfo[sl].amount = 1.0f;
+            in.lfo[sl].wtSust = once ? instrmods::kOnceBit : 0;
+            if (var >= 0) instrmods::setVar(instrmods::store(), n, sl, uint8_t(var));   // -1 = leave it (a project.mtff line set it)
+        }
+        return true;
+    }
+    if (c == "filteron")
+    {   // filteron N CUT: instrument N gets its low pass filter on at cutoff CUT (0..1), resonance 0 (mods_free_sim_ui.sh Resonance row)
+        int n = 0;
+        float cut = 0.3f;
+        is >> n >> cut;
+        mtProject.instrument[n].filterEnable = 1;
+        mtProject.instrument[n].filterType = lowPass;
+        mtProject.instrument[n].cutOff = cut;
+        mtProject.instrument[n].resonance = 0.0f;
+        return true;
+    }
+    if (c == "overdrive")
+    {   // overdrive N V: instrument N gets the Overdrive amount V (0..100) and the voices that play it take it (drive_sim_ui.sh)
+        int n = 0, v = 0;
+        is >> n >> v;
+        mtProject.instrument[n].overdrive = uint8_t(v);
+        return true;
+    }
     if (c == "playmode")
     {   // playmode N MODE: instrument N gets the play mode (0 one shot, 1 loop forward, 2 backward, 3 pingpong, 4 slice, 5 beat slice, 6 wavetable, 7 granular), the loop points
         // inside the first second (loop modes) and 4 slices (slice modes): the play mode sweep of stereo_fx_sweep.sh, after sampletonehz / samplestereo
@@ -1564,6 +2059,15 @@ bool command(const std::string& line)
             in.slices[2] = 32000;
             in.slices[3] = 48000;
         }
+        return true;
+    }
+    if (c == "slicecfg")
+    {   // slicecfg N THRU SEL: instrument N (a slice mode after "playmode N 4|5") gets Play Thru THRU (0 Off, 1 On, 2 Loop) and the selected slice SEL
+        int n = 0, t = 0, sel = 0;
+        is >> n >> t >> sel;
+        auto& in = mtProject.instrument[n];
+        in.slicePlayThru = uint8_t(t);
+        in.selectedSlice = uint8_t(sel);
         return true;
     }
     if (c == "amprandom")
@@ -1680,7 +2184,7 @@ bool command(const std::string& line)
         return true;
     }
     if (c == "samplecres")
-    {   // samplecres N FRAMES HZ RISE [RHZ]: instrument N (0-based) becomes FRAMES frames of a 12000 peak sine at HZ (44100 base), RISE 1: its level rises linearly from 0 to the peak (a crescendo reads back as a decrescendo), RISE 2: a DC step of 10000 every 655 frames (1500 peak sine, so the steps of the sine itself stay far below the DC step), RISE 3: a bright rise, every 655 frame cycle is the sum of the harmonics 1..K at 1/n (K from 1 in the first cycle to 20 in the last, 5000 scale, HZ must give 655 frames per cycle), so the spectral centroid of a window is its position in the sample, RISE 4: a raw recording stand-in, the harmonics 1..3 of HZ at 1/n with a slow level drift, so no cycle closes on itself at a loop length that is not its period (m8_modes_sim.sh noprep rows), single shot, no file. RHZ > 0: a stereo sample whose right channel is a sine at RHZ at 6000 peak (m8_modes_sim.sh)
+    {   // samplecres N FRAMES HZ RISE [RHZ]: instrument N (0-based) becomes FRAMES frames of a 12000 peak sine at HZ (44100 base), RISE 1: its level rises linearly from 0 to the peak (a crescendo reads back as a decrescendo), RISE 2: a DC step of 10000 every 655 frames (1500 peak sine, so the steps of the sine itself stay far below the DC step), RISE 3: a bright rise, every 655 frame cycle is the sum of the harmonics 1..K at 1/n (K from 1 in the first cycle to 20 in the last, 5000 scale, HZ must give 655 frames per cycle), so the spectral centroid of a window is its position in the sample, RISE 5: a rising ramp of 20000 over every 655 frame cycle, RISE 4: a raw recording stand-in, the harmonics 1..3 of HZ at 1/n with a slow level drift, so no cycle closes on itself at a loop length that is not its period (m8_modes_sim.sh noprep rows), single shot, no file. RHZ > 0: a stereo sample whose right channel is a sine at RHZ at 6000 peak (m8_modes_sim.sh)
         int n = 0, rise = 0;
         unsigned frames = 44100;
         double hz = 441.0, rhz = 0.0;
@@ -1701,6 +2205,12 @@ bool command(const std::string& line)
                 for (unsigned h = 1; h <= kmax; h++)
                     v += std::sin(6.283185307179586 * double(h) * double(i % 655) / 655.0) / double(h);
                 cres[i] = int16_t(5000.0 * v);
+                cresR[i] = 0;
+                continue;
+            }
+            if (rise == 5)
+            {   // RISE 5: a rising ramp, -10000 to +10000 over every 655 frame cycle (m8_modes_sim.sh: Oscillator Rev and Pingpong read it down and out and back)
+                cres[i] = int16_t(-10000 + (20000 * (i % 655)) / 655);
                 cresR[i] = 0;
                 continue;
             }
@@ -1733,7 +2243,7 @@ bool command(const std::string& line)
         return true;
     }
     if (c == "instrmode")
-    {   // instrmode N MODE [sp=V] [ep=V] [lp1=V] [lp2=V] [steps=V] [glide=MS]: the play mode (the enum value) of instrument N and optionally its points (0..65535 of the sample) and the Repitch Steps (high byte of wavetableCurrentWindow)
+    {   // instrmode N MODE [sp=V] [ep=V] [lp1=V] [lp2=V] [steps=V] [bpm=V] [keep=0|1] [glide=MS] [fine=V]: the play mode (the enum value) of instrument N and optionally its points (0..65535 of the sample) and the Repitch Steps (high byte of wavetableCurrentWindow)
         int n = 0, mode = 0;
         is >> n >> mode;
         auto& in = mtProject.instrument[n];
@@ -1750,9 +2260,12 @@ bool command(const std::string& line)
             else if (k == "lp1") in.loopPoint1 = uint16_t(v);
             else if (k == "lp2") in.loopPoint2 = uint16_t(v);
             else if (k == "steps") in.wavetableCurrentWindow = (in.wavetableCurrentWindow & 0x00FFFFFFu) | (uint32_t(v) << 24);
+            else if (k == "bpm") in.setRepitchValue(int16_t(-1 - v));   // Repitch BPM 0..255 (G14, bit 22 + the high byte): the part Start..End loops at tempo / BPM
             else if (k == "wtwin") in.wavetableCurrentWindow = uint32_t(v);   // what an instrument that was a Wavetable once leaves behind (m8_modes_sim.sh: an old Oscillator instrument)
+            else if (k == "keep") in.setOscKeep(v != 0);   // Osc retrig Keep (bit 23 of wavetableCurrentWindow, an Oscillator mode only: give it after the mode)
             else if (k == "wtn") in.sample.wavetableWindowNumber = uint32_t(v);
             else if (k == "glide") in.glide = uint16_t(v);   // Glide in ms (m8_modes_sim.sh: Oscillator Scan with Glide)
+            else if (k == "fine") in.fineTune = int8_t(v);   // Finetune -100..100 (m8_modes_sim.sh: Repitch BPM with Glide and Finetune)
         }
         return true;
     }
@@ -1830,6 +2343,14 @@ bool command(const std::string& line)
         mtProject.used_memory = newFileManager.getSampleMemorySize(0, kSampleInstrumentsCount - 1);
         return true;
     }
+    if (c == "instrdel")
+    {   // instrdel N: delete sample instrument N (0 based) as the Sample Import delete does, "instrdel N started S" (a wait lets it run)
+        int n = -1;
+        is >> n;
+        bool started = n >= 0 && n < kSampleInstrumentsCount && newFileManager.deleteInstruments(n, n);
+        printf("instrdel %d started %d\n", n, started ? 1 : 0);
+        return true;
+    }
     if (c == "poolmax")
     {   // poolmax BYTES: the project's sample memory limit (a small one makes a take hit the pool end in a second)
         unsigned b = 0;
@@ -1851,6 +2372,16 @@ bool command(const std::string& line)
         const uint8_t* b = reinterpret_cast<const uint8_t*>(externalRamSampleMemory);
         for (uint32_t i = 0; i < bytes; i++) h = (h ^ b[i]) * 1099511628211ull;
         printf("pool used %u max %u hash %016llx\n", mtProject.used_memory, mtProject.max_memory, (unsigned long long)h);
+        fflush(stdout);
+        return true;
+    }
+    if (c == "fmclear") { newFileManager.clearStatus(); return true; }   // the end status of an import or a save (no screen takes it in a script run): the next saveproj/openproj starts
+    if (c == "repitch")
+    {   // repitch N: "repitch N mode M value V word 0xW", the Repitch row value of instrument N (0 Off, 1..255 Steps, -1..-256 BPM 0..255, G14)
+        int n = 0;
+        is >> n;
+        const auto& in = mtProject.instrument[n];
+        printf("repitch %d mode %d value %d word 0x%08x\n", n, int(in.playMode), int(in.repitchValue()), unsigned(in.wavetableCurrentWindow));
         fflush(stdout);
         return true;
     }
@@ -1908,7 +2439,10 @@ bool command(const std::string& line)
     }
 #endif
     // the project tempo: "tempo N" sets it as the Song screen does and marks the project for the Workspace autosave, "proj" prints it
+    if (c == "cardfaults") { std::string r; is >> r; hostp::setCardFaults(r.c_str()); return true; }   // SIM_CARD_FAULTS rules from this step on ("-": none)
     if (c == "tempo") { float t = 0; is >> t; mtProject.values.globalTempo = t; newFileManager.setProjectStructChanged(); run(40); return true; }
+    // "fnbind N IDX": Config > Function keys on the Mini, the plain (N 0-3) or shifted (4-7) binding of an Fn key = the menu module IDX (4 = Song). The default has no plain Song
+    if (c == "fnbind") { int n = 0, m = 0; is >> n >> m; if (n >= 0 && n < 8) mtConfig.interface.functionKeysBinding[n] = uint8_t(m); return true; }
     if (c == "proj") { printf("proj tempo %.1f\n", double(mtProject.values.globalTempo)); return true; }
     if (c == "resets") { printf("resets %d while off %d start state %d\n", hostp::g_mcuResets, hostp::g_resetsWhileOff, hostp::g_startState); return true; }
     if (c == "pattern")
@@ -2021,7 +2555,7 @@ bool command(const std::string& line)
     if (c == "dlstat")
     {   // display list budget: words of the last frame and the largest so far, bytes per control slot (last update / largest)
         const EveModel::Stats& st = hostp::eve().stats;
-        printf("dlstat frame %u max %u overflow %u songplayer %d partstable %d table %u fifo %u list %u\n", st.frameWords, st.frameWordsMax, st.dlOverflow, int(songEditor.songPlayerControl), int(songEditor.partsTableControl), songEditor.partsTableControl >= 0 ? st.slotBytes[songEditor.partsTableControl] / 4 : 0u, st.cmdFifoOverflow, st.cmdListWordsMax);
+        printf("dlstat frame %u max %u overflow %u songplayer %d partstable %d table %u fifo %u list %u\n", st.frameWords, st.frameWordsMax, st.dlOverflow, int(songEditor.songPlayerControl), int(songEditor.partsTableControl), display.controlListBytes(songEditor.partsTableControl) / 4, st.cmdFifoOverflow, st.cmdListWordsMax);
         for (int i = 0; i < 80; i++)
             if (st.slotBytesMax[i]) printf("dlslot %d bytes %u max %u\n", i, st.slotBytes[i], st.slotBytesMax[i]);
         fflush(stdout);
@@ -2047,6 +2581,29 @@ bool command(const std::string& line)
         fflush(stdout);
         return true;
     }
+    if (c == "tsp")
+    {   // tsp T: the transpose the sequencer reads for track T now (parts::trackTranspose, tsp[] of the playing Part, parts_sim.sh W4)
+        int t = 0;
+        is >> t;
+        printf("tsp %d %d\n", t, int(parts::trackTranspose(t)));
+        fflush(stdout);
+        return true;
+    }
+    if (c == "partsrace")
+    {   // partsrace on|off|show: the Parts list move preempt points of parts_sim.sh R2-12
+        is >> a;
+        if (a == "on") { g_partsArm = 1; g_partsFired = g_partsTorn = g_partsDeferred = 0; }
+        else if (a == "off") g_partsArm = 0;
+        printf("partsrace fired %d torn %d deferred %d\n", g_partsFired, g_partsTorn, g_partsDeferred);
+        fflush(stdout);
+        return true;
+    }
+    if (c == "wdogkicks")
+    {   // the watchdog kicks core code made itself (host_stubs.cpp ffWdogKick), not the main loop's
+        printf("wdogkicks %u\n", uishotWdogKicks());
+        fflush(stdout);
+        return true;
+    }
     if (c == "partstart")
     {   // the start step of every track of every Part (one line a Part), as the Parts view keeps them
         const parts::List& l = parts::list();
@@ -2060,7 +2617,7 @@ bool command(const std::string& line)
         return true;
     }
     if (c == "partset")
-    {   // partset PART field value: src<T> / len / rep / flags (a direct edit, as the Parts view's own edits mark it)
+    {   // partset PART field value: src<T> / start<T> / tsp<T> / len / rep / flags (a direct edit, as the Parts view's own edits mark it)
         int i = 0, v = 0;
         std::string f;
         is >> i >> f >> v;
@@ -2071,6 +2628,7 @@ bool command(const std::string& line)
         else if (f == "flags") l.part[i].flags = uint8_t(v);
         else if (f.rfind("src", 0) == 0) l.part[i].src[atoi(f.c_str() + 3)] = uint8_t(v);
         else if (f.rfind("start", 0) == 0) l.start[i][atoi(f.c_str() + 5)] = uint8_t(v);
+        else if (f.rfind("tsp", 0) == 0) l.tsp[i][atoi(f.c_str() + 3)] = int8_t(v);   // m8g-tsp: transpose of track T in Part i
         else { fprintf(stderr, "ui_shot: partset field %s\n", f.c_str()); return false; }
         parts::changed();
         if (songEditor.partsView) songEditor.partsReadList();
@@ -2128,6 +2686,15 @@ bool command(const std::string& line)
     }
     if (c == "touch") { is >> a; if (FILE* f = fopen(a.c_str(), "a")) { fclose(f); return true; } fprintf(stderr, "ui_shot: cannot create %s\n", a.c_str()); return false; }
     if (c == "rm") { is >> a; unlink(a.c_str()); return true; }
+    // the MCU display lists: frame overflows, dropped coprocessor commands and refused arena stores (a control that does not fit stays
+    // blank on the unit, nothing else shows it). main() fails the run on an overflow or a refused store.
+    if (c == "dlstats")
+    {
+        const cDisplay::ListStats ls = display.listStats();
+        printf("dlstats overflows %u dropped %u arenaRefused %u arena %u of %u words\n", unsigned(ls.overflows), unsigned(ls.dropped),
+               unsigned(ls.arenaRefused), unsigned(ls.arenaUsedWords), unsigned(ls.arenaWords));
+        return true;
+    }
     if (c == "dump")
     {
         const auto& s = hostp::eve().stats;
@@ -2226,5 +2793,13 @@ int main(int argc, char** argv)
         if (!command(line)) rc = 1;
     if (hostp::audioViolated()) { fprintf(stderr, "ui_shot: %u card calls from the audio interrupt\n", hostp::g_card.audioViolations); rc = 3; }
     if (hostp::eve().errors()) { fprintf(stderr, "ui_shot: %d model errors\n%s", hostp::eve().errors(), hostp::eve().log().c_str()); rc = 1; }
+    // the silent overflow of the MCU display lists (a dense page loses controls on the unit): every run fails on it
+    const cDisplay::ListStats ls = display.listStats();
+    if (ls.overflows || ls.arenaRefused)
+    {
+        fprintf(stderr, "ui_shot: display list overflow: %u frame overflows, %u refused arena stores (arena %u of %u words)\n",
+                unsigned(ls.overflows), unsigned(ls.arenaRefused), unsigned(ls.arenaUsedWords), unsigned(ls.arenaWords));
+        rc = 1;
+    }
     return rc;
 }

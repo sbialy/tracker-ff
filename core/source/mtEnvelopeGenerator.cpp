@@ -2,6 +2,7 @@
 #include "Platform.h"
 #include "mtWavetableEnvelopes.h"
 #include "util_math.h"
+#include "instrMods.h"
 #include <stdint.h>
 
 const envelopeGenerator::strEnv envelopeGenerator::s_defaultEnvelope = {
@@ -35,6 +36,7 @@ void envelopeGenerator::init(strEnv* _env)
 void envelopeGenerator::start()
 {
     // Serial.println("envelope.start()");
+    onceDone = false;
     keyPressed = 1;
     calc();
 }
@@ -226,12 +228,14 @@ void envelopeGenerator::calc()
     release = (float)envelope->release * timeMul;
 
     _loop = envelope->loop;
+    // LFO Once (instrMods.h kOnceBit): one period of the shape per note, then the end value holds. Random: one value per note
+    const bool once = isOnce();
 
     calcSyncSeq();
 
     if (envTemp.phase == phase_nothing)
     {
-        if (keyPressed)
+        if (keyPressed && !onceDone)
         {
             envTemp.phase = phase_predelay;
         }
@@ -281,8 +285,7 @@ void envelopeGenerator::calc()
             {
                 if (isRandom && !isSync)
                 {
-                    utilMathRandom::randomSeed(timer->micros());
-                    randomValue = utilMathRandom::random(0, envelope->amount * 1000) / 1000.0;
+                    drawRandom();
                 }
                 envTemp.timer = 0;
                 envTemp.phase++;
@@ -305,7 +308,7 @@ void envelopeGenerator::calc()
             // envTemp.timer += calcInt;
 
             // etap trwa
-            if (envTemp.timer <= hold)
+            if (envTemp.timer <= hold || (once && isRandom))
             {
                 envTemp.phase = phase_hold;
             }
@@ -317,8 +320,7 @@ void envelopeGenerator::calc()
                 {
                     if (!isSync)
                     {
-                        utilMathRandom::randomSeed(timer->micros());
-                        randomValue = utilMathRandom::random(0, envelope->amount * 1000) / 1000.0;
+                        drawRandom();
                     }
                 }
                 else
@@ -391,7 +393,7 @@ void envelopeGenerator::calc()
             envTemp.phase = phase_release;
         }
 
-        else if (_loop)
+        else if (_loop && !once)
         {
             envTemp.timer = 0;
             envTemp.phase = phase_predelay;
@@ -401,6 +403,7 @@ void envelopeGenerator::calc()
         {
             envTemp.timer = 0;
             envTemp.phase = phase_nothing;
+            onceDone = once;   // the period is played, the key held does not start another
         }
     }
 
@@ -437,8 +440,11 @@ void envelopeGenerator::calc()
 
             // tempOutput = (envTemp.timer / attack) * amount ;
             if (attack > 0)
-                tempOutput =
-                  envTemp.killOutput + ((envTemp.timer / attack) * (amount - envTemp.killOutput));
+            {
+                float x = envTemp.timer / attack;
+                if (lfoVar == instrmods::kVarExpUp && envelope->loop == 1) x = instrmods::expUp(x < 1.0f ? x : 1.0f);
+                tempOutput = envTemp.killOutput + (x * (amount - envTemp.killOutput));
+            }
             else
                 tempOutput = amount; // przy attack - 0 powstawał nan i loop dzialal nieprawidlowo -
                                      // andrzej2000
@@ -463,8 +469,11 @@ void envelopeGenerator::calc()
             // #endif
 
             if (decay > 0)
-                tempOutput = (((1 - (envTemp.timer / decay)) * (1 - sustain) + sustain)) *
-                             amount; // * (amount / MAX_ADSR_PAR);
+            {
+                float f = 1 - (envTemp.timer / decay);
+                if (lfoVar == instrmods::kVarExpDown && envelope->loop == 1) f = instrmods::expDown(f > 0.0f ? 1.0f - f : 1.0f);
+                tempOutput = ((f * (1 - sustain) + sustain)) * amount; // * (amount / MAX_ADSR_PAR);
+            }
             else
                 tempOutput =
                   sustain *
@@ -565,9 +574,13 @@ void envelopeGenerator::syncTrackerSeq(uint32_t val, float seqSpeed)
     currentSeqTicks = val;
 }
 
+bool envelopeGenerator::isOnce() const
+{
+    return envelope != nullptr && envelope->loop == 1 && instrmods::isOnce(wtShape, wtSust);
+}
 void envelopeGenerator::setSync(uint8_t state)
 {
-    isSync = state;
+    isSync = state && !isOnce();   // an LFO Once runs from its own note on, not on the song position
 }
 void envelopeGenerator::calcSyncSeq()
 {
@@ -644,9 +657,8 @@ void envelopeGenerator::calcSyncSeq()
         uint32_t tickSinceLastRandom = currentSeqTicks - lastRandomTick;
         if (isRandom && (tickSinceLastRandom >= ticksOnPeriod))
         {
-            utilMathRandom::randomSeed(timer->micros());
             if (envelope)
-                randomValue = utilMathRandom::random(0, envelope->amount * 1000) / 1000.0;
+                drawRandom();
 
             lastRandomTick = currentSeqTicks;
         }
@@ -664,6 +676,16 @@ void envelopeGenerator::setPhaseNumbers(int8_t n1, int8_t n2)
 void envelopeGenerator::setSyncRate(float sync)
 {
     syncRate = sync;
+}
+
+// A new value of the Random shape, or a step of Drunk from the last value (instrMods.h)
+void envelopeGenerator::drawRandom()
+{
+    utilMathRandom::randomSeed(timer->micros());
+    if (lfoVar == instrmods::kVarDrunk && envelope->loop == 1)
+        randomValue = instrmods::drunkStep(randomValue, utilMathRandom::random(0, 1000) / 1000.0f, envelope->amount);
+    else
+        randomValue = utilMathRandom::random(0, envelope->amount * 1000) / 1000.0;
 }
 
 void envelopeGenerator::setIsRandom(bool value)

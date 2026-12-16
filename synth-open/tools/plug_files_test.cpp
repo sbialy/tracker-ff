@@ -158,6 +158,16 @@ int16_t expect(uint32_t i)
     return int16_t((int(i) * 97 % 65536) - 32768);
 }
 
+// The list of another card root (waveBuild lists /Waves then CE's sample root): the same walker on `root` alone
+template <class Fs>
+void listRoot(Fs& fs, plug::WaveList& w, const char* root)
+{
+    w.clear();
+    w.built = true;
+    plug::waveWalk(fs, w, root, 0);
+    w.waves = w.n;
+}
+
 int find(const plug::WaveList& w, const char* p)
 {
     for (int i = 0; i < w.n; i++)
@@ -195,7 +205,7 @@ int main()
 
     static plug::WaveList w;   // 57 KB, not on the stack
     PosixFs fs;
-    plug::waveBuild(fs, w, "/Waves");
+    plug::waveBuild(fs, w);
     for (int i = 0; i < w.n; i++) printf("  %d %s\n", i, w.at(i));
     const char* want[] = {"AKWF_bw_saw/AKWF_saw_0001.wav", "AKWF_bw_saw/AKWF_saw_0002.wav", "B/bad.wav", "B/ext.wav", "B/f32.wav",
                           "B/long.wav", "B/s24.wav", "B/s32.wav", "B/u8.wav", "a16.WAV", "zz.wav"};
@@ -209,7 +219,7 @@ int main()
     int16_t buf[2100];
     auto rd = [&](const char* p, uint32_t first, uint32_t max) {
         memset(buf, 0x55, sizeof(buf));
-        return plug::waveRead(fs, w, uint32_t(find(w, p)), first, buf, max, base.c_str());
+        return plug::waveRead(fs, w, uint32_t(find(w, p)), first, buf, max);
     };
     CHECK(rd("a16.WAV", 0, 2048) == 600);
     bool ok = true;
@@ -245,7 +255,7 @@ int main()
     CHECK(rd("B/ext.wav", 0, 2048) == 128 && buf[5] == expect(5));   // extensible, a JUNK chunk of odd size first
     CHECK(rd("B/long.wav", 0, 2048) == PLUG_FILES_E_LONG);
     CHECK(rd("B/bad.wav", 0, 2048) == PLUG_FILES_E_FORMAT);
-    CHECK(plug::waveRead(fs, w, uint32_t(w.n), 0, buf, 16, base.c_str()) == PLUG_FILES_E_NONE);
+    CHECK(plug::waveRead(fs, w, uint32_t(w.n), 0, buf, 16) == PLUG_FILES_E_NONE);
     unlink((g_root + "/Waves/zz.wav").c_str());
     CHECK(rd("zz.wav", 0, 16) == PLUG_FILES_E_CARD);   // listed, then gone from the card
 
@@ -289,7 +299,7 @@ int main()
         int16_t b2[2100];
         for (int i = 0; i < w.n; i++)
         {
-            const int a = plug::waveRead(fs, w, uint32_t(i), 0, buf, 2048, base.c_str());
+            const int a = plug::waveRead(fs, w, uint32_t(i), 0, buf, 2048);
             const int b = plug::waveReadPath(fs, w.at(i), 0, b2, 2048, base.c_str());
             const bool gone = a == PLUG_FILES_E_CARD && b == PLUG_FILES_E_NONE;   // listed zz.wav, deleted above
             same = same && (gone || (a == b && (a <= 0 || !memcmp(buf, b2, size_t(a) * 2))));
@@ -298,7 +308,7 @@ int main()
     }
     // waveNext on this card (zz.wav is gone): the order of the list, root files and folders mixed, then the end
     {
-        plug::waveBuild(fs, w, "/Waves");
+        plug::waveBuild(fs, w);
         char nm[plug::kWaveName], out[PLUG_FILES_PATH];
         bool chain = w.n > 3;
         for (int i = 0; i + 1 < w.n; i++)
@@ -328,6 +338,55 @@ int main()
         unlink((g_root + "/Waves/AKWF_zzz_last.wav").c_str());
     }
 
+    // CE's sample root: listed after every /Waves file and read from its own root, a path /Waves has is the /Waves file only
+    {
+        for (const char* d : {"/System", "/System/Synths", "/System/Synths/Samples", "/System/Synths/Samples/OXIDE"})
+            mkdir((g_root + d).c_str(), 0755);
+        write("/System/Synths/Samples/OXIDE/Tape_C3.wav", wav(1, 1, 16, 300));
+        write("/System/Synths/Samples/a16.WAV", wav(1, 1, 16, 100));   // the same path as a /Waves file (600 frames)
+        plug::waveBuild(fs, w);
+        const int nw = w.waves;
+        CHECK(nw > 0 && w.n == nw + 1 && !strcmp(w.at(nw), "OXIDE/Tape_C3.wav") && !strcmp(w.base(nw), plug::kCeSamplesDir));
+        CHECK(!strcmp(w.base(0), plug::kWavesDir));
+        CHECK(plug::waveRead(fs, w, uint32_t(nw), 0, buf, 2048) == 300);
+        CHECK(rd("a16.WAV", 0, 2048) == 600);
+        CHECK(plug::waveReadPath(fs, "OXIDE/Tape_C3.wav", 0, buf, 2048) == 300);   // a CE patch's path, relative to CE's sample root
+        CHECK(plug::waveReadPath(fs, "OXIDE/Tape_C3.wav", 0, buf, 2048, "/B") == PLUG_FILES_E_NONE);   // only a /Waves lookup falls back
+        // finding 5: a /Waves file with the CE file's base name does not take a stored CE pick over, the base name guess comes after the exact
+        // CE path. A path CE does not have still finds the flat /Waves file
+        write("/Waves/Tape_C3.wav", wav(1, 1, 16, 200));
+        CHECK(plug::waveReadPath(fs, "OXIDE/Tape_C3.wav", 0, buf, 2048) == 300);
+        CHECK(plug::waveReadPath(fs, "AKWF_gone/Tape_C3.wav", 0, buf, 2048) == 200);
+        plug::waveBuild(fs, w);
+        int ce = -1;
+        for (int i = w.waves; i < w.n; i++) if (!strcmp(w.at(i), "OXIDE/Tape_C3.wav")) ce = i;
+        CHECK(ce >= 0 && plug::waveRead(fs, w, uint32_t(ce), 0, buf, 2048) == 300);   // the list entry reads its own root
+        unlink((g_root + "/Waves/Tape_C3.wav").c_str());
+        plug::waveBuild(fs, w);
+    }
+
+    // a card whose system root is /.system (CE 1.1 SdPaths.cpp order, CardLayout.h): the sample root is under it, and /System wins when both exist
+    {
+        const std::string rmSys = "rm -rf '" + g_root + "/System'";
+        if (system(rmSys.c_str()) != 0) printf("cleanup failed\n");
+        for (const char* d : {"/.system", "/.system/Synths", "/.system/Synths/Samples", "/.system/Synths/Samples/OXIDE"})
+            mkdir((g_root + d).c_str(), 0755);
+        write("/.system/Synths/Samples/OXIDE/Tape_C3.wav", wav(1, 1, 16, 300));
+        plug::waveBuild(fs, w);
+        const int nw = w.waves;
+        CHECK(nw > 0 && w.n == nw + 1 && !strcmp(w.at(nw), "OXIDE/Tape_C3.wav") && !strcmp(w.base(nw), "/.system/Synths/Samples"));
+        CHECK(plug::waveRead(fs, w, uint32_t(nw), 0, buf, 2048) == 300);
+        CHECK(plug::waveReadPath(fs, "OXIDE/Tape_C3.wav", 0, buf, 2048) == 300);
+        mkdir((g_root + "/System").c_str(), 0755);   // both: /System wins and has no samples
+        plug::waveBuild(fs, w);
+        CHECK(w.n == w.waves && !strcmp(plug::ceSamplesDir(), plug::kCeSamplesDir));
+        CHECK(plug::waveReadPath(fs, "OXIDE/Tape_C3.wav", 0, buf, 2048) == PLUG_FILES_E_NONE);
+        const std::string rmAll = "rm -rf '" + g_root + "/System' '" + g_root + "/.system'";
+        if (system(rmAll.c_str()) != 0) printf("cleanup failed\n");
+        plug::waveBuild(fs, w);
+        CHECK(w.n == w.waves && !strcmp(plug::ceSamplesDir(), plug::kCeSamplesDir));
+    }
+
     // the cap: 1100 files in a shuffled directory order, the list keeps the 1024 smallest names, sorted
     mkdir((g_root + "/Big").c_str(), 0755);
     std::vector<int> ids;
@@ -338,7 +397,7 @@ int main()
         snprintf(p, sizeof(p), "/Big/w%04d.wav", id);
         write(p, {0});
     }
-    plug::waveBuild(fs, w, "/Big");
+    listRoot(fs, w, "/Big");
     CHECK(w.n == int(PLUG_FILES_MAX));
     CHECK(w.skipped == 1100 - PLUG_FILES_MAX);
     ok = true;
@@ -350,7 +409,7 @@ int main()
     }
     CHECK(ok);
     // no /Waves at all: an empty list
-    plug::waveBuild(fs, w, "/Nothing");
+    listRoot(fs, w, "/Nothing");
     CHECK(w.built && w.n == 0);
 
     std::string rm = "rm -rf '" + g_root + "'";

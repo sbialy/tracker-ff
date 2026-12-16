@@ -2,6 +2,7 @@
 #include "parts.h"
 #endif
 #include "ProjectOpen.h"
+#include "fileReplace.h"
 #include "fx34_io.h"
 #include "mtFollowChord.h"
 #include "ff_hooks.h"
@@ -187,6 +188,7 @@ void ProjectOpen::loadProjectFileFromSd()
              newFileManager.getCurrentProjectPath(),
              newFileManager.getCurrentProjectName());
 
+    filereplace::recoverOn(fileSystem, projectFilePath);   // an interrupted replace left the old file at project.mt.bak
     uint8_t loadStatus = fileTransfer.loadFileToMemory(
       projectFilePath, (uint8_t*)&fileManagerProjectBuffer, sizeof(strProjectFile), fileWholeOnce);
 
@@ -257,8 +259,8 @@ __attribute__((noinline)) bool ProjectOpen::copyPaterns(int& idx)
 
 __attribute__((noinline)) bool ProjectOpen::copyInstruments(int idx, uint8_t& copyState)
 {
-    static char srcInstrFilePath[PATCH_SIZE];
-    static char destInstrFilePath[PATCH_SIZE];
+    FF_SDRAM_NOINIT static char srcInstrFilePath[PATCH_SIZE];   // written by snprintf before each use
+    FF_SDRAM_NOINIT static char destInstrFilePath[PATCH_SIZE];   // written by snprintf before each use
     bool isNewPtiInstrument = (instrumentsList != nullptr && instrumentsList[idx] != nullptr);
 
     if (copyState == 0)
@@ -415,7 +417,7 @@ void ProjectOpen::openProjectFinish()
 #else
 #if FILEMANAGER_HANDLE_SYNTH == 1
     ffHookProjectOpen(srcFilePath, cWorkspacePath);   // project.mtff follows the project (Tracker+ and Mini: the open stack calls it above)
-    newFileManager.getSynth()->copyWorkspacePatches(srcFilePath, cWorkspacePath);
+    newFileManager.getSynth()->copyWorkspacePatches(srcFilePath, cWorkspacePath, true);   // true: a project open (the ids of ours come back, the Workspace follows the project)
 #endif
 
     newFileManager.setStatus(fmIdle);

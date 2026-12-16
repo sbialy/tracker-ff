@@ -12,6 +12,7 @@
 
 bool onDevStorageMode(bool enable);
 
+extern "C" void ffCleanShutdown(void);
 namespace
 {
 constexpr uint32_t kTxBufferSize = 4096; // must be a power of two
@@ -256,6 +257,7 @@ void runFlash()
 
 void runReboot()
 {
+    ffCleanShutdown(); // core/source/Tracker.cpp: a clean reboot drops the insert and module start markers (a start in progress is not a crash)
     // Without this a Mini release build powers itself off after the reset
     // unless the power button happens to be held.
     writeTurnOnFile();

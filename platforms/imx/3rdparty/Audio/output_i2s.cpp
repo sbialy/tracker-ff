@@ -144,8 +144,12 @@ extern "C" void ff_audio_fault_mute(void)
         i2s_tx_buffer[i] = 0;
     }
     __DSB();
+    // The cycle counter runs from timeControl.init on (TimeControl.cpp). A fault before that would spin here for good with no watchdog
+    // armed yet (review 2.1 R2-22), so the wait also ends after kFaultMuteSpins reads: each read of the counter is at least 2 cycles,
+    // 3,000,000 reads are 10 ms or more at 600 MHz with the counter stopped, and the counter ends it first when it runs.
+    constexpr uint32_t kFaultMuteSpins = 3000000u;
     const uint32_t start = DWT->CYCCNT;
-    while (DWT->CYCCNT - start < 6000000u) // 10 ms at 600 MHz, more than the 5.8 ms of the whole ring
+    for (uint32_t spins = 0; spins < kFaultMuteSpins && DWT->CYCCNT - start < 6000000u; spins++) // 10 ms at 600 MHz, more than the 5.8 ms of the ring
     {
     }
     EDMA_StopTransfer(&SAI1_TX_Handle);

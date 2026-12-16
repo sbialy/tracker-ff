@@ -195,21 +195,11 @@ void InterfacePopups::refreshColors()
 
 void InterfacePopups::update()
 {
-    if (globalPopupDisplayTime > 0)
+    if (globalPopupDisplayTime > 0 && popupTimer >= kTickMs)
     {
-        if (popupTimer > 1000)
-        {
-            popupTimer = 0;
-
-            if (globalPopupDisplayTime == 1)
-            {
-                hide();
-            }
-            else
-            {
-                globalPopupDisplayTime--;
-            }
-        }
+        popupTimer = 0;
+        if (globalPopupDisplayTime == 1) hide();
+        else globalPopupDisplayTime--;
     }
 }
 
@@ -1317,7 +1307,10 @@ void InterfacePopups::show(uint8_t, char** multiLineText, uint8_t lines_count, u
     // ustawienie czasu
     popupTimer = 0;
 
-    globalPopupDisplayTime = time != 0 ? time : globalConfig.time;
+    {
+        const uint32_t ticks = uint32_t(time != 0 ? time : globalConfig.time) * (1000 / kTickMs);
+        globalPopupDisplayTime = uint8_t(ticks > 255 ? 255 : ticks);
+    }
 
     // kopiowanie configu
     popupData.textLinesCount = lines_count;
@@ -1477,7 +1470,7 @@ void InterfacePopups::showInfoNotice(const char* text1, const char* text2)
 {
     showInfoPopup(text1, text2);
     popupTimer = 0;
-    globalPopupDisplayTime = 2;   // update() hides the box after 2 s, hide() takes the text popup and the progress bar down
+    globalPopupDisplayTime = uint8_t(kNoticeMs / kTickMs);   // update() hides the box then, hide() takes the text popup and the progress bar down
 }
 
 void InterfacePopups::hideInfoPopup()
@@ -1490,7 +1483,7 @@ void InterfacePopups::hideInfoPopup()
 void InterfacePopups::showMasterVolumePopup()
 {
     popupTimer = 0;
-    globalPopupDisplayTime = 2;
+    globalPopupDisplayTime = uint8_t(2000 / kTickMs);
 
     float masterVolumeInDecybels = map((float)(mtConfig.audioCodecConfig.volume / 100.0f),
                                        0.0f,

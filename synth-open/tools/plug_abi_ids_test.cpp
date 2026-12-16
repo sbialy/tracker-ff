@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "plug/plug_abi.h"
+#include "note_vel.h"
 
 namespace
 {
@@ -23,8 +24,8 @@ void check(bool ok, const char* what)
 
 int main()
 {
-    const unsigned ids[] = { PLUG_EXT_STATE, PLUG_EXT_TAIL, PLUG_EXT_SYNTH, PLUG_EXT_TEMPO, PLUG_EXT_CHORD, PLUG_EXT_STRUM };
-    const char* names[] = { "STATE", "TAIL", "SYNTH", "TEMPO", "CHORD", "STRUM" };
+    const unsigned ids[] = { PLUG_EXT_STATE, PLUG_EXT_TAIL, PLUG_EXT_SYNTH, PLUG_EXT_TEMPO, PLUG_EXT_CHORD, PLUG_EXT_STRUM, PLUG_EXT_NOTE };
+    const char* names[] = { "STATE", "TAIL", "SYNTH", "TEMPO", "CHORD", "STRUM", "NOTE" };
     const unsigned n = sizeof(ids) / sizeof(ids[0]);
     for (unsigned i = 0; i < n; i++)
     {
@@ -40,6 +41,14 @@ int main()
     check(PLUG_EXT_CHORD == 6, "PLUG_EXT_CHORD is 6");
     check(PLUG_EXT_STRUM == 7 && PLUG_EXT_STRUM != 5, "PLUG_EXT_STRUM is 7 (host query), off the 5 of PLUG_EXT_FILES");
     check(sizeof(plug_ext_strum) == 8 && offsetof(plug_ext_strum, ramp_pct) == 4, "plug_ext_strum is { struct_size, ramp_pct }, 8 bytes");
+    check(PLUG_EXT_NOTE == 8 && PLUG_ABI_MINOR >= 6, "PLUG_EXT_NOTE is 8 (host query, ABI 1.6)");
+    check(sizeof(plug_ext_note) == 8 && offsetof(plug_ext_note, velocity) == 4 && PLUG_HAS(&notevel::g_note, plug_ext_note, velocity), "plug_ext_note is { struct_size, velocity }, 8 bytes");
+    notevel::set(127);
+    check(notevel::g_note.velocity == 1.0f, "velocity 127 is exactly 1.0");
+    notevel::set(1);
+    check(notevel::g_note.velocity == 1.0f / 127.0f, "velocity 1 is 1/127");
+    notevel::set(64);
+    check(notevel::g_note.velocity == 64.0f * (1.0f / 127.0f), "velocity 64 is the same expression as the voice gain (open_synth.cpp v->vel)");
     printf("plug_abi_ids_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

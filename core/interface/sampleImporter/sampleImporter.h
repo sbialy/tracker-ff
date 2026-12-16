@@ -142,6 +142,7 @@ class cSampleImporter : public ModuleBase
     bool isFileRow(uint16_t row) const;
     char copyingInfo[20];
     uint32_t* currentFolderMemoryFileUsage;
+    bool* currentFolderMemoryFileStereo = nullptr;
 
     //--------------------------------------------------------------
 

@@ -27,4 +27,4 @@ bool plugUiShiftHeld();
 // The Master button repeat-press cycle: Inserts is its last stop while a plugin is on the card or an insert slot is
 // assigned (the host's in-memory index, no card access). plug_ui_nav.h has the order.
 bool plugUiInCycle();
-const char* plugUiCycleTitle(int stop);   // the Master screen titles "Master 1/N", "... Mixer 2/N", "Global Mixer 3/N", N 3 or 4. stop 0..2
+const char* plugUiCycleTitle(int stop);   // the Master screen titles "Master 1/N", "... Mixer 2/N", "Global Mixer 3/N", "Track Settings 4/N", N 4 or 5. stop 0..3

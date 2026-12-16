@@ -90,9 +90,19 @@ static void onPadPush(uint8_t n) { mtInterface.padPressed(n, 0, 0, 0); }
 static void onPadRelease(uint8_t n) { mtInterface.padReleased(n); }
 static void onPadHold(uint8_t n) { g_log.push_back(ev("Ph", n)); }
 
+// REMOTE_QUEUE (R2-5): the MIDI handlers only queue in the audio interrupt, the main loop plays the queue (midiUiUpdate -> drain). Every
+// message below is followed by that main loop pass
+#ifdef REMOTE_QUEUE
+void enableAudioInterrupt() {}
+void disableAudioInterrupt() {}
+static void pass() { midi_remote::drain(); }
+#else
+static void pass() {}
+#endif
+
 constexpr uint8_t kChannel = 16, kBase = 36;
-static void remoteKey(int key, bool down) { midi_remote::note(kChannel, uint8_t(kBase + key), down ? 100 : 0, down); }
-static void remotePad(int pad, bool down) { midi_remote::note(kChannel, uint8_t(kBase + midi_remote::kKeys + pad), down ? 100 : 0, down); }
+static void remoteKey(int key, bool down) { midi_remote::note(kChannel, uint8_t(kBase + key), down ? 100 : 0, down); pass(); }
+static void remotePad(int pad, bool down) { midi_remote::note(kChannel, uint8_t(kBase + midi_remote::kKeys + pad), down ? 100 : 0, down); pass(); }
 
 // What the firmware does when the USB bus goes idle (usb_dev.c flag, UsbMidiImpl::takeBusLost, midiUpdate): the USB source lets go.
 // REMOTE_HELD_UNPLUG is the hook of the fix, a tree without it does nothing at that point (the base behaviour).
@@ -100,12 +110,14 @@ static void usbUnplugged()
 {
 #ifdef REMOTE_HELD_UNPLUG
     midi_remote::releaseSource(midi_remote::kSourceUsb);
+    pass();
 #endif
 }
 static void dinKey(int key, bool down)
 {
 #ifdef REMOTE_HELD_UNPLUG
     midi_remote::note(kChannel, uint8_t(kBase + key), down ? 100 : 0, down, midi_remote::kSourceDin);
+    pass();
 #else
     remoteKey(key, down);
 #endif

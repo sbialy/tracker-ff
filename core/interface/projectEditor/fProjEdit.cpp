@@ -1,3 +1,5 @@
+#include "djf_dsp.h"
+#include "modfx_base.h"
 #include "mtSliceDetector.h"
 #include <mtAudioExport.h>
 #include <mtRandomNameGenerator.h>
@@ -36,6 +38,7 @@
 #endif
 
 #include <cr_section_macros.h>
+#include <new>
 
 extern uint8_t externalRamScratchBuff[];
 static_assert(kMaxFilesListLength * kMaxFileNameLen <= SHARED_SCRATCH_MEMORY_SIZE,
@@ -192,7 +195,7 @@ void cProjectEditor::update()
         setDefaultScreenFunct();
         showDefaultScreen();
         ip->unblockAllInputs();
-        newFileManager.clearStatus();
+        newFileManager.clearStatus();   // a failed save: Interface::commonThingsUpdate says so (R2-11)
     }
     else if (managerStatus == fmLoadEnd) // project opened, new project or mod import done
     {
@@ -310,6 +313,7 @@ void cProjectEditor::setDefaultScreenFunct()
     ip->setPadsGlobal(functPads);
 }
 
+static void functExportOptions();
 void cProjectEditor::setExportWindowFuncts()
 {
     PE->ip->clearButtonsRange(interfaceButton0, interfaceButton7);
@@ -320,6 +324,7 @@ void cProjectEditor::setExportWindowFuncts()
     PE->ip->setButtonObj(interfaceButton3, buttonPress, functExportPatternStems);
     PE->ip->setButtonObj(interfaceButton4, buttonPress, functExportToMOD);
     PE->ip->setButtonObj(interfaceButton5, buttonPress, functExportSamples);
+    PE->ip->setButtonObj(interfaceButton6, buttonPress, functExportOptions);
 
     PE->ip->setButtonObj(interfaceButton7, buttonPress, functExportGoBack);
 
@@ -354,6 +359,9 @@ static void functPlayAction()
 
 uint8_t cProjectEditor::loadProjectValues()
 {
+    djf::resetAll(); // m8g-djf: a loaded project starts with the DJ filter off
+    modfxbase::type = 0; // the ModFX base (modfx_base.h): project.mtff sets it after this, a project without the keys starts at Chorus and no send
+    modfxbase::send = 0;
 
     if (mtProject.values.isSnapToZeroEnabled > 1)
     {
@@ -386,6 +394,7 @@ uint8_t cProjectEditor::loadProjectValues()
     engine.setDelayTime(mtProject.values.delayTime);
     engine.setDelayParams(mtProject.values.delayParams);
     engine.setDelayFilterFrequency(mtProject.values.delayFilterFrequency);
+    engine.resetDelay(); // a new delay time on a line that still holds the last project's echoes (upstream CE 1.1 02387867)
     engine.setHeadroomEnable((bool)mtProject.values.isHeadroomEnabled);
     engine.setSnapToZeroEnable((bool)mtProject.values.isSnapToZeroEnabled);
     engine.setSaturationType((SaturationType)mtProject.values.saturationType);
@@ -648,8 +657,6 @@ void cProjectEditor::createNewProject()
 //----------------------------------------------------------------------------------------
 void cProjectEditor::openBrowser(BrowserMode mode)
 {
-    cleanupListsData();
-
     FileBrowserMode fileBrowserMode = kNotInitBrowser;
     switch (mode)
     {
@@ -657,6 +664,24 @@ void cProjectEditor::openBrowser(BrowserMode mode)
         case kOpenMod: fileBrowserMode = kModBrowser; break;
         case kSaveAsProject: fileBrowserMode = kProjectBrowser; break;
         default: return;
+    }
+
+    // The two browser lists have one fixed size and stay after the browser closes (functCloseBrowser), so they are kept when they
+    // are still there: a browser opened again from inside itself (new folder, delete) allocates nothing and cannot fail. On the MK66
+    // operator new is malloc and returns null on a full heap, so the nothrow results are tested. No lists: the browser does not
+    // open and the save that waited for it is dropped, as Cancel does, with the reason.
+    if (fileBrowserData.browserList == nullptr)
+    {
+        fileBrowserData.browserList = new (std::nothrow) char*[kMaxFilesListLength];
+        fileBrowserData.selectionList = new (std::nothrow) char[kMaxFilesListLength];
+
+        if (fileBrowserData.browserList == nullptr || fileBrowserData.selectionList == nullptr)
+        {
+            cleanupListsData();
+            functCancelBrowser();
+            mtPopups.show(0, "Not enough memory");
+            return;
+        }
     }
     currentBrowserMode = mode;
 
@@ -679,9 +704,6 @@ void cProjectEditor::openBrowser(BrowserMode mode)
     fileBrowserData.fileNamesBufferSize = kMaxFilesListLength * kMaxFileNameLen;
     fileBrowserData.fileNamesBuffer = reinterpret_cast<char*>(externalRamScratchBuff);
     fileBrowserData.selectionEnabled = true;
-
-    fileBrowserData.browserList = new char*[fileBrowserData.maxBrowserListLen];
-    fileBrowserData.selectionList = new char[fileBrowserData.maxBrowserListLen];
 
     fileBrowser.start(platform->getFileSystem(), &fileBrowserData);
 
@@ -1342,6 +1364,25 @@ static void functSaveChangesDontSaveOpenBrowser()
     functOpenProjectMod();
 }
 
+// The browser's path and the picked name, kept for the open or import that follows the save. On the MK66 operator new is malloc and
+// returns null on a full heap, so the nothrow results are tested. It returns the operation, or noOperationAfterSave with nothing
+// kept: the project is still saved, nothing opens after it and the pick can be repeated on the saved project.
+static cProjectEditor::AfterSaveOperation keepAfterSaveTarget(const char* name, cProjectEditor::AfterSaveOperation operation)
+{
+    PE->afterSavePath = new (std::nothrow) char[PATCH_SIZE];
+    PE->afterSaveName = new (std::nothrow) char[kMaxFileNameLen];
+
+    if (PE->afterSavePath == nullptr || PE->afterSaveName == nullptr)
+    {
+        PE->cleanupAfterSaveData();
+        return cProjectEditor::AfterSaveOperation::noOperationAfterSave;
+    }
+
+    strncpy(PE->afterSavePath, PE->fileBrowser.getCurrentPath(), PATCH_SIZE);
+    strncpy(PE->afterSaveName, name, kMaxFileNameLen);
+    return operation;
+}
+
 static void functSaveChangesSaveOpen()
 {
     PE->cleanupAfterSaveData();
@@ -1350,13 +1391,8 @@ static void functSaveChangesSaveOpen()
     {
         if (PE->selectedPlace == 0)
         {
-            PE->afterSavePath = new char[PATCH_SIZE];
-            PE->afterSaveName = new char[kMaxFileNameLen];
-
-            strncpy(PE->afterSavePath, PE->fileBrowser.getCurrentPath(), PATCH_SIZE);
-            strncpy(PE->afterSaveName, PE->fileBrowser.getSelectedFolderName(), kMaxFileNameLen);
-
-            PE->afterSaveOperation = cProjectEditor::AfterSaveOperation::openProjectAfterSave;
+            PE->afterSaveOperation = keepAfterSaveTarget(PE->fileBrowser.getSelectedFolderName(),
+                                                         cProjectEditor::AfterSaveOperation::openProjectAfterSave);
         }
         else
         {
@@ -1365,13 +1401,8 @@ static void functSaveChangesSaveOpen()
     }
     else if (PE->currentBrowserMode == cProjectEditor::kOpenMod)
     {
-        PE->afterSavePath = new char[PATCH_SIZE];
-        PE->afterSaveName = new char[kMaxFileNameLen];
-
-        strncpy(PE->afterSavePath, PE->fileBrowser.getCurrentPath(), PATCH_SIZE);
-        strncpy(PE->afterSaveName, PE->fileBrowser.getSelectedItemName(), kMaxFileNameLen);
-
-        PE->afterSaveOperation = cProjectEditor::AfterSaveOperation::importModAfterSave;
+        PE->afterSaveOperation = keepAfterSaveTarget(PE->fileBrowser.getSelectedItemName(),
+                                                     cProjectEditor::AfterSaveOperation::importModAfterSave);
     }
 
     PE->ip->unblockAllInputs();
@@ -1574,6 +1605,47 @@ static void functSaveChangesSaveExportMod()
     PE->showExportWindow();
 
     PE->saveProject();
+}
+
+static void functExportOptionsBack()
+{
+    PE->setExportWindowFuncts();
+    PE->showExportWindow();
+}
+
+static void functExportRepeat()
+{
+    exporter.repeatCount = exporter.repeatCount >= mtAudioExport::kRepeatMax ? 1 : exporter.repeatCount + 1;
+    PE->showExportOptions();
+}
+
+static void functExportBypassDelay()
+{
+    exporter.bypassMask ^= mtAudioExport::kBypassDelay;
+    PE->showExportOptions();
+}
+
+static void functExportBypassReverb()
+{
+    exporter.bypassMask ^= mtAudioExport::kBypassReverb;
+    PE->showExportOptions();
+}
+
+static void functExportBypassModFx()
+{
+    exporter.bypassMask ^= mtAudioExport::kBypassModFx;
+    PE->showExportOptions();
+}
+
+static void functExportOptions()
+{
+    PE->ip->clearButtonsRange(interfaceButton0, interfaceButton7);
+    PE->ip->setButtonObj(interfaceButton0, buttonPress, functExportRepeat);
+    PE->ip->setButtonObj(interfaceButton1, buttonPress, functExportBypassDelay);
+    PE->ip->setButtonObj(interfaceButton2, buttonPress, functExportBypassReverb);
+    PE->ip->setButtonObj(interfaceButton3, buttonPress, functExportBypassModFx);
+    PE->ip->setButtonObj(interfaceButton7, buttonPress, functExportOptionsBack);
+    PE->showExportOptions();
 }
 
 static void functExportGoBack()

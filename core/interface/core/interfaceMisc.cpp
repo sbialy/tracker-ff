@@ -44,12 +44,27 @@ uint8_t Interface::detectProjectLoadState()
 
     uint8_t startStatus = newFileManager.getStatus();
 
+    // A start the card cannot serve (full, write protected): the Workspace project does not load, the new project written in its place does
+    // not load either. Each pass deleted the Workspace and wrote it again, and the start screen never ended: the unit never reached the
+    // UI or the console. One new project is tried, then the unit starts on the default project in RAM and the autosave says it cannot save.
+    static uint8_t newProjectTries = 0;
+
     if (startStatus != fmLoadEnd)
     {
         if (startStatus >= fmError)
         {
             newFileManager.clearStatus();
 
+            if (newProjectTries >= 1)
+            {
+                newFileManager.resetProjectInRam();
+                newFileManager.setProjectStructChanged();
+                startProjectLoadingProgress = 100;
+                fileManagerPopupEnabled = 1;
+                return 1;
+            }
+
+            newProjectTries++;
             openNewProject();
         }
 
@@ -342,6 +357,8 @@ void Interface::commonThingsUpdate()
 
     titleBar.refresh();
 
+    ffHookExtrasNotice();
+
     // the Capture indicator in the title bar: polled here so every screen shows it, the bar redraws only when the state changed
     static elapsedMillis captureIndicatorTimer;
     if (captureIndicatorTimer >= 60)
@@ -434,6 +451,11 @@ void Interface::commonThingsUpdate()
             {
                 mtPopups.show(0, mtffNotice[0], mtffNotice[1], 4);
             }
+            // the original opened a project of stock engines that nothing has answered for yet (project.mtff eng.done), once per user open
+            if (ffEngAskTake())
+            {
+                mtPopups.showInfoPopup("Use our synths (FF) for this project?", "Insert = Yes     Delete = No");
+            }
             // a stereo pair was just linked and its follower track holds notes (setProjPair): they stay, hidden and silent, until the pair is unlinked
             if (stereopairs::g_linkNotice)
             {
@@ -446,6 +468,11 @@ void Interface::commonThingsUpdate()
 #endif
         }
     }
+
+    // After the progress popup above: it is the same text control, and a failed save leaves the manager in its error state, so the pass that
+    // sees the failure also takes the "Importing sample..." / "Saving..." box down. The notice raised before that was hidden in the same
+    // pass and never drawn (Sample Editor Apply on the unit: "Sample not saved" only in the popup state, no pixel)
+    if (const char* t = newFileManager.takeSaveError()) mtPopups.show(0, t, "card error or file full");   // any screen (review 2.1 r9)
 }
 
 void Interface::processFileManagerPopupProgress(uint8_t status)

@@ -4,8 +4,8 @@
 
 #include "AudioStream.h"
 
-// Mute of a master send FX (AudioEffectPolyverb, AudioEffectShortDelay) that takes its whole cost away, SYNTH_OPEN images
-// (AUDIO_NULL_IS_SILENCE). The Mixer's Mute (mtProject.values.reverbMute / delayMute) already sets every send into the FX to 0, the
+// Mute of a master send FX (AudioEffectPolyverb, AudioEffectShortDelay) that takes its whole cost away, SYNTH_OPEN images and
+// Tracker+ / Mini (AUDIO_FX_MUTE, AudioStream.h). The Mixer's Mute (mtProject.values.reverbMute / delayMute) already sets every send into the FX to 0, the
 // gate then lets the tail ring as stock does for at most kTailBlocks, fades the output out over kFadeBlocks, clears the FX state and
 // takes the FX and its send mixer out of update_all (AudioStream::sleepStream): no update, and transmit drops every block for them.
 // Unmute wakes both (setMuted(false)), the FX starts from a clean state. See ref/fx-mute-design.md.
@@ -35,7 +35,29 @@ class FxMuteGate
 
     // Mute: step() does the rest. Unmute: the flag first, then the two streams go back into update_all (audioEngine::update calls it in
     // the audio interrupt before update_all, the barrier keeps the order for a caller in the main loop).
-    void setMuted(bool muted, AudioStream* self)
+#ifdef PLATFORM_IMX
+    // Tracker+ / Mini: the audio functions live in SRAM_ITC (1:1 RAM, a few hundred bytes of room). The rare paths (a change of the mute, the
+    // ring and fade state machine, the sleep entry) are out of line in flash, AudioStream.cpp. Only the per block test stays inline: running,
+    // not muted, at full gain. Same behaviour as the inline bodies below (the MK66 image keeps them inline).
+    void setMuted(bool muted, AudioStream* self);
+    Step step()
+    {
+        if (!muted_ && !asleep_ && gain_ == kOne)
+        {
+            blocks_ = 0;
+            return kRun;
+        }
+        return stepSlow();
+    }
+    Step stepSlow();
+    void sleep(AudioStream* self);
+#else
+    void setMuted(bool muted, AudioStream* self) { setMutedImpl(muted, self); }
+    Step step() { return stepImpl(); }
+    void sleep(AudioStream* self) { sleepImpl(self); }
+#endif
+    // the bodies (inline here on the MK66, out of line in AudioStream.cpp on Tracker+ / Mini)
+    void setMutedImpl(bool muted, AudioStream* self)
     {
         muted_ = muted;
         if (!muted)
@@ -60,7 +82,7 @@ class FxMuteGate
     bool asleep() const { return asleep_; }
 
     // Audio interrupt, once per update(), before anything else of the FX.
-    Step step()
+    Step stepImpl()
     {
         if (!muted_)
         {
@@ -100,7 +122,7 @@ class FxMuteGate
     int32_t rampTo() const { return gain_; }
 
     // Audio interrupt, kEnterSleep: the FX (after it cleared its state) and its feed leave update_all.
-    void sleep(AudioStream* self)
+    void sleepImpl(AudioStream* self)
     {
         if (feed_ != nullptr)
             feed_->sleepStream();

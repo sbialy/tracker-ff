@@ -25,6 +25,7 @@ BIN="${1:-$ROOT/build/ui-shot/ui_shot}"
 TOL="${TOL:-2}"
 JOBS="${JOBS:-4}"
 [ -x "$BIN" ] || { echo "stereo_fx_sweep.sh: no $BIN (make -C synth-open/tools/ui_shot builds it)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/stereo_fx_sweep.XXXXXX")"
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$WORK"' EXIT
 render() {   # NAME SETUP: 1500 ms of Play into $WORK/NAME.wav

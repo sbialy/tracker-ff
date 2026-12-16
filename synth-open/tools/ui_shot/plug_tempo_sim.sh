@@ -20,6 +20,7 @@ OUT="${OUT:-$ROOT/build/ui-shot-tempo}"
 BIN="${UI_SHOT_BIN:-$OUT/ui_shot}"  # UI_SHOT_BIN: a prebuilt binary of this flavour, no make (it never made one)
 FX_SET="${FX_SET:?set FX_SET to the folder with sweepgate.plg and dustbed.plg}"
 [ -x "$BIN" ] || { echo "plug_tempo_sim.sh: build $BIN first (make -C synth-open/tools/ui_shot OUT=$OUT, sources of the twins in $OUT/external)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/plug_tempo_sim.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 uid() { python3 -I -c 'import sys

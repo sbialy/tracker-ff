@@ -1,5 +1,6 @@
 // ui_shot BRIDGE=1 only: the libunicorn bridge core of the emu parity plan (T2). See host_ucbridge.h.
 #include "host_ucbridge.h"
+#include "host_readfile.h"
 
 #include "audio/synth_engine.h"
 
@@ -128,21 +129,16 @@ const Window* winOf(uint32_t g, uint32_t len)
 
 bool loadAxf(const char* path)
 {
-    FILE* f = fopen(path, "rb");
-    if (!f)
+    std::vector<uint8_t> d;
+    std::string why;
+    if (!uishotReadFile(path, d, size_t(256) << 20, why))   // checked size: a directory or a failed tell made the old resize abort
     {
-        g_err = std::string("no release axf at ") + path + " (UISHOT_AXF)";
+        g_err = std::string("no release axf at ") + path + " (UISHOT_AXF): " + why;
         return false;
     }
-    std::vector<uint8_t> d;
-    fseek(f, 0, SEEK_END);
-    d.resize(size_t(ftell(f)));
-    fseek(f, 0, SEEK_SET);
-    const bool ok = fread(d.data(), 1, d.size(), f) == d.size();
-    fclose(f);
     auto u32 = [&](size_t o) { uint32_t v; memcpy(&v, &d[o], 4); return v; };
     auto u16 = [&](size_t o) { uint16_t v; memcpy(&v, &d[o], 2); return v; };
-    if (!ok || d.size() < 52 || memcmp(d.data(), "\x7f" "ELF\x01\x01", 6) != 0 || u16(18) != 40)
+    if (d.size() < 52 || memcmp(d.data(), "\x7f" "ELF\x01\x01", 6) != 0 || u16(18) != 40)
     {
         g_err = std::string(path) + ": not an ARM ELF32";
         return false;
@@ -173,8 +169,12 @@ bool loadAxf(const char* path)
             const char* raw = reinterpret_cast<const char*>(&d[stroff + u32(e)]);
             if (!*raw || raw[0] == '$') continue;
             int st = 0;
-            char* dm = abi::__cxa_demangle(raw, nullptr, nullptr, &st);
-            g_syms.push_back({st == 0 && dm ? dm : raw, u32(e + 4), u32(e + 8)});
+            // LTO renames file statics and anonymous namespace objects to "<mangled>.lto_priv.N": the demangler refuses that suffix, so cut it
+            std::string base(raw);
+            const size_t lp = base.rfind(".lto_priv.");
+            if (lp != std::string::npos) base.resize(lp);
+            char* dm = abi::__cxa_demangle(base.c_str(), nullptr, nullptr, &st);
+            g_syms.push_back({st == 0 && dm ? dm : base, u32(e + 4), u32(e + 8)});
             free(dm);
         }
     }
@@ -208,6 +208,7 @@ struct Ovr
 std::vector<Ovr> g_ovr;
 std::mutex g_ovrM;
 uint32_t g_files = 0;   // guest kFiles
+uint32_t g_sample = 0;  // guest kSample (PLUG_EXT_SAMPLE, plug_synth.cpp)
 
 struct Shadow
 {
@@ -256,6 +257,7 @@ uint32_t toGuest(const void* p, uint32_t id)
             }
         return shortFiles;
     }
+    if (id == PLUG_EXT_SAMPLE && g_svc.query && p == g_svc.query(PLUG_EXT_SAMPLE)) return g_sample;   // the image's kSample (overridden)
     uint32_t g = 0;
     if (h2g(p, g)) return g;
     static bool told;
@@ -325,6 +327,42 @@ void fNextPath(void* uc)
     setReg(uc, 0, uint32_t(f && p && o ? f->next_path(p, o, reg(uc, 2)) : PLUG_FILES_E_NONE));
 }
 
+// PLUG_EXT_SAMPLE: load runs natively (the card is the sim's), get answers a guest copy of the part's plug_sample whose data is the native
+// slice aliased into the lanes (aliasMem), so the guest reads the very bytes the native load wrote
+const plug_ext_sample* sampleExt()
+{
+    return g_svc.query ? static_cast<const plug_ext_sample*>(g_svc.query(PLUG_EXT_SAMPLE)) : nullptr;
+}
+void sLoad(void* uc)
+{
+    const plug_ext_sample* x = sampleExt();
+    const int32_t r = x ? x->load(reg(uc, 0), reg(uc, 1)) : PLUG_FILES_E_NONE;
+    setReg(uc, 0, uint32_t(r));
+}
+void sGet(void* uc)
+{
+    static uint32_t shadow[4];
+    const plug_ext_sample* x = sampleExt();
+    const uint32_t part = reg(uc, 0);
+    const plug_sample* s = x && part < 4 ? x->get(part) : nullptr;
+    if (!s)
+    {
+        setReg(uc, 0, 0);
+        return;
+    }
+    if (!shadow[part]) shadow[part] = h2gOr0(heapAlloc(sizeof(plug_sample)), sizeof(plug_sample));
+    uint8_t* q = shadow[part] ? g2h(shadow[part], sizeof(plug_sample)) : nullptr;
+    if (!q)
+    {
+        setReg(uc, 0, 0);
+        return;
+    }
+    const uint32_t data = s->frames && s->data ? aliasMem(s->data, s->frames * 2u) : 0u;
+    const uint32_t w[5] = {data, data ? s->frames : 0u, s->rate, s->base_note, s->serial};
+    memcpy(q, w, sizeof(w));
+    setReg(uc, 0, shadow[part]);
+}
+
 uint32_t rdg(uint32_t g)
 {
     uint8_t* p = g2h(g, 4);
@@ -353,6 +391,13 @@ void setupImage()
     {
         const Override fns[] = {fCount, fName, fRead, fWaveRef, fReadPath, fNextPath};
         for (int i = 0; i < 6; i++) override(rdg(g_files + 4 + 4 * i), fns[i]);
+    }
+    const Sym* ks = findSym("plug::(anonymous namespace)::kSample", 0);
+    g_sample = ks ? ks->addr : 0;
+    if (g_sample)
+    {
+        override(rdg(g_sample + 4), sLoad);
+        override(rdg(g_sample + 8), sGet);
     }
 }
 
@@ -1667,7 +1712,8 @@ const plug_ext_synth* mirrorSynth(uint32_t g)
             q.max = rdf(p + 12);
             q.fmt = rd8(p + 16);
             q.curve = rd8(p + 17);
-            const uint32_t ne = q.fmt == PLUG_FMT_ENUM && q.max >= 0.0f && q.max <= 255.0f ? uint32_t(q.max) + 1u : 0u;
+            // an enum's names, else a wave file parameter's one word for value 0 (OXIDE "None", plug_synth.cpp validation)
+            const uint32_t ne = q.fmt == PLUG_FMT_ENUM && q.max >= 0.0f && q.max <= 255.0f ? uint32_t(q.max) + 1u : rdg(p + 20) ? 1u : 0u;
             q.enum_names = names(m.names, rdg(p + 20), ne);
         }
         m.h.params = m.params.data();

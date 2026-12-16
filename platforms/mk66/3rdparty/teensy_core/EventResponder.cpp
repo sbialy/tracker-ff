@@ -346,7 +346,7 @@ extern "C" void ffWdogTick(const uint32_t* frame); // PlatformImpl.cpp: the soft
 #ifdef FF_STOCK_SYSTICK
 // naked: the watchdog records where SysTick interrupted (the stacked frame, msp or psp by EXC_RETURN bit 2), which is the place a
 // hung audio interrupt sits in. A console image keeps its own SysTick (DEVHOOK_SYSTICK_ISR) and passes no frame.
-extern "C" void ffSystickBody(const uint32_t* frame);
+extern "C" __attribute__((used)) void ffSystickBody(const uint32_t* frame); // used: only the naked systick_isr asm names it, LTO would drop it
 extern "C" __attribute__((naked)) void systick_isr(void)
 {
 	__asm volatile (
@@ -357,7 +357,7 @@ extern "C" __attribute__((naked)) void systick_isr(void)
 		"b ffSystickBody\n\t"
 	);
 }
-extern "C" void ffSystickBody(const uint32_t* frame)
+extern "C" __attribute__((used)) void ffSystickBody(const uint32_t* frame)
 {
 	systick_millis_count++;
 	powerOffGuardTick();

@@ -90,7 +90,8 @@ VARIANTS = [
 with tempfile.TemporaryDirectory() as tmp:
     for vname, defs, _, expect in VARIANTS:
         src = os.path.join(tmp, vname + ".cpp")
-        incs = "".join('#include "images/%s"\n' % f for f in sorted(os.listdir(img)) if f.endswith(".h") and f not in ("icons_z.h",)
+        # icons_z.h is generated with the FF logos of images/ff in place of the stock engine logos (icons_deflate.py), compare against those
+        incs = "".join('#include "images/%s%s"\n' % ("ff/" if os.path.exists(os.path.join(img, "ff", f)) else "", f) for f in sorted(os.listdir(img)) if f.endswith(".h") and f not in ("icons_z.h",)
                        and not f.startswith("poly_logo") and not f.startswith("RobotoMono") and not f.startswith("Liberation"))
         refs = ",\n".join('    { "%s", %s, sizeof(%s), kZg_%s, kZo_%s }' % (n, n, n, n, n) for n in names)
         defines = "".join("#define %s 1\n" % d[2:] for d in defs)

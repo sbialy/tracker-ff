@@ -8,11 +8,13 @@
 #include <stdint.h>
 #include <string.h>
 
-// The longest file name a save writes below the project folder: "/instruments/48 " + an instrument name (INSTRUMENT_NAME_SIZE - 1)
-// + ".pti" = 38 (patterns, their .mtx, patternsMetadata, project.mt, project.mtff, plugins.txt and the synth patches are shorter).
+// The longest file name a save writes below the project folder: "/instruments/48 " + the sample file name of the instrument
+// (sample.file_name, 31 characters, ProjectSave.cpp cProjectsInstrumentFileFormatNew) + ".pti" = 51 (review 2.1 R2-23: it counted the
+// 18 of INSTRUMENT_NAME_SIZE). Patterns, their .mtx, patternsMetadata, project.mt, project.mtff, plugins.txt and the synth patches are shorter.
 // Every path of a save is built in a PATCH_SIZE buffer, so a project folder longer than PATCH_SIZE - 1 - this would have its files
 // written under cut-off names (patterns/patte, pro, ins) while the save still reported success.
-constexpr int cProjectLongestFileSuffix = 1 + 11 + 1 + 2 + 1 + (INSTRUMENT_NAME_SIZE - 1) + 4;
+constexpr int cProjectLongestFileSuffix = 1 + 11 + 1 + 2 + 1 + int(sizeof(strInstrument::strSampleBankSlot::file_name) - 1) + 4;
+static_assert(cProjectLongestFileSuffix == 51, "the .pti name of the longest sample file name");
 
 // True when the project folder path/name leaves room for every file a save writes into it.
 inline bool projectFolderFits(const char* path, const char* name)
@@ -111,8 +113,6 @@ inline const char cGamesPathFormat[] = "Games/%s";
 inline const char cProjectFileName[] = "project.mt";
 
 inline const char cProjectsRecentFilePath[] = "Projects/recents";
-
-inline const char cDefaultPatchesPath[] = "Patches";
 
 const uint8_t WORKSPACE_SAMPLES_FORMAT_MAX_LENGTH = 38;
 

@@ -24,7 +24,7 @@ float detect(const int16_t* x, uint32_t n)
         for (uint32_t i = 0; i < w; i++)
         {
             int32_t d = (int32_t)s[i] - s[i + tau];
-            acc += (int64_t)(d * d >> 2);
+            acc += (int64_t)d * d >> 2;   // 64 bit square: a 16 bit difference squared does not fit an int32
         }
         float d = (float)acc;
         cum += d;
@@ -53,7 +53,7 @@ float detect(const int16_t* x, uint32_t n)
         for (uint32_t i = 0; i < w; i++)
         {
             int32_t d = (int32_t)s[i] - s[i + t + k];
-            acc += (int64_t)(d * d >> 2);
+            acc += (int64_t)d * d >> 2;   // 64 bit square: a 16 bit difference squared does not fit an int32
         }
         (k < 0 ? dm1 : k ? dp1 : d0) = (float)acc;
     }
@@ -137,7 +137,7 @@ struct Follow
             for (uint32_t i = 0; i < P; i++)
             {
                 int32_t v = (int32_t)s[b + i] - q[i];
-                acc += (int64_t)(v * v >> 2);
+                acc += (int64_t)v * v >> 2;
             }
             d[j] = (float)acc;
             if (d[j] < best)

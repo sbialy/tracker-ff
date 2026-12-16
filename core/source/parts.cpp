@@ -5,9 +5,12 @@
 
 #include "fileManager.h"
 #include "fileManagerDefs.h"
+#include "ff_host_seam.h"
+#include "ff_wdog.h"
 #include "fx34.h"
 #include "mtSequencer.h"
 #include "mtStructs.h"
+#include "mtTranspose.h"
 
 #include "core/interface.h"
 #include "core/interfacePopups.h"
@@ -127,9 +130,20 @@ void clearTrack(Sequencer::strPattern* dst, int t)
     fx34::clearTrack(fx34::setOf(dst), uint8_t(t));
 }
 
+// The notes of track t in the image move by the Part's transpose. Only a bake does this: while the Parts play the sequencer adds the
+// transpose of the playing Part itself (trackTranspose), a baked song has no Part to ask
+void shiftTrack(Sequencer::strPattern* dst, int t, int shift)
+{
+    for (int s = 0; s <= Sequencer::MAXSTEP; s++)
+    {
+        Sequencer::strPattern::strTrack::strStep& st = dst->track[t].step[s];
+        if (st.note >= 0) st.note = tsp::partShifted(st.note, shift, st.instrument);
+    }
+}
+
 // One step of building Part `p` into dst: the next source pattern is read and every track that names it is copied. done: tracks
 // in the image so far (0 at the start), len: the Part length (0 at the start). True when the image is complete.
-bool assembleStep(const Part& p, const uint8_t* st, Sequencer::strPattern* dst, uint16_t& done, uint8_t& len)
+bool assembleStep(const Part& p, const uint8_t* st, Sequencer::strPattern* dst, uint16_t& done, uint8_t& len, const int8_t* bakeTsp = nullptr)
 {
     Sequencer::strPattern* scratch = &songTrackCopy[0];
     int first = -1;
@@ -173,16 +187,17 @@ bool assembleStep(const Part& p, const uint8_t* st, Sequencer::strPattern* dst, 
         if (!(done & (1u << t)) && p.src[t] == pat)
         {
             copyTrack(dst, scratch, t, len, p.flags & kFlagTile, st[t]);
+            if (bakeTsp && bakeTsp[t]) shiftTrack(dst, t, bakeTsp[t]);
             done |= uint16_t(1u << t);
         }
     return false;
 }
 
-void assembleAll(const Part& p, const uint8_t* st, Sequencer::strPattern* dst)
+void assembleAll(const Part& p, const uint8_t* st, Sequencer::strPattern* dst, const int8_t* bakeTsp = nullptr)
 {
     uint16_t done = 0;
     uint8_t len = 0;
-    while (!assembleStep(p, st, dst, done, len)) {}
+    while (!assembleStep(p, st, dst, done, len, bakeTsp)) {}
 }
 
 Image* imageOf(const Sequencer::strPattern* p)
@@ -299,7 +314,18 @@ int storeImage(Image* im)
     {
         if (!(edited >> t & 1)) continue;
         const uint8_t pat = im->part.src[t];
-        readSource(pat, scratch);   // missing: an empty pattern, as the Part played it
+        if (!readSource(pat, scratch))   // missing: an empty pattern, as the Part played it
+        {
+            // Astra 04: a source that is there but did not read (card error, short read, bad CRC) is never rewritten from the empty
+            // fallback, that would replace its other tracks with silence. Nothing is changed, the edits stay in the image
+            char path[40];
+            snprintf(path, sizeof(path), cWorkspacePatternFileFormat, pat);
+            if (newFileManager.getFileSystem()->exists(path))
+            {
+                setNote("pattern read failed");
+                return -1;
+            }
+        }
         bool any = false;
         for (int u = t; u < kTracks; u++)
         {
@@ -376,7 +402,11 @@ void storeCurrent()
         Irq irq;
         im = imageOf(sequencer.getActualPattern());
     }
-    storeImage(im);
+    if (storeImage(im) < 0)
+    {
+        s_editPending = true;   // Astra 04: tried again after the settle time, the image keeps the edits
+        s_editAt = nowMs();
+    }
 }
 
 // The Part to preload after the current one: the queued one, else the next in song order. After the last Part (or an End Part) the song
@@ -424,6 +454,39 @@ List& list()
         s_ready = true;
     }
     return s_list;
+}
+
+ListLock::ListLock()
+{
+    DISABLE_GLOBAL_INTERRUPTS();
+    FF_HOST_IRQ_MASK(1);
+}
+
+ListLock::~ListLock()
+{
+    FF_HOST_IRQ_MASK(-1);
+    ENABLE_GLOBAL_INTERRUPTS();
+}
+
+// Inside the ListLock of an Insert (delta n) or a Delete (delta -n) at `at`: the playback indexes follow their records, so the playing
+// Part keeps its transpose and its place in the song (R2-12). A deleted playing Part leaves s_cur on the record after it, changed() clamps
+void moved(int at, int delta)
+{
+    if (!s_active || !delta) return;
+    if (delta > 0)
+    {
+        if (s_cur >= at) s_cur = uint8_t(s_cur + delta);
+        if (s_queued >= at) s_queued = int16_t(s_queued + delta);
+    }
+    else
+    {
+        const int n = -delta;
+        if (s_cur >= at + n) s_cur = uint8_t(s_cur - n);
+        if (s_queued >= at + n) s_queued = int16_t(s_queued - n);
+        else if (s_queued >= at) s_queued = -1;
+    }
+    s_nextReady = false;   // s_nextIdx names a record that moved: the next Part is assembled again
+    s_gen = s_gen + 1;
 }
 
 bool enabled()
@@ -478,6 +541,11 @@ bool playing()
 int currentPart()
 {
     return s_active ? s_cur : -1;
+}
+
+int8_t trackTranspose(int track)
+{
+    return s_active && unsigned(track) < unsigned(kTracks) ? s_list.tsp[s_cur][track] : int8_t(0);
 }
 
 int passesLeft()
@@ -678,6 +746,14 @@ bool patternTaken(uint8_t pattern)
     return patternUsed(pattern);
 }
 
+// Parts i and j bake to the same pattern only when every track they play is transposed alike (a track that is Off has no transpose)
+static bool sameTsp(const List& l, int i, int j)
+{
+    for (int t = 0; t < kTracks; t++)
+        if (l.part[i].src[t] && l.tsp[i][t] != l.tsp[j][t]) return false;
+    return true;
+}
+
 int bake()
 {
     List& l = list();
@@ -716,7 +792,7 @@ int bake()
             Part other = l.part[j];
             other.baked = 0;
             other.flags &= uint8_t(~kFlagLoop);
-            if (memcmp(&key, &other, sizeof(key)) == 0 && memcmp(l.start[i], l.start[j], kTracks) == 0) number[i] = number[j];
+            if (memcmp(&key, &other, sizeof(key)) == 0 && memcmp(l.start[i], l.start[j], kTracks) == 0 && sameTsp(l, i, j)) number[i] = number[j];
         }
         if (number[i]) continue;
         uint8_t n = l.part[i].baked;
@@ -758,7 +834,8 @@ int bake()
             if (number[j] == number[i]) first = false;
         l.part[i].baked = number[i];
         if (!first) continue;
-        assembleAll(l.part[i], l.start[i], img);
+        ffWdogKick();   // up to 254 patterns, each read, written and checked on the card: the main loop does not come round meanwhile
+        assembleAll(l.part[i], l.start[i], img, l.tsp[i]);
         if (!newFileManager.writeWorkspacePatternFrom(number[i], img))
         {
             setNote("pattern write failed");

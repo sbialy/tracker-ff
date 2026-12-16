@@ -4,6 +4,9 @@
 
 #include "Platform.h"
 #include "skipback_ui.h"
+#include "ff_hooks.h"
+#include "ff_host_seam.h"
+#include "fileManagerDefs.h"
 
 #ifdef TRACKER_MINI
 bool fnButtonShiftPressed[4] = { false, false, false, false };
@@ -21,15 +24,23 @@ static inline bool isNavButton(uint8_t b)
 //=======================================================================
 void Interface::potChange(uint8_t n, int16_t value)
 {
+    FF_HOST_PREEMPT(FF_PREEMPT_UI_INPUT);
     ip->processPotsInput(n, value);
 }
 
 //=======================================================================
 void Interface::buttonChange(uint8_t n, uint8_t value)
 {
+    FF_HOST_PREEMPT(FF_PREEMPT_UI_INPUT);
     if (value == buttonPress && crashreport::dismissOnKey())
     {
         mtPopups.hide(); // the crash report notice: any key closes it and the key is not used
+        return;
+    }
+    // The question of an old project on the original (project.mtff eng.done, ff_hooks.h): Insert = Yes, Delete = No, every other key is held back
+    if (ffEngAskKey(n == interfaceButtonInsert, n == interfaceButtonDelete, value == buttonPress, cWorkspacePath))
+    {
+        if (value == buttonPress && (n == interfaceButtonInsert || n == interfaceButtonDelete)) mtPopups.hideInfoPopup();
         return;
     }
 #ifdef FEATURE_SKIPBACK
@@ -81,6 +92,7 @@ void Interface::buttonChange(uint8_t n, uint8_t value)
 
 #ifdef FEATURE_PARTS
     // Shift + Song opens the Song screen in its Parts view (on the Song screen it switches the view). No page claims this combination
+    if (n != interfaceButtonSong && value == buttonPress) spoilSongTap(); // another key while Song is held: not a tap
     if (n == interfaceButtonSong)
     {
         static bool swallowSong;
@@ -136,12 +148,14 @@ bool Interface::powerButtonChange(uint8_t state)
 //=======================================================================
 void Interface::padPressed(uint8_t n, int8_t, int8_t, uint8_t velo)
 {
+    FF_HOST_PREEMPT(FF_PREEMPT_UI_INPUT);
     ip->processPadsInput(n, 1, velo);
 }
 
 //=======================================================================
 void Interface::padReleased(uint8_t n)
 {
+    FF_HOST_PREEMPT(FF_PREEMPT_UI_INPUT);
     ip->processPadsInput(n, 0, 0);
 }
 
@@ -162,6 +176,7 @@ static void fnToPage(uint8_t button, uint8_t state)
         mtInterface.buttonChange(button, state);
         return;
     }
+    if (state == buttonPress) mtInterface.spoilSongTap(); // another key while a Song Fn key is held: not a tap
     mtInterface.ip->processButtonsInput(button, state);
 }
 

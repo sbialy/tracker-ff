@@ -2,9 +2,10 @@
 // leaves the hooks alone and the entry uncalled, the crash marker skips one boot, the status line says why.
 //
 //   c++ -std=c++20 -O1 -Wall -I synth-open -I core/include synth-open/tools/ext_loader_test.cpp -o /tmp/ext_loader_test
-//   /tmp/ext_loader_test [module.plg IMAGE_CRC RUN_ADDRESS | extras.plg IMAGE_CRC RUN_ADDRESS rel]
+//   /tmp/ext_loader_test [module.plg IMAGE_CRC RUN_ADDRESS | extras-abi3.plg rel]
 // With the three arguments it also loads a real module file (synth-open/plug/pack_ext.py output) as the image it was packed for
-// would, and checks that one bit of image id or one byte of the file is refused.
+// would, and checks that one bit of image id or one byte of the file is refused. With "rel" it loads a real extras file as two different
+// builds (two region addresses, two image service tables) and checks every word the relocation list touches.
 #include "ext_loader.h"
 
 #include <cstdio>
@@ -63,7 +64,7 @@ constexpr uint32_t kLoadBytes = 3072, kSlotBytes = kLoadBytes + EXT_NOINIT_BYTES
 // A module file as pack_ext.py writes it: header, manifest, image (text then data), no rebase table.
 // table: extras.plg's sub-slot table after the manifest (ext_abi.h ext_rel_table_t), empty for the console module
 std::string makeModule(uint32_t imageCrc, uint32_t run, uint32_t textBytes = 256, uint32_t dataBytes = 32, uint32_t bss = 128,
-                       const std::string& table = std::string())
+                       const std::string& table = std::string(), const std::vector<uint32_t>& relocs = {})
 {
     std::string manifest(96, '\0');
     uint32_t ms = 96;
@@ -72,6 +73,13 @@ std::string makeModule(uint32_t imageCrc, uint32_t run, uint32_t textBytes = 256
     manifest += table;
     std::string image(textBytes + dataBytes, '\0');
     for (size_t i = 0; i < image.size(); i++) image[i] = char(i * 7 + 1);
+    // a word an index 0 relocation names holds an offset in the region, as pack_ext.py writes it (the loader refuses one past the region, R2-29):
+    // its own byte offset here
+    for (uint32_t r : relocs)
+    {
+        const uint32_t off = (r & 0xFFFFu) * 4u;
+        if (!(r >> 16) && off + 4 <= image.size()) memcpy(&image[off], &off, 4);
+    }
     plug_file_header h;
     memset(&h, 0, sizeof(h));
     h.magic = PLUG_MAGIC;
@@ -86,6 +94,8 @@ std::string makeModule(uint32_t imageCrc, uint32_t run, uint32_t textBytes = 256
     h.entry_offset = 0;
     h.rw_offset = textBytes;
     std::string payload = manifest + image;
+    h.rebase_count = uint32_t(relocs.size());
+    payload.append(reinterpret_cast<const char*>(relocs.data()), relocs.size() * 4);
     h.crc32 = plug::crc32(0, reinterpret_cast<const uint8_t*>(payload.data()), uint32_t(payload.size()));
     h.reserved[0] = imageCrc;
     h.reserved[1] = run;
@@ -106,9 +116,11 @@ ext_rel_table_t smallTable(uint32_t region = EXT_REL_BYTES)
     return t;
 }
 std::string tableBytes(const ext_rel_table_t& t) { return std::string(reinterpret_cast<const char*>(&t), sizeof(t)); }
-std::string makeExtras(uint32_t imageCrc, uint32_t run, const ext_rel_table_t& t = smallTable())
+// an extras file: bound to the extras ABI (reserved[0], major << 16 | minor), no run address, the relocation list after the image
+constexpr uint32_t kAbi = EXTRAS_ABI_MAJOR << 16 | EXTRAS_ABI_MINOR;
+std::string makeExtras(uint32_t abi = kAbi, const ext_rel_table_t& t = smallTable(), const std::vector<uint32_t>& relocs = {})
 {
-    return makeModule(imageCrc, run, 256, 32, 128, tableBytes(t));
+    return makeModule(abi, 0, 256, 32, 128, tableBytes(t), relocs);
 }
 // re-seal the file CRC after editing the header (a well formed file with one wrong field)
 std::string reseal(std::string f)
@@ -297,13 +309,32 @@ struct ModitRun
     bool statusFile, markerFile;
 };
 ext_rel_table_t g_table;   // what the last extrasLoad copied
-ModitRun modit(MemFs& fs, std::vector<uint8_t>& region, bool entryOk = true, uint32_t imageCrc = kImageCrc, uintptr_t run = 0x70F50000u)
+char g_path[ext::kExtrasPathBytes];   // the path the last extrasLoad opened
+std::string ownPath(uint32_t major = EXTRAS_ABI_MAJOR)
+{
+    char p[ext::kExtrasPathBytes];
+    ext::extrasPath(p, major);
+    return p;
+}
+// the image services of a build: svcCount entries, the address of service i is base + 0x10 * i
+std::vector<uint32_t> svcTable(uint32_t base, uint32_t count = 8)
+{
+    std::vector<uint32_t> t(count);
+    for (uint32_t i = 0; i < count; i++) t[i] = base + 0x10 * i;
+    return t;
+}
+ModitRun modit(MemFs& fs, std::vector<uint8_t>& region, bool entryOk = true, uintptr_t run = 0x70F50000u, const std::vector<uint32_t>* svc = nullptr)
 {
     int entered = 0;
-    const ext::Slot s{region.data(), kRelBytes, run};
+    ext::Slot s{region.data(), kRelBytes, run};
+    if (svc)
+    {
+        s.svc = svc->data();
+        s.svcCount = uint32_t(svc->size());
+    }
     memset(&g_table, 0, sizeof(g_table));
     const ext::ModitState st =
-      ext::extrasLoad(fs, s, [&] { return imageCrc; }, [&](const plug_file_header&) { return ++entered, entryOk; }, &g_table);
+      ext::extrasLoad(fs, s, [&](const plug_file_header&) { return ++entered, entryOk; }, &g_table, g_path);
     return {st, entered, fs.reads, fs.exists(ext::kStatus), fs.exists(ext::kMarker)};
 }
 
@@ -329,10 +360,10 @@ void moditCases()
     }
     {
         MemFs fs;
-        fs.files[ext::kExtrasPath] = makeExtras(kImageCrc, run);
+        fs.files[ownPath()] = makeExtras();
         std::fill(region.begin(), region.end(), 0xEE);
         ModitRun r = modit(fs, region);
-        const std::string& f = fs.files[ext::kExtrasPath];
+        const std::string& f = fs.files[ownPath()];
         bool image = memcmp(region.data(), f.data() + 160 + sizeof(ext_rel_table_t), 288) == 0;
         bool bss = true;
         for (int i = 288; i < 288 + 128; i++) bss = bss && region[i] == 0;
@@ -344,7 +375,7 @@ void moditCases()
     }
     {   // a round 1 extras.plg (fixed sub-slots, no table after the manifest) is refused before anything is loaded
         MemFs fs;
-        fs.files[ext::kExtrasPath] = makeModule(kImageCrc, run);
+        fs.files[ownPath()] = makeModule(kImageCrc, run);
         ModitRun r = modit(fs, region);
         check(r.st == ext::ModitState::kDamaged && r.entered == 0, "extras: a round 1 file without the sub-slot table: refused (damaged)");
     }
@@ -361,7 +392,7 @@ void moditCases()
           {"packed for another region size", [](ext_rel_table_t& t) { t.region_bytes = EXT_REL_BYTES + 1024; }},
           {"a sub-slot off the 1 KB grid", [](ext_rel_table_t& t) { t.sub[1].at += 16; }},
           {"overlapping sub-slots", [](ext_rel_table_t& t) { t.sub[1].at = 0; }},
-          {"past the region", [](ext_rel_table_t& t) { t.sub[4].bytes = EXT_REL_BYTES; t.used_bytes += EXT_REL_BYTES; }},
+          {"past the region", [](ext_rel_table_t& t) { t.sub[EXT_SUB_COUNT - 1].bytes = EXT_REL_BYTES; t.used_bytes += EXT_REL_BYTES; }},
           {"used bytes not the last end", [](ext_rel_table_t& t) { t.used_bytes += 1024; }},
           {"text, data and bss past used bytes", [](ext_rel_table_t& t) { t.sub[0].bytes = 0; for (auto& u : t.sub) u.at = 0; t.used_bytes = 0; }},
         };
@@ -371,71 +402,180 @@ void moditCases()
             ext_rel_table_t t = smallTable();
             b.edit(t);
             MemFs fs;
-            fs.files[ext::kExtrasPath] = makeExtras(kImageCrc, run, t);
+            fs.files[ownPath()] = makeExtras(kAbi, t);
             ModitRun r = modit(fs, region);
             if (r.st != ext::ModitState::kDamaged || r.entered != 0) printf("  not refused: %s\n", b.what), ok = false;
         }
         check(ok, "extras: 9 broken sub-slot tables refused (version, magic, count, region, grid, overlap, past the region, used, file size)");
-        ext_rel_table_t t = smallTable();   // a tenant with a 40 KB sub-slot of its own still fits when the region is that big
-        t.sub[4] = {EXT_SUB_ALIGN, EXT_REL_BYTES - EXT_SUB_ALIGN};
+        ext_rel_table_t t = smallTable();   // a tenant with a 51 KB sub-slot of its own still fits when the region is that big
+        t.sub[EXT_SUB_COUNT - 1] = {EXT_SUB_ALIGN, EXT_REL_BYTES - EXT_SUB_ALIGN};
         t.used_bytes = EXT_REL_BYTES;
         MemFs fs;
-        fs.files[ext::kExtrasPath] = makeExtras(kImageCrc, run, t);
+        fs.files[ownPath()] = makeExtras(kAbi, t);
         check(modit(fs, region).st == ext::ModitState::kReady, "extras: a table that fills the region exactly: ready");
     }
-    {
+    {   // the file is bound to the extras ABI, not to a build: same major and a minor up to this image's loads, anything else is another version
+        const struct { uint32_t abi; bool ok; const char* what; } abis[] = {
+          {kAbi, true, "this image's own ABI"},
+          {EXTRAS_ABI_MAJOR << 16, true, "the same major, minor 0"},
+          {kAbi + 1, false, "the same major, a higher minor (it may call a service this image lacks)"},
+          {(EXTRAS_ABI_MAJOR + 1) << 16, false, "the next major"},
+          {(EXTRAS_ABI_MAJOR - 1) << 16 | EXTRAS_ABI_MINOR, false, "the previous major"},
+          {0xFFFFFFFFu, false, "all ones"},
+          {0, false, "0 (a file of the old image binding with no ABI)"},
+        };
+        bool ok = true;
+        for (const auto& a : abis)
+        {
+            MemFs fs;
+            fs.files[ownPath()] = makeExtras(a.abi);
+            ModitRun r = modit(fs, region);
+            const bool good = a.ok ? (r.st == ext::ModitState::kReady && r.entered == 1) : (r.st == ext::ModitState::kOtherImage && r.entered == 0);
+            if (!good) printf("  wrong for %s\n", a.what), ok = false;
+        }
+        check(ok, "extras: the ABI rule: same major and minor <= this image's loads, a higher minor, another major or no ABI: another version, entry not called");
+    }
+    {   // the old binding is gone: an image CRC in reserved[0] is just an ABI number nobody has, and the run address in reserved[1] is not read
         MemFs fs;
-        fs.files[ext::kExtrasPath] = makeExtras(kImageCrc ^ 1u, run);
-        ModitRun r = modit(fs, region);
-        check(r.st == ext::ModitState::kOtherImage && r.entered == 0, "extras: built for another image: refused, entry not called");
+        fs.files[ownPath()] = withHeader(makeExtras(), [](plug_file_header& h) { h.reserved[1] = 0x70F50010u; });
+        fs.files[ownPath()] = reseal(fs.files[ownPath()]);
+        check(modit(fs, region).st == ext::ModitState::kReady, "extras: reserved[1] is not read (no run address in the file)");
+    }
+    {   // relocation: the same file at two region addresses and two builds' service tables. A word with index 0 holds an offset in the region, a word
+        // with index n holds an addend to service n
+        // image words (the test image is bytes i * 7 + 1): byte offset 0x10 plain (region), 0x20 service 1 + 4, 0x24 service 3 + 0, stored in words (ABI 3: offset / 4)
+        std::vector<uint32_t> rel = {0x0004u, (1u << 16) | 0x0008u, (3u << 16) | 0x0009u};
+        std::string f = makeExtras(kAbi, smallTable(), rel);
+        uint32_t w10, w20, w24;
+        memcpy(&w10, f.data() + 160 + sizeof(ext_rel_table_t) + 0x10, 4);
+        memcpy(&w20, f.data() + 160 + sizeof(ext_rel_table_t) + 0x20, 4);
+        memcpy(&w24, f.data() + 160 + sizeof(ext_rel_table_t) + 0x24, 4);
+        std::vector<uint8_t> a(kRelBytes, 0xEE), b(kRelBytes, 0xEE);
+        const std::vector<uint32_t> svcA = svcTable(0x00010001u), svcB = svcTable(0x000F0001u);   // two builds: every service moved
+        MemFs fs;
+        fs.files[ownPath()] = f;
+        ModitRun ra = modit(fs, a, true, 0x70F50000u, &svcA);
+        ModitRun rb = modit(fs, b, true, 0x70F60000u, &svcB);
+        auto word = [](const std::vector<uint8_t>& m, uint32_t off) { uint32_t v; memcpy(&v, m.data() + off, 4); return v; };
+        check(ra.st == ext::ModitState::kReady && rb.st == ext::ModitState::kReady, "extras relocation: the one file loads as two builds (two region addresses, two service tables)");
+        check(word(a, 0x10) == w10 + 0x70F50000u && word(b, 0x10) == w10 + 0x70F60000u, "  an internal word gets the region address of the build");
+        check(word(a, 0x20) == w20 + svcA[0] && word(b, 0x20) == w20 + svcB[0], "  a service word gets the addend plus the address of service 1 of the build");
+        check(word(a, 0x24) == w24 + svcA[2] && word(b, 0x24) == w24 + svcB[2], "  a word of service 3 gets its address");
+        bool rest = true;
+        for (uint32_t i = 0; i < 288; i++)
+            if (i < 0x10 || (i >= 0x14 && i < 0x20) || i >= 0x28) rest = rest && a[i] == uint8_t(f[160 + sizeof(ext_rel_table_t) + i]) && b[i] == a[i];
+        check(rest, "  every other byte of the image is the same in both builds (the file holds no address of any build)");
+    }
+    {   // a bad relocation list is refused whole: the word just past the image (word offsets are aligned by construction), far past the image, a service that does not exist, a service with no table
+        const std::vector<uint32_t> bad[] = {{0x0081u}, {0x0120u}, {(9u << 16) | 0x0020u}, {(1u << 16) | 0x0020u}};
+        const std::vector<uint32_t> svc = svcTable(0x00010001u);
+        bool ok = true;
+        for (size_t i = 0; i < 4; i++)
+        {
+            MemFs fs;
+            fs.files[ownPath()] = makeExtras(kAbi, smallTable(), bad[i]);
+            ModitRun r = modit(fs, region, true, 0x70F50000u, i == 3 ? nullptr : &svc);
+            if (r.st != ext::ModitState::kDamaged || r.entered != 0) printf("  not refused: list %zu\n", i), ok = false;
+        }
+        check(ok, "extras relocation: past the image, unknown service and a service without table: damaged, entry not called");
+        {   // review 2.1 R2-29: an index 0 word whose value is past the region (the plain word of the test image at 0x30, not an offset) is refused
+            std::string f = makeExtras(kAbi, smallTable(), {0x0004u});
+            const uint32_t past = kRelBytes + 1;
+            memcpy(&f[160 + sizeof(ext_rel_table_t) + 0x10], &past, 4);
+            MemFs fs;
+            fs.files[ownPath()] = reseal(f);
+            ModitRun r = modit(fs, region, true, 0x70F50000u, &svc);
+            check(r.st == ext::ModitState::kDamaged && r.entered == 0, "extras relocation: a region word past the region: damaged, entry not called (R2-29)");
+            const uint32_t end = kRelBytes;
+            memcpy(&f[160 + sizeof(ext_rel_table_t) + 0x10], &end, 4);
+            fs.files[ownPath()] = reseal(f);
+            check(modit(fs, region, true, 0x70F50000u, &svc).st == ext::ModitState::kReady, "  the end of the region (an end of array pointer): ready");
+        }
+        MemFs fs;   // 40 entries: more than one chunk of the reader, every one applied and in the file CRC
+        std::vector<uint32_t> many;
+        for (uint32_t i = 0; i < 40; i++) many.push_back(i);
+        fs.files[ownPath()] = makeExtras(kAbi, smallTable(), many);
+        check(modit(fs, region).st == ext::ModitState::kReady, "extras relocation: 40 entries (three chunks) load");
+        std::string g = fs.files[ownPath()];
+        g[g.size() - 7] ^= 0x01;   // a bit in the relocation list
+        fs.files[ownPath()] = g;
+        check(modit(fs, region).st == ext::ModitState::kDamaged, "extras relocation: one bit of the list flipped: damaged (the file CRC covers it)");
     }
     {
         MemFs fs;
-        fs.files[ext::kExtrasPath] = makeExtras(kImageCrc, run + 16);
-        check(modit(fs, region).st == ext::ModitState::kDamaged, "extras: linked for another address: damaged");
-    }
-    {   // a tenant packed on its own at a sub-slot (pack_ext.py --base-offset) is not the bundle: the loader runs only offset 0
-        MemFs fs;
-        fs.files[ext::kExtrasPath] = makeExtras(kImageCrc, run + 16 * 1024);
-        check(modit(fs, region).st == ext::ModitState::kDamaged, "extras: linked at a sub-slot base (+16 KB): damaged");
-    }
-    {   // a module linked for the console slot is refused by the address
-        MemFs fs;
-        fs.files[ext::kExtrasPath] = makeExtras(kImageCrc, 0x70D8A000u);
-        check(modit(fs, region).st == ext::ModitState::kDamaged, "extras: a module linked at the console slot: damaged");
-    }
-    {
-        MemFs fs;
-        std::string f = makeExtras(kImageCrc, run);
+        std::string f = makeExtras();
         f[f.size() / 2] ^= 0x10;
-        fs.files[ext::kExtrasPath] = f;
+        fs.files[ownPath()] = f;
         ModitRun r = modit(fs, region);
         check(r.st == ext::ModitState::kDamaged && r.entered == 0, "extras: one bit flipped mid file: damaged, entry not called");
     }
     {
         MemFs fs;
-        std::string f = makeExtras(kImageCrc, run);
-        fs.files[ext::kExtrasPath] = f.substr(0, f.size() - 100);
+        std::string f = makeExtras();
+        fs.files[ownPath()] = f.substr(0, f.size() - 100);
         check(modit(fs, region).st == ext::ModitState::kDamaged, "extras: a file cut short: damaged");
     }
     {
         MemFs fs;
-        fs.files[ext::kExtrasPath] = std::string(300, 'x');
+        fs.files[ownPath()] = std::string(300, 'x');
         check(modit(fs, region).st == ext::ModitState::kDamaged, "extras: not a module: damaged");
     }
     {   // text, data and bss must stay inside the region
         MemFs fs;
-        fs.files[ext::kExtrasPath] = makeModule(kImageCrc, run, 256, 32, kRelBytes, tableBytes(smallTable()));
+        fs.files[ownPath()] = makeModule(kAbi, 0, 256, 32, kRelBytes, tableBytes(smallTable()));
         check(modit(fs, region).st == ext::ModitState::kDamaged, "extras: bss past the region: damaged");
     }
     {
         MemFs fs;
-        fs.files[ext::kExtrasPath] = makeExtras(kImageCrc, run);
+        fs.files[ownPath()] = makeExtras();
         ModitRun r = modit(fs, region, false);
         check(r.st == ext::ModitState::kDamaged && r.entered == 1, "extras: the entry refuses: damaged");
     }
+    // the file name is the ABI major: extras-abi<major>.plg, never a name a shipped loader reads (1.4.0 modit.plg, 2.0.0 extras.plg)
+    {
+        char n[ext::kExtrasNameBytes];
+        char p[ext::kExtrasPathBytes];
+        ext::extrasName(n, 7u);
+        ext::extrasPath(p, 12u);
+        check(strcmp(n, "extras-abi7.plg") == 0 && strcmp(p, "/Plugins/Ext/extras-abi12.plg") == 0, "extras name: extras-abi<major>.plg in /Plugins/Ext");
+        ext::extrasName(n);
+        check(strcmp(n, "extras-abi3.plg") == 0 && EXTRAS_ABI_MAJOR == 3, "  this ABI is major 3: extras-abi3.plg");
+        bool never = true;
+        for (uint32_t major : {0u, 1u, 2u, 99u, 65535u, 0xFFFFFFFFu})
+        {
+            ext::extrasName(n, major);
+            never = never && strcmp(n, "extras.plg") != 0 && strcmp(n, "modit.plg") != 0 && strlen(n) < ext::kExtrasNameBytes;
+        }
+        check(never, "  never the name 2.0.0 (extras.plg) or 1.4.0 (modit.plg) reads, and it always fits");
+        ext::extrasPath(p);
+        char c[40];
+        ext::copyLine(c, p);
+        check(strcmp(c, "Copy extras-abi3.plg") == 0 && strlen(c) <= 36, "  the missing file popup names the file of this ABI");
+    }
+    {   // the card of a user who went 2.0.0 -> 2.1 and has only the 2.0.0 file: extras.plg is never read, the own file is missing
+        MemFs fs;
+        fs.files["/Plugins/Ext/extras.plg"] = makeExtras();
+        ModitRun r = modit(fs, region);
+        check(r.st == ext::ModitState::kMissing && r.reads == 0 && r.entered == 0, "extras: only the old extras.plg (even one bound to this very image): missing, never read");
+        check(strcmp(g_path, ownPath().c_str()) == 0, "  the path asked for is the image's own name");
+    }
+    {   // one card with every release's file: 2.0.0 extras.plg, 1.4.0 modit.plg, this ABI's file and the file of a later major. This image reads its own
+        MemFs fs;
+        fs.files["/Plugins/Ext/extras.plg"] = makeExtras(0xAAAAAAAAu);
+        fs.files["/Plugins/Ext/modit.plg"] = makeModule(0xBBBBBBBBu, run);
+        fs.files[ownPath()] = makeExtras();
+        fs.files[ownPath(EXTRAS_ABI_MAJOR + 1)] = makeExtras((EXTRAS_ABI_MAJOR + 1) << 16);
+        const std::string before = fs.files["/Plugins/Ext/extras.plg"], later = fs.files[ownPath(EXTRAS_ABI_MAJOR + 1)];
+        ModitRun r = modit(fs, region);
+        check(r.st == ext::ModitState::kReady && r.entered == 1 && strcmp(g_path, ownPath().c_str()) == 0, "extras: all releases' files on one card: this ABI's file loads");
+        check(fs.files["/Plugins/Ext/extras.plg"] == before && fs.files[ownPath(EXTRAS_ABI_MAJOR + 1)] == later && fs.files.size() == 4,
+              "  the old extras.plg, modit.plg and the later major's file are untouched, nothing written");
+        MemFs only;   // a later image (major + 1) asks for ITS name: this card has it
+        only.files[ownPath(EXTRAS_ABI_MAJOR + 1)] = later;
+        check(modit(only, region).st == ext::ModitState::kMissing, "  a card with only a later major's file: this image finds none (missing), the file is never read");
+    }
     // two tenants: the console module in its slot, extras.plg in the release region, both orders. Nothing of one is written by the other,
-    // the hook table keeps both modules' pointers, the image id is computed once for both.
+    // the hook table keeps both modules' pointers, only the console file is bound to the image id.
     for (int extrasFirst = 0; extrasFirst < 2; extrasFirst++)
     {
         const uint32_t conRun = 0x70D8A000u;
@@ -443,7 +583,7 @@ void moditCases()
         std::fill(region.begin(), region.end(), 0xEE);
         MemFs fs;
         fs.files[ext::kPath] = makeModule(kImageCrc, conRun, 400, 64, 64);
-        fs.files[ext::kExtrasPath] = makeExtras(kImageCrc, run);
+        fs.files[ownPath()] = makeExtras();
         ext_hooks_t table;
         memset(&table, 0, sizeof(table));
         int crcCalls = 0;
@@ -464,15 +604,16 @@ void moditCases()
             });
         };
         ext_rel_table_t relTable;
+        char relPath[ext::kExtrasPathBytes];
         auto useExtras = [&] {
             const ext::Slot s{region.data(), kRelBytes, run};
-            return ext::extrasLoad(fs, s, id, [&](const plug_file_header&) {
+            return ext::extrasLoad(fs, s, [&](const plug_file_header&) {
                 ext_hooks_t hk;
                 memset(&hk, 0, sizeof(hk));
                 hk.modit = extrasModit;
                 ext::mergeHooks(table, hk);
                 return table.modit != nullptr;
-            }, &relTable);
+            }, &relTable, relPath);
         };
         ext::Status cst;
         ext::ModitState est;
@@ -489,7 +630,7 @@ void moditCases()
             est = useExtras();
         }
         const std::string& cf = fs.files[ext::kPath];
-        const std::string& ef = fs.files[ext::kExtrasPath];
+        const std::string& ef = fs.files[ownPath()];
         const bool conImage = memcmp(con.data(), cf.data() + 160, 400) == 0;
         const bool relImage = memcmp(region.data(), ef.data() + 160 + sizeof(ext_rel_table_t), 288) == 0;
         bool conTail = true;
@@ -500,7 +641,7 @@ void moditCases()
         check(extrasFirst || con == conAfterBoot, "  loading extras.plg writes nothing into the console slot");
         check(table.update == conUpdate && table.log == conLog && table.modit == extrasModit,
               "  the hook table keeps the console's and the bundle's pointers (merged field by field)");
-        check(crcCalls == 1, "  the image id is computed once for both");
+        check(crcCalls == 1, "  the console computes the image id once, the extras file never asks");
     }
     {   // mergeHooks: a null field never clears one set before
         ext_hooks_t t, a, b;
@@ -518,16 +659,16 @@ void moditCases()
               "mergeHooks: set fields copied, null fields keep the old value, struct_size stays the image's");
     }
     check(ext::kRecoveryReplyBytes == 320, "recovery reply: 320 B at the console slot start (release modules never load there)");
-    check(sizeof(ext_rel_table_t) == 56 && EXT_SUB_COUNT == 5 && EXT_REL_BYTES % EXT_SUB_ALIGN == 0,
-          "sub-slot table: 56 B, five tenants, the region a whole number of 1 KB sub-slot units");
+    check(sizeof(ext_rel_table_t) == 64 && EXT_SUB_COUNT == 6 && EXT_REL_BYTES % EXT_SUB_ALIGN == 0,
+          "sub-slot table: 64 B, six tenants, the region a whole number of 1 KB sub-slot units");
     // the popup lines: one for each refusal, different, short enough for the popup
     {
         const ext::ModitState all[] = {ext::ModitState::kMissing, ext::ModitState::kOtherImage, ext::ModitState::kDamaged};
         bool ok = true;
         for (int i = 0; i < 3; i++)
         {
-            ok = ok && strlen(ext::moditLine1(all[i])) > 0 && strlen(ext::moditLine1(all[i])) <= 36 && strlen(ext::moditLine2(all[i])) > 0 &&
-                 strlen(ext::moditLine2(all[i])) <= 36;
+            ok = ok && strlen(ext::moditLine1(all[i])) > 0 && strlen(ext::moditLine1(all[i])) <= 36 && strlen(ext::moditLine2(all[i], "Copy extras-0123abcd.plg")) > 0 &&
+                 strlen(ext::moditLine2(all[i], "Copy extras-0123abcd.plg")) <= 36;
             for (int j = i + 1; j < 3; j++) ok = ok && strcmp(ext::moditLine1(all[i]), ext::moditLine1(all[j])) != 0;
         }
         check(ok, "popup lines: three refusals, three different first lines, both lines 1 to 36 characters");
@@ -571,13 +712,14 @@ void realModule(const char* path, uint32_t imageCrc, uint32_t run)
     check(one(bad, imageCrc, run).first == ext::Status::kCrc, "real module: one bit flipped mid file is refused");
 }
 
-// A real extras.plg (build_extras.sh output): loaded on use into the release region by the image and the address it was packed for
-void realExtras(const char* path, uint32_t imageCrc, uint32_t run)
+// A real extras file (build_extras.sh output): loaded on use as two different builds of this ABI. Every word the relocation list names is
+// the file's word plus the address of its build, every other byte is the file's
+void realExtras(const char* path)
 {
     FILE* f = fopen(path, "rb");
     if (!f)
     {
-        check(false, "real extras.plg: open");
+        check(false, "real extras file: open");
         return;
     }
     std::string bytes;
@@ -587,39 +729,61 @@ void realExtras(const char* path, uint32_t imageCrc, uint32_t run)
     fclose(f);
     plug_file_header h;
     memcpy(&h, bytes.data(), sizeof(h));
-    printf("real extras.plg %s: %zu B, image %u B, bss %u B, entry +0x%x, image id %08x, run %08x\n", path, bytes.size(), h.image_size,
-           h.bss_size, h.entry_offset, h.reserved[0], h.reserved[1]);
-    std::vector<uint8_t> region(EXT_REL_BYTES, 0xEE);
+    printf("real extras file %s: %zu B, image %u B, bss %u B, entry +0x%x, extras ABI %u.%u, %u relocations\n", path, bytes.size(), h.image_size, h.bss_size,
+           h.entry_offset, h.reserved[0] >> 16, h.reserved[0] & 0xFFFF, h.rebase_count);
+    std::vector<uint32_t> rel(h.rebase_count);
+    memcpy(rel.data(), bytes.data() + h.header_size + h.image_size, rel.size() * 4);
+    const uint8_t* img = reinterpret_cast<const uint8_t*>(bytes.data()) + h.header_size;
+    uint32_t maxIdx = 0;
+    for (uint32_t e : rel) maxIdx = std::max(maxIdx, e >> 16);
+    const std::vector<uint32_t> svcA = svcTable(0x00011001u, maxIdx), svcB = svcTable(0x000F7001u, maxIdx);   // two builds
+    std::vector<uint8_t> a(EXT_REL_BYTES, 0xEE), b(EXT_REL_BYTES, 0xEE);
     ext_rel_table_t t;
-    memset(&t, 0, sizeof(t));
-    auto use = [&](uint32_t crc, uint32_t base) {
+    char p[ext::kExtrasPathBytes];
+    int entered = 0;
+    auto use = [&](std::vector<uint8_t>& region, uintptr_t base, const std::vector<uint32_t>& svc) {
         MemFs fs;
-        fs.files[ext::kExtrasPath] = bytes;
-        int entered = 0;
-        const ext::Slot s{region.data(), EXT_REL_BYTES, uintptr_t(base)};
-        const ext::ModitState st = ext::extrasLoad(fs, s, [&] { return crc; }, [&](const plug_file_header&) { return ++entered, true; }, &t);
-        return std::make_pair(st, entered);
+        fs.files[ownPath()] = bytes;
+        ext::Slot s{region.data(), EXT_REL_BYTES, base};
+        s.svc = svc.data();
+        s.svcCount = uint32_t(svc.size());
+        return ext::extrasLoad(fs, s, [&](const plug_file_header&) { return ++entered, true; }, &t, p);
     };
-    auto good = use(imageCrc, run);
-    check(good.first == ext::ModitState::kReady && good.second == 1, "real extras.plg: ready on use");
+    const uintptr_t baseA = 0x70D88000u, baseB = 0x70E04000u;
+    check(use(a, baseA, svcA) == ext::ModitState::kReady && use(b, baseB, svcB) == ext::ModitState::kReady && entered == 2, "real extras file: ready as two builds");
+    bool ok = true;
+    std::vector<bool> touched(h.image_size, false);
+    for (uint32_t e : rel)
+    {
+        const uint32_t off = (e & 0xFFFF) * 4, idx = e >> 16;
+        uint32_t w, wa, wb;
+        memcpy(&w, img + off, 4);
+        memcpy(&wa, a.data() + off, 4);
+        memcpy(&wb, b.data() + off, 4);
+        ok = ok && wa == w + (idx ? svcA[idx - 1] : uint32_t(baseA)) && wb == w + (idx ? svcB[idx - 1] : uint32_t(baseB));
+        for (int k = 0; k < 4; k++) touched[off + k] = true;
+    }
+    check(ok, "  all relocations of the file are applied for each build (word + region or service address)");
+    bool rest = true;
+    for (uint32_t i = 0; i < h.image_size; i++) rest = rest && (touched[i] || (a[i] == img[i] && b[i] == img[i]));
+    check(rest, "  no other byte of the image changed");
     // the sub-slot table pack_ext.py wrote from the linked sizes (extras.ld): every tenant has code, the entry is in the MOD/IT one, the
     // image part of each tenant ends inside its own sub-slot
     {
-        static const char* const names[] = {"modit", "theme", "selftest", "takefile", "capture"};
-        const uint8_t* img = reinterpret_cast<const uint8_t*>(bytes.data()) + h.header_size;
-        bool ok = t.version == EXT_REL_TABLE_VERSION && t.used_bytes <= EXT_REL_BYTES && h.entry_offset < t.sub[0].bytes;
+        static const char* const names[] = {"modit", "theme", "selftest", "takefile", "texts", "capture"};
+        bool tok = t.version == EXT_REL_TABLE_VERSION && t.used_bytes <= EXT_REL_BYTES && h.entry_offset < t.sub[0].bytes;
         for (uint32_t i = 0; i < EXT_SUB_COUNT; i++)
         {
             uint32_t last = 0;
             for (uint32_t k = t.sub[i].at; k < t.sub[i].at + t.sub[i].bytes && k < h.image_size; k++) if (img[k]) last = k - t.sub[i].at + 1;
             printf("  %-9s +%6u %6u B, file bytes used %u\n", names[i], t.sub[i].at, t.sub[i].bytes, last);
-            ok = ok && last > 0;
+            tok = tok && last > 0;
         }
         printf("  %u of %u B of the region\n", t.used_bytes, EXT_REL_BYTES);
-        check(ok, "real extras.plg: table version 2, five tenants with code, entry in the MOD/IT sub-slot, inside EXT_REL_BYTES");
+        check(tok, "real extras file: table version 2, six tenants with code, entry in the MOD/IT sub-slot, inside EXT_REL_BYTES");
     }
-    check(use(imageCrc ^ 1u, run).first == ext::ModitState::kOtherImage, "  another image: refused with the other-firmware popup");
-    check(use(imageCrc, run + 16).first == ext::ModitState::kDamaged, "  another address: damaged");
+    // an image with a lower minor than the file: refused. This image's own ABI is the one the file must carry (check_ext.py checks it against ext_abi.h)
+    check(h.reserved[0] >> 16 == EXTRAS_ABI_MAJOR && (h.reserved[0] & 0xFFFF) <= EXTRAS_ABI_MINOR, "  the file's extras ABI is this tree's (ext_abi.h)");
 }
 }   // namespace
 
@@ -627,8 +791,8 @@ int main(int argc, char** argv)
 {
     synthetic();
     moditCases();
-    // a 4th argument "rel": the file is extras.plg (release region), else the console module.plg
-    if (argc == 5 && strcmp(argv[4], "rel") == 0) realExtras(argv[1], uint32_t(strtoul(argv[2], nullptr, 0)), uint32_t(strtoul(argv[3], nullptr, 0)));
+    // a 2nd argument "rel": the file is the extras bundle (release region), else the console module.plg
+    if (argc == 3 && strcmp(argv[2], "rel") == 0) realExtras(argv[1]);
     else if (argc == 4) realModule(argv[1], uint32_t(strtoul(argv[2], nullptr, 0)), uint32_t(strtoul(argv[3], nullptr, 0)));
     printf("%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;

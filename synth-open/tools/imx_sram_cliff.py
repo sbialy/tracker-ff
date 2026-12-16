@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """imx_sram_cliff.py: read an IMX linker map, print SRAM_DTC and SRAM_ITC free and check the .bss alignment cliff.
 
-Why: qh_buffer (platforms/imx/usb/device/source/ehci/usb_device_ehci.c:71-74) is aligned(2048), so the output section .bss starts on a
+RETIRED CLIFF (294b5897): since then qh_buffer sits in its own output section .qhbuf at the start of the DTC (linkerScript.ld) and .bss has 4 B
+alignment, so a map with .qhbuf reports "no cliff" and every .data byte costs 1 B of DTC free. The two warnings below only apply to a map made
+before that commit (older images, a bisect). The tool stays for the SRAM_DTC / SRAM_ITC free figures.
+
+Why (old layout): qh_buffer (platforms/imx/usb/device/source/ehci/usb_device_ehci.c:71-74) is aligned(2048), so the output section .bss starts on a
 0x800 boundary. When .data + .dmabuffers end a few bytes past a boundary, the next bytes of .data move .bss up by 2,048 B and the
 SRAM_DTC free figure drops by that much for 16 B of code (Mini at cb4df997: end 0x6810, 2,032 B of padding). Two warnings:
   - the end of .data + .dmabuffers is closer than --margin (default 256 B) below the next boundary (about to step)
@@ -75,6 +79,16 @@ def check(path, label, align, margin):
     d_lo, d_len = dtc
     i_lo, i_len = itc
     bss_a = by['.bss'][0]
+    if '.qhbuf' in by:
+        # qh_buffer is pinned at the start of the DTC by the linker script, .bss has 4 B alignment: no cliff, free DTC is plain arithmetic
+        heap_end = by['.heap'][0] + by['.heap'][1]
+        dtc_free = by['.stack'][0] - heap_end
+        itc_end = max((a + s) for n, a, s in secs if i_lo <= a < i_lo + i_len and s > 0)
+        print('%s: .qhbuf 0x%x (%d B), .bss starts 0x%x, no 0x%x cliff' % (label, by['.qhbuf'][0], by['.qhbuf'][1], bss_a, align))
+        print('%s: SRAM_DTC free %d B (heap end 0x%x to stack base 0x%x), SRAM_ITC free %d B of %d B' %
+              (label, dtc_free, heap_end, by['.stack'][0], i_lo + i_len - itc_end, i_len))
+        print('ok    %s: no cliff, every .data byte costs 1 B of DTC free' % label)
+        return 0
     # end of everything placed in the DTC before .bss: .data, then the .dmabuffers orphan (and .uninit_RESERVED)
     pre = [(a + s) for n, a, s in secs if d_lo <= a < bss_a and s > 0 and n != '.bss']
     data_end = max(pre) if pre else by['.data'][0] + by['.data'][1]

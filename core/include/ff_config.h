@@ -68,7 +68,7 @@
 #error "ff_config: FEATURE_SYNTH_OPEN needs FEATURE_SYNTH (the open stack replaces the engines behind the stock synth parts)"
 #endif
 #if defined(FEATURE_PLUG_HOST) && !defined(FEATURE_SYNTH_OPEN) && !defined(PLATFORM_IMX)
-#error "ff_config: PLUG_HOST=1 needs SYNTH_OPEN=1 (the sidecar hooks live in the open synth paths)"
+#error "ff_config: FEATURE_PLUG_HOST needs FEATURE_SYNTH_OPEN on the MK66 (the sidecar hooks live in the open synth paths)"
 #endif
 // Tracker+ and Mini (IMX port, ref/ff-imx-port-plan.md R2.1): the plugin host there is the master insert host plus the plugin synth engines
 // next to the closed libPolySynth (no FlexNVM bank, the image has no open synth stack, the simulator's non-pin plus build keeps it), so
@@ -77,7 +77,7 @@
 #error "ff_config: the IMX plugin host needs FEATURE_PROJECT_STORE and FEATURE_FF_CORE (core/makefile PLATFORM=IMX)"
 #endif
 #if defined(FEATURE_SEND_DUCK) && (!defined(FEATURE_PLUG_HOST) || !defined(FEATURE_SYNTH))
-#error "ff_config: FEATURE_SEND_DUCK keeps its settings in the plugin sidecar and takes synth parts as sources (PLUG_HOST=1)"
+#error "ff_config: FEATURE_SEND_DUCK keeps its settings in the plugin sidecar and takes synth parts as sources (FEATURE_PLUG_HOST)"
 #endif
 #if defined(FEATURE_PARTS) && !defined(FEATURE_PROJECT_STORE)
 #error "ff_config: FEATURE_PARTS needs FEATURE_PROJECT_STORE (the Parts list is stored in project.mtff)"

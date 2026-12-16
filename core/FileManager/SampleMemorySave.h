@@ -21,6 +21,7 @@ class SampleMemorySave : public FileManagerOperation
         initStep,
         saveInstrumentStructToWorkspace,
         saveInstrumentSampleToWorkspace,
+        commitInstrumentFile,
         finishStep,
     };
 
@@ -37,6 +38,7 @@ class SampleMemorySave : public FileManagerOperation
                                    uint8_t* dataSourceAddressR,
                                    uint32_t dataSizeBytes);
     void sampleMemorySaveFinish();
+    void failSave();
 };
 
 #endif /* FILEMANAGER_SAMPLEMEMORYSAVE_H_ */

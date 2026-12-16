@@ -5,6 +5,7 @@
 #include "fileManagerDefs.h"
 #include "fileTransfer.h"
 
+#include "instrMods.h"
 #include "log.h"
 
 #include <cstring>
@@ -107,6 +108,7 @@ void InstrumentCopy::copyInstrumentInit()
     }
 
     mtProject.instrument[copyDestSlot] = mtProject.instrument[copySrcSlot]; // TODO
+    instrmods::copySlot(instrmods::store(), copySrcSlot, copyDestSlot);     // tracking and LFO variants follow the copy
 
     bool srcStereo = newFileManager.isInstrumentStereo(copySrcSlot);
 

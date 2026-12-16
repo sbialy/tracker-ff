@@ -9,6 +9,7 @@
 #endif
 #if defined(PLATFORM_IMX) && !defined(FEATURE_SYNTH_OPEN)
 #include "engines/PlugSynthVoice.h"
+#include "engines/PsynSynthVoice.h"
 #endif
 
 namespace polysynth
@@ -50,6 +51,9 @@ void InstrumentTypeRegistry::registerInstrumentTypes(
 #if defined(PLATFORM_IMX)
     // plugin engines (P7 H5): each one joins this registry when a part picks it (plugimx::attach)
     plugimx::setRegistry(&registry);
+#if defined(FF_PSYN_HOST)
+    psynimx::setRegistry(&registry);   // CE .psyn engines (2.1.0): the loaded ones join again
+#endif
 #endif
 #endif
 }

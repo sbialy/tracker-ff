@@ -1,19 +1,19 @@
 #!/bin/bash
 # The native 12.3 gate, replacement of container_gate.sh (OrbStack, GCC 10.3, retired). USER RULE 2026-12-02: every Mac build is the native
-# ~/prj/poly/agt/12.3.rel1, MK66 and IMX alike, IMX images with IMX_GCC12=1. No container, no GCC 10.3.
+# ~/prj/poly/agt/12.3.rel1, MK66 and IMX alike. No container, no GCC 10.3.
 #
 #   synth-open/tools/native_gate.sh [-o OUTDIR] REV [REV...]
 #
 # Same contract as container_gate.sh: a REV is checked out into a scratch git worktree of its own (the caller's tree is never touched),
 # six steps per rev in the same order: plus, mini, ratchet (make stack-ratchet-release), margin (stack-margin on the image the ratchet
-# built, no second make original), lint (make lint-delta-release), ptfx. Plus and Mini run with IMX_GCC12=1. Output dir:
+# built, no second make original), lint (make lint-delta-release), ptfx. Output dir:
 # ~/.cache/poly-container-gate/<stamp>.XXXX/ (same place and format as before, bin/tip-gate.sh in the orchestrator reads it), results.tsv has
 # one line per step: rev (first 7 chars), step (plus mini ratchet margin lint ptfx), rc, wall seconds. rc 0 = pass, HANG = no progress for
 # GATE_HANG_MIN minutes (the lane was killed). Exit 0 GREEN (every line rc 0, "GATE GREEN (...) <outdir>"), 1 RED ("GATE RED (...) <outdir>"),
 # 3 BLOCKED (toolchain missing or the wrong version, no heavy-slot within the wait), 2 usage.
 #
-# Until the IMX_GCC12 knob is on the rev (poly-imx-gcc12-r4b), plus and mini fail on 12.3 at startup_mimxrt1051.cpp:651 ("arrays of
-# functions are not meaningful"): a red plus/mini on a rev without the knob is expected, it is not worked around with another compiler.
+# A rev from before poly-imx-gcc12-r4b has no 12.3 IMX build (plus and mini fail at startup_mimxrt1051.cpp:651, "arrays of functions are not
+# meaningful"): a red plus/mini there is expected, it is not worked around with another compiler.
 #
 # Queue: heavy-slot class compile (GATE_CLASS) then orch-jobs tokens, in the foreground, no bypass. Never wrap this script in a second
 # heavy-slot ticket (it would wait on itself), GATE_HELD=1 is the one exception (the caller holds the ticket, this run does not queue).
@@ -104,7 +104,7 @@ if [ "${1:-}" = __inner ]; then
 
     # lane B: mini, lint and ptfx next to lane A (own worktree, own build dirs)
     (
-      want mini && { step B mini "$b" make mini NPROC="$JB" TOOLCHAIN="$TC" IMX_GCC12=1; keep "$b"/build/TrackerMini_*.ptf "$b"/platforms/imx/build-MINI/TrackerMini.axf; }
+      want mini && { step B mini "$b" make mini NPROC="$JB" TOOLCHAIN="$TC"; keep "$b"/build/TrackerMini_*.ptf "$b"/platforms/imx/build-MINI/TrackerMini.axf; }
       want lint && step B lint "$b" make lint-delta-release LINT_BASE="$LINT_BASE" NPROC="$JB" TOOLCHAIN="$TC"
       want ptfx && { step B ptfx "$b" make ptfx TOOLCHAIN="$TC"; mkdir -p "$out/$R7/ptfx"; cp "$b"/editor-fx-sdk/build/Effects/*.ptfx "$out/$R7/ptfx/" 2>/dev/null
                      (cd "$out/$R7/ptfx" 2>/dev/null && shasum -a 256 ./*.ptfx > ../ptfx-sha256.txt 2>/dev/null); }
@@ -113,7 +113,7 @@ if [ "${1:-}" = __inner ]; then
     LB=$!
     # lane A: plus, then the release image of the ratchet and the margin gate on it
     (
-      want plus && { step A plus "$a" make plus NPROC="$J" TOOLCHAIN="$TC" IMX_GCC12=1; keep "$a"/build/TrackerPlus_*.ptf "$a"/platforms/imx/build-PLUS/TrackerPlus.axf; }
+      want plus && { step A plus "$a" make plus NPROC="$J" TOOLCHAIN="$TC"; keep "$a"/build/TrackerPlus_*.ptf "$a"/platforms/imx/build-PLUS/TrackerPlus.axf; }
       if want ratchet; then
         step A ratchet "$a" make stack-ratchet-release OUT_DIR="$a/build/gate" BUILD_TAG="$tag" NPROC="$J" TOOLCHAIN="$TC"
         keep "$a"/build/gate/PolyendTracker_*.ptf; cp "$a"/build/gate/stack-ratchet-build.log "$out/$R7/ratchet-build.log" 2>/dev/null

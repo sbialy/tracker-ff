@@ -1,6 +1,10 @@
 // Host Platform for ui_shot. NOT firmware. See host_platform.h.
 #include "eve_model.h"
 #include "host_platform.h"
+#include "ff_hooks.h"
+#ifdef FEATURE_PLUG_HOST
+#include "plug_host.h"
+#endif
 #include "host_pti.h"
 #include "util_string.h"
 #ifdef UISHOT_PLUS
@@ -532,17 +536,25 @@ class HFileSystem : public FileSystem
         const char* m = mode == kRead ? "rb" : (mode == kWriteOpen ? "r+b" : (mode == kWriteAppend ? "ab" : "w+b"));   // kWriteCreateNew reads back too, as the card does: the IT export reads its own sample offset table
         const std::string p = abs(filepath);
         // UI_SHOT_FATFS_REOPEN=1: kWriteCreateNew of a handle that holds the same path keeps the bytes, what the device FatFs does when the
-        // cluster chain freed by FA_CREATE_ALWAYS is allocated again in the same order (mtAudioExport::saveMasterBufferToSD reopens the master
-        // WAV at every flush, see ref/export-bpm.md section 9). Default off: "w+b" truncates.
+        // cluster chain freed by FA_CREATE_ALWAYS is allocated again in the same order. No script sets it any more: the export no longer
+        // re-creates the master WAV at every flush (mtAudioExport::saveMasterBufferToSD, fixed upstream, e5774840 here, 2cf0d19e upstream),
+        // so the default "w+b" truncate is enough. The switch stays for a stale base tree that still reopens.
         if (mode == kWriteCreateNew && fileHandle && *fileHandle && getenv("UI_SHOT_FATFS_REOPEN") && static_cast<HFile*>(*fileHandle)->path == (filepath ? filepath : ""))
             m = "r+b";
         if (mode == kWriteCreateNew || mode == kWriteAppend)
         {
             const size_t sl = p.rfind('/');
-            if (sl != std::string::npos) system(("mkdir -p '" + p.substr(0, sl) + "'").c_str());
+            if (sl != std::string::npos)
+            {   // mkdir -p in process (a system() call forked a shell for every file the sims write), errors ignored as before
+                const std::string d = p.substr(0, sl);
+                for (size_t i = 1; i < d.size(); i++)
+                    if (d[i] == '/') ::mkdir(d.substr(0, i).c_str(), 0777);
+                ::mkdir(d.c_str(), 0777);
+            }
         }
-        FILE* f = cardOpen(filepath ? filepath : "") ? fopen(p.c_str(), m) : nullptr;
-        if (!f && mode == kWriteOpen) f = fopen(p.c_str(), "w+b");
+        const bool cardOk = cardOpen(filepath ? filepath : "");   // false: an injected open fault (SIM_CARD_FAULTS), no fallback below
+        FILE* f = cardOk ? fopen(p.c_str(), m) : nullptr;
+        if (!f && cardOk && mode == kWriteOpen) f = fopen(p.c_str(), "w+b");
         HFile* h = (fileHandle && *fileHandle) ? static_cast<HFile*>(*fileHandle) : nullptr;
         if (!h)
         {   // FileSystemImpl::allocateSdFile: a free slot of the pool, else the open fails and the caller gets no handle
@@ -584,7 +596,9 @@ class HFileSystem : public FileSystem
     {
         backendHandle();
         auto* f = static_cast<HFile*>(h);
-        return f && f->f ? int32_t(fwrite(d, 1, n, f->f)) : -1;
+        if (!f || !f->f) return -1;
+        const long ok = cardWrite(f->path, ftell(f->f), long(n));
+        return int32_t(fwrite(d, 1, size_t(ok < 0 ? 0 : ok), f->f));
     }
     bool seekFileCur(int off, FileHandle h) override { auto* f = static_cast<HFile*>(h); return f && f->f && fseek(f->f, off, SEEK_CUR) == 0; }
     bool seekFile(uint32_t pos, FileHandle h) override { auto* f = static_cast<HFile*>(h); return f && f->f && fseek(f->f, long(pos), SEEK_SET) == 0; }
@@ -629,6 +643,7 @@ class HFileSystem : public FileSystem
     int createInstrumentsList(const char* path, char** list, uint8_t length, uint32_t* sizeOut) override
     {
         if (sizeOut) *sizeOut = 0;
+        if (!hostp::cardList(path ? path : "")) return kListError;
         int found = 0;
         for (const std::string& f : names(abs(path), false))
         {
@@ -839,7 +854,12 @@ class HPlatform : public Platform
         if (!g_wdogModel) g_guard.kick(g_nowMs);   // the K66 ignores the WDOG refresh
 #endif
     }
-    void resetMCU() override { g_resetRequested = true; }
+    // PlatformImpl::resetMCU (MK66): the clean reset drops the insert start marker while the unit runs, the card is left alone otherwise
+    void resetMCU() override
+    {
+        if (!g_unitOff && !g_guardArmed) ffHookCleanShutdown();
+        g_resetRequested = true;
+    }
     void runBootloader(char* name) override { hostp::simBootloaderHandoff(name); }
     void setPowerButtonCallback(PowerButtonCallback f) override { g_powerButtonCallback = f; }
     bool getPowerButtonState() override { return true; }

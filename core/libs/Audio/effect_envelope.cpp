@@ -73,6 +73,30 @@ AUDIO_CORE_FLASH void AudioPlayMemory::envelopeSetPassFlag(uint8_t state)
     envelope.passFlag = state;
 }
 
+// The Amp LFO Exp up and Exp down (instrMods.h): the kernel ramps are linear, so once per 128 sample block (16 steps of 8 samples) the level is set to the
+// cubic curve at the block start and the slope to the curve at the block end. The kernel itself is untouched
+AUDIO_CORE_FLASH void AudioPlayMemory::envelopeCurveBlock(uint8_t var)
+{
+    constexpr uint32_t kBlockCounts = AUDIO_BLOCK_SAMPLES / 8;
+    const bool up = var == 1;
+    if (envelope.loopFlag != 1 || envelope.state != (up ? envelopePhaseAttack : envelopePhaseDecay))
+        return;
+    AudioNoInterrupts();
+    const uint32_t total = up ? envelope.attack_count : envelope.decay_count;
+    if (total > kBlockCounts && envelope.count <= total && envelope.state == (up ? envelopePhaseAttack : envelopePhaseDecay))
+    {
+        const float x0 = 1.0f - float(envelope.count) / float(total);
+        float x1 = x0 + float(kBlockCounts) / float(total);
+        if (x1 > 1.0f)
+            x1 = 1.0f;
+        const float f0 = up ? x0 * x0 * x0 : (1.0f - x0) * (1.0f - x0) * (1.0f - x0);
+        const float f1 = up ? x1 * x1 * x1 : (1.0f - x1) * (1.0f - x1) * (1.0f - x1);
+        envelope.mult_hires = int32_t(f0 * 1073741823.0f);
+        envelope.inc_hires = int32_t((f1 - f0) * 1073741823.0f / float(kBlockCounts));
+    }
+    AudioInterrupts();
+}
+
 AUDIO_CORE_FLASH void AudioPlayMemory::envelopeSetIsRandom(bool value)
 {
     envelope.isRandom = value;
@@ -292,7 +316,27 @@ AUDIO_CORE_FLASH void AudioPlayMemory::envelopeNoteOn(uint8_t instr_idx, int8_t 
     envelope.wtPhase = 0;
     envelope.wtReleaseStartPhase = 0;
 
-    if (envelope.state == envelopePhaseIdle || envelope.state == envelopePhaseDelay)
+    if (samplePointsSource != nullptr)
+    {
+        if (samplePointsSource->stackedPlay.enable)
+        {
+            envelopeSwitchPhase(envelopePhaseForced);
+            envelope.count = samplePointsSource->envelope.count;
+            envelope.inc_hires =
+              envelope.count ? (-envelope.mult_hires) / envelope.count : (-envelope.mult_hires);
+            stackedPlay.enable = true;
+            stackedPlay.instr_idx = instr_idx;
+            stackedPlay.note = note;
+            stackedPlay.isPrev = false;
+        }
+        else
+        {
+            stackedPlay.enable = false;
+            envelopeSwitchPhase(samplePointsSource->envelope.state);
+            play(instr_idx, note);
+        }
+    }
+    else if (envelope.state == envelopePhaseIdle || envelope.state == envelopePhaseDelay)
     {
         if (envelope.passFlag)
             envelopeSwitchPhase(envelopePhaseSustain);
@@ -329,7 +373,27 @@ AUDIO_CORE_FLASH void AudioPlayMemory::envelopeNoteOnForPrev(uint8_t instr_idx, 
     envelope.wtPhase = 0;
     envelope.wtReleaseStartPhase = 0;
 
-    if (envelope.state == envelopePhaseIdle || envelope.state == envelopePhaseDelay)
+    if (samplePointsSource != nullptr)
+    {
+        if (samplePointsSource->stackedPlay.enable)
+        {
+            envelopeSwitchPhase(envelopePhaseForced);
+            envelope.count = samplePointsSource->envelope.count;
+            envelope.inc_hires =
+              envelope.count ? (-envelope.mult_hires) / envelope.count : (-envelope.mult_hires);
+            stackedPlay.enable = true;
+            stackedPlay.instr_idx = instr_idx;
+            stackedPlay.note = note;
+            stackedPlay.isPrev = true;
+        }
+        else
+        {
+            stackedPlay.enable = false;
+            envelopeSwitchPhase(samplePointsSource->envelope.state);
+            playForPrev(instr_idx, note);
+        }
+    }
+    else if (envelope.state == envelopePhaseIdle || envelope.state == envelopePhaseDelay)
     {
         if (envelope.passFlag)
             envelopeSwitchPhase(envelopePhaseSustain);
@@ -457,6 +521,7 @@ AUDIO_CORE_FLASH void AudioPlayMemory::envelopeSetIdle(void)
     //	__disable_irq();
     AudioNoInterrupts();
     envelope.pressedFlag = 0;
+    stackedPlay.enable = false;
     envelopeSwitchPhase(envelopePhaseIdle);
     AudioInterrupts();
     //	__enable_irq();

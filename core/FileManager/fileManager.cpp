@@ -1,5 +1,6 @@
 #include "Platform.h"
 #include "fileManagerDefs.h"
+#include "fileReplace.h"
 #include "log.h"
 #include "mtAudioEngine.h"
 #include "mtAudioExport.h"
@@ -21,17 +22,23 @@
 #include "projectEditor/projectEditor.h"
 
 // SD read and write targets: the SD driver (fsl_sd.c SD_ReadBlocks / SD_WriteBlocks) falls back to one 512 B block per command through
-// a bounce buffer when the address is not word aligned, which made the project open 3x slower in the FW_LTO=ui image where the linker
+// a bounce buffer when the address is not word aligned, which made the project open 3x slower in the UI only LTO image where the linker
 // happened to place these byte arrays on an odd address. Keep them 32 B aligned (the cache line of bigger parts, free here).
 __NOINIT(EXTERNAL_RAM) __attribute__((aligned(32))) uint8_t externalRamFileManagerSrcBuff[READ_WRITE_BUFOR_SIZE]; // 32768
 __NOINIT(EXTERNAL_RAM) __attribute__((aligned(32))) uint8_t externalRamFileManagerBuffL[READ_WRITE_BUFOR_SIZE];   // 32768
 //__NOINIT(EXTERNAL_RAM) uint8_t externalRamFileManagerBuffR[READ_WRITE_BUFOR_SIZE];   // 32768
+// the failed saves and the ones the UI said, in the SDRAM (the Mini's SRAM_DTC is full): init() makes them equal
+__NOINIT(EXTERNAL_RAM) static uint16_t s_saveErrors;
+__NOINIT(EXTERNAL_RAM) static uint16_t s_saveErrorsShown;
+__NOINIT(EXTERNAL_RAM) static uint8_t s_saveErrorSample;   // the last failed save was a sample (sample editor, recorder, Synth play take)
+
 
 __NOINIT(EXTERNAL_RAM) char* cFileManager::projectsList[cFileManager::list_length_max];
 __NOINIT(EXTERNAL_RAM) char* cFileManager::firmwaresList[cFileManager::list_length_max];
 __NOINIT(EXTERNAL_RAM) char* cFileManager::modsList[cFileManager::list_length_max];
 __NOINIT(EXTERNAL_RAM) char* cFileManager::explorerList[cFileManager::list_length_max];
 __NOINIT(EXTERNAL_RAM) uint32_t cFileManager::currentFolderMemoryFileUsage[cFileManager::list_length_max];
+__NOINIT(EXTERNAL_RAM) bool cFileManager::currentFolderMemoryFileStereo[cFileManager::list_length_max];
 __NOINIT(EXTERNAL_RAM) cFileManager::strImportFileDataCommon cFileManager::impFileData;
 
 cFileManager newFileManager;
@@ -51,12 +58,15 @@ void cFileManager::init(FileSystem* fileSystem, Synth* synth, bool stereoSampleM
 {
     this->fileSystem = fileSystem;
     this->synth = synth;
+    s_saveErrors = s_saveErrorsShown = 0;
+    s_saveErrorSample = 0;
 
     memset(projectsList, 0, sizeof(projectsList));
     memset(firmwaresList, 0, sizeof(firmwaresList));
     memset(modsList, 0, sizeof(modsList));
     memset(explorerList, 0, sizeof(explorerList));
     memset(currentFolderMemoryFileUsage, 0, sizeof(currentFolderMemoryFileUsage));
+    memset(currentFolderMemoryFileStereo, 0, sizeof(currentFolderMemoryFileStereo));
     memset(&impFileData, 0, sizeof(impFileData));
 
     fileTransfer.init(fileSystem);
@@ -454,8 +464,26 @@ void cFileManager::moveToPrevOperationStep()
     currentOperationStep--;
 }
 
+const char* cFileManager::takeSaveError()
+{
+    if (s_saveErrorsShown == s_saveErrors) return nullptr;
+    s_saveErrorsShown = s_saveErrors;
+    return s_saveErrorSample ? "Sample not saved" : "Project not saved";
+}
+
+void cFileManager::reportSampleSaveError()
+{
+    s_saveErrorSample = 1;
+    s_saveErrors = uint16_t(s_saveErrors + 1);
+}
+
 void cFileManager::stopOperationWithError(uint8_t error)
 {
+    if (error == fmSaveError || error == fmImportSampleFromSampleEditorError || error == fmSaveRecordedError)
+    {
+        s_saveErrorSample = error != fmSaveError;
+        s_saveErrors = uint16_t(s_saveErrors + 1);
+    }
     LOGEF("FM err op %d step %d e %d", currentOperation, currentOperationStep, error);
 #ifdef FILEMANAGER_DEBUGLOG
     debugLog.setMaxLineCount(3);
@@ -469,6 +497,12 @@ void cFileManager::stopOperationWithError(uint8_t error)
     debugLog.forceRefresh();
 #endif
 
+    // An autosave nobody waits for: no screen started it, so no screen clears its error. Song, Master and Params never do, and the
+    // error status stayed for good: every later autosave (status not idle) was dropped in silence, also once the card took writes again.
+    // The popup comes from the error counter above. A Save As (fmSavingProjectToProjects) and the other operations keep the status,
+    // their screen waits for it.
+    const bool autosave = status == fmSavingProjectToWorkspace && currentOperation == fmSaveWorkspaceProject;
+
     currentInstrument = 0;
     currentPattern = 1;
 
@@ -479,7 +513,7 @@ void cFileManager::stopOperationWithError(uint8_t error)
         error = fmError;
     }
 
-    status = error;
+    status = autosave ? uint8_t(fmIdle) : error;
     currentOperationStep = 0;
     currentOperation = fmNoOperation;
 }
@@ -710,7 +744,7 @@ bool cFileManager::projectExist(char* path, char* name)
     char projFilePath[PATCH_SIZE];
     snprintf(projFilePath, PATCH_SIZE, cProjectFileInProjectsFormat, path, name);
 
-    if (fileSystem->exists(projFilePath))
+    if (filereplace::recoverOn(fileSystem, projFilePath))
     {
         return true;
     }

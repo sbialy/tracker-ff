@@ -7,6 +7,7 @@
 #include <cr_section_macros.h>
 
 #include "NewDisplay/inflate.h"
+#include "extrasTexts.h"
 #include "mtStructs.h"
 
 #include "interfaceFxDescZData.h"
@@ -24,10 +25,13 @@ const char* fxDescZText(int16_t id)
         return nullptr;
     if (s_state == 0)
     {
-        s_state = inflateRaw(kFxDescZ, sizeof(kFxDescZ), reinterpret_cast<uint8_t*>(s_text), sizeof(s_text), &gInflateScratch) ==
-                      static_cast<int>(kFxDescRawSize)
-                    ? 1
-                    : 2;
+        // the deflated bytes are the text tenant of extras.plg in the release image of the original Tracker (extrasTexts.h): without a matching
+        // file the state stays 0 (the popup shows no text, asked again next time)
+        uint32_t zBytes = 0;
+        const uint8_t* z = static_cast<const uint8_t*>(extrasTextBlob(EXTRAS_TEXT_FXDESC, &zBytes));
+        if (!z || zBytes == 0)
+            return nullptr;
+        s_state = inflateRaw(z, zBytes, reinterpret_cast<uint8_t*>(s_text), sizeof(s_text), &gInflateScratch) == static_cast<int>(kFxDescRawSize) ? 1 : 2;
     }
     if (s_state != 1)
         return nullptr;

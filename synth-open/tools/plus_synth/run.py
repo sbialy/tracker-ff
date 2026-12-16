@@ -125,7 +125,7 @@ def main():
             sys.exit('run.py: h_init(acd) returned %d (step %d)' % (r, g.step()))
         data = open(a.plg, 'rb').read()
         g.uc.mem_write(g.sym['h2_plg'], data)
-        t = g.call('h2_plug_attach', 0, len(data))
+        t = g.call('h2_plug_attach', 0, len(data), -1)
         if t < 0:
             sys.exit('run.py: h2_plug_attach(%s) returned %d' % (a.plg, t))
         print('plg %s type %d' % (a.plg, t))

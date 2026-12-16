@@ -33,10 +33,9 @@ __pycache__/
 .idea/
 .DS_Store
 
-# Pinned test builds (binaries stay out of git), except the curated /Waves set and the example /Tunings of the release zip (releases/waves, releases/tunings)
+# Pinned test builds (binaries stay out of git), except the curated /Waves set, the example /Tunings and the OXIDE tape files of the release zip (releases/waves, releases/tunings, releases/oxide-tape)
 releases/*
 !releases/waves/
 !releases/tunings/
+!releases/oxide-tape/
 
-# a local copy for a FEATURE_PLUG_BENCH build (plug_dirt_inimage.cpp), the source lives in tracker-effects-os
-synth-open/plug/fx_dirt_plug.cpp

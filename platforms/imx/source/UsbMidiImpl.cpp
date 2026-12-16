@@ -2,6 +2,8 @@
 #include "log.h"
 #include "usb_midi.h"
 
+extern "C" volatile uint8_t usb_bus_lost; // usb/composite.c: set by a bus reset, a detach or our own re-enumeration
+
 bool UsbMidiImpl::isReadAvailable()
 {
     return midiUsbAvailable();
@@ -129,4 +131,11 @@ void UsbMidiImpl::sendNoteOff(uint8_t note, uint8_t velocity, uint8_t channel)
 void UsbMidiImpl::setReceiveActions(MidiReceiveActions* receiveActions)
 {
     midiReceiveActions = *receiveActions;
+}
+
+// review 2.1 R2-3: the original's takeBusLost (platforms/mk66/source/UsbMidiImpl.cpp). The USB interrupt sets the flag, the audio callback
+// (ffHookUsbMidiPolled) takes it: the exchange keeps an event that lands in between
+bool UsbMidiImpl::takeBusLost()
+{
+    return __atomic_exchange_n(&usb_bus_lost, uint8_t(0), __ATOMIC_ACQ_REL) != 0;
 }

@@ -41,7 +41,7 @@ Two kinds of plugin are loaded:
 
 `plug_abi.h` also declares `PLUG_KIND_SEND_FX`, `PLUG_KIND_TRACK_FX` and `PLUG_KIND_OFFLINE`. The current host does not load them.
 
-A plugin needs a **PLUG_HOST** firmware image (`make original SYNTH_OPEN=1 TRIM=1 PLUG_HOST=1`). Other builds, including the stock build, ignore the `/Plugins/` folder.
+A plugin needs a **PLUG_HOST** firmware image (`make original SYNTH_OPEN=1`). Other builds, including the stock build, ignore the `/Plugins/` folder.
 
 ### How this differs from the upstream SDKs
 
@@ -210,7 +210,7 @@ header_size  image (image_size)        [0, rw_offset)          text: code, const
 | `+0x0A` | `flags` (u16) | 0. `PLUG_F_S16` (bit 0) is reserved and the host refuses it |
 | `+0x0C` | `uid` | FNV-1a 32 of the `--id` string. What a project stores |
 | `+0x10` | `version` | `major << 16 | minor << 8 | patch` |
-| `+0x14` | `min_host` | Lowest host level needed. The builder writes 1. The host level is 2 since ABI 1.4 (`PLUG_HOST_LEVEL`): a plugin that uses a level 2 service checks for it at run time and keeps `min_host` 1, so it still loads on a level 1 host |
+| `+0x14` | `min_host` | Lowest host level needed. The builder writes 1. The host level is 2 since ABI 1.4 and 3 since firmware 2.1.0 (`PLUG_HOST_LEVEL`): a plugin that uses a level 2 service checks for it at run time and keeps `min_host` 1, so it still loads on a level 1 host. A plugin that only works on the 2.1.0 host (an engine over 33,792 bytes of `image + bss`) declares `min_host` 3, and firmware 1.4.x and 2.0.x (level 2) refuse it at the scan |
 | `+0x18` | `image_size` | Multiple of 4. The host refuses more than 65,536 |
 | `+0x1C` | `bss_size` | Zeroed bytes after the image. The host refuses more than 65,536 |
 | `+0x20` | `rebase_count` | Entries in the rebase table. The host refuses more than 16,384 |
@@ -255,8 +255,10 @@ The host lists a synth engine before it is installed from these numbers alone. A
 | `rebase_count` | 16,384 and at most `image_size / 4` | `checkHeader`, `checkLayout` |
 | One insert | `image + bss` up to 9,728 | the SRAM_L slot, either insert |
 | Two inserts | both `image + bss` together up to 9,728 (less up to 15 B, insert 2 starts 16 B aligned) | the same slot, shared |
-| Synth engine | `image + bss` up to 32,768 and `rw + bss` within the 3,072 byte pool | staging buffer and rw pool |
+| Synth engine | `image + bss` up to 35,840 on the original Tracker (2.1.0 and later, 33,792 up to 2.0.x), up to 36,864 on Tracker+ and Mini, and `rw + bss` within the rw pool (7,680) on the original Tracker | staging buffer (`kStageBytes`), IMX code slot (`kImxSynthSlotBytes`) and rw pool (`kPoolBytes`) |
 | Insert instance | `instance_size` up to 16,384 | `checkDesc` |
+
+**An engine over 33,792 bytes (`image + bss`).** Firmware 2.1.0 stages up to 35,840 bytes, 2.0.x, 1.4.x and older stop at 33,792. Firmware 2.1.0 is host level 3 (`PLUG_HOST_LEVEL`), 2.0.x and 1.4.x are host level 2, so an engine over 33,792 bytes (or one that needs `PLUG_EXT_NOTE`, ABI 1.6) sets `min_host` to 3: 2.1.0 and later list and install it, an older host refuses it at the scan (`synth.txt` shows `err 3`, the part shows the engine as not installed) instead of listing it and failing the install with `err 13`. Nothing is flashed or half installed in either case. An engine author therefore (1) keeps `image + bss` at or under 33,792 bytes and `min_host` at 1 where the engine has to work on older firmware, (2) sets `min_host` 3 on a bigger engine, names 2.1.0 as the lowest firmware in the release note and keeps the older build of the engine for older cards, and (3) stays at or under 35,840 bytes for the original Tracker and at or under 36,864 bytes, the Tracker+ and Mini code slot (`kImxSynthSlotBytes`), which is a hard limit there and was never 33,792. ALCO 1.2.0 (34,144 bytes) says `min_host` 3. An engine released before the level 3 carries `min_host` 1, so the older hosts still list it and fail the install with `err 13`: the stage check stays as the backstop.
 
 Section 10 explains the memory behind each of these.
 
@@ -278,7 +280,7 @@ Section 10 explains the memory behind each of these.
 
 ```c
 struct plug_host {
-    uint32_t struct_size, level;             // sizeof, PLUG_HOST_LEVEL (2 since ABI 1.4)
+    uint32_t struct_size, level;             // sizeof, PLUG_HOST_LEVEL (2 since ABI 1.4, 3 since firmware 2.1.0)
     float sample_rate;                       // 44117.647
     float (*sinf)(float);   float (*cosf)(float);   float (*tanf)(float);   float (*tanhf)(float);
     float (*expf)(float);   float (*logf)(float);   float (*powf)(float, float);
@@ -286,7 +288,7 @@ struct plug_host {
     void* (*memset)(void*, int, size_t);
     void* (*alloc)(uint32_t bytes, uint32_t flags);   // init only. flags 0: SRAM heap, 1: SDRAM arena
     uint32_t (*cycles)(void);                          // DWT cycle counter
-    const void* (*query)(uint32_t ext_id);             // level 1: NULL for every id. Level 2: PLUG_EXT_FILES
+    const void* (*query)(uint32_t ext_id);             // level 1: NULL for every id. Level 2: PLUG_EXT_FILES. Level 3 (firmware 2.1.0): the same service table, the host stages engines up to 35,840 bytes and answers PLUG_EXT_NOTE
     float (*exp2f)(float); float (*log2f)(float);      // ABI 1.1: check with PLUG_HAS
 };
 ```
@@ -298,7 +300,7 @@ struct plug_host {
 
 - `abi_major` must equal the host's (1). `abi_minor` and the host level only grow.
 - Optional features are queries: `desc->query(PLUG_EXT_*)` and `host->query(...)` return `NULL` or a struct with its own `struct_size`. The host asks for `PLUG_EXT_SYNTH` and, since ABI 1.2, `PLUG_EXT_CHORD` (paraphony, section 7). Since ABI 1.3 it also asks master inserts for `PLUG_EXT_TEMPO` (the sequencer's tempo and beat) and `PLUG_EXT_TAIL` (`quiet()`: an insert that makes sound of its own runs on a silent bus), both in `synth-open/plug/README.md`, "Synced inserts". A plugin can ask the host for `PLUG_EXT_STRUM` (id 7, `host->query`, the project's Strum ramp depth, section 12). A host of level 2 (ABI 1.4) also answers `host->query(PLUG_EXT_FILES)` (id 5, section 7). `PLUG_EXT_STATE` is declared and the host does not ask for it.
-- ABI history: 1.0 master inserts. 1.1 synth engines (`PLUG_EXT_SYNTH`, `exp2f`, `log2f`). 1.2 `PLUG_EXT_CHORD` and enum parameters up to 128 values. 1.3 `PLUG_EXT_TEMPO` and `PLUG_EXT_TAIL` for master inserts. 1.4 host level 2, `PLUG_EXT_FILES` and the optional `service` and `view` at the end of `plug_ext_synth` (section 7). Every older file loads and behaves as before on a 1.4 host: the host reads `service` and `view` only when `struct_size` covers them.
+- ABI history: 1.0 master inserts. 1.1 synth engines (`PLUG_EXT_SYNTH`, `exp2f`, `log2f`). 1.2 `PLUG_EXT_CHORD` and enum parameters up to 128 values. 1.3 `PLUG_EXT_TEMPO` and `PLUG_EXT_TAIL` for master inserts. 1.4 host level 2, `PLUG_EXT_FILES` and the optional `service` and `view` at the end of `plug_ext_synth` (section 7). 1.5 the optional `cpu_rules` and `cpu_rule_count` behind them (section 7, "CPU heavy options"). Every older file loads and behaves as before on a 1.5 host: the host reads `service`, `view` and the rules only when `struct_size` covers them. A 1.5 engine loads on a 1.4 host, which stops reading at `view`.
 - A host skips a kind, cpu or role it does not know and refuses a plugin whose `min_host` is above its level, before any code runs.
 
 ---
@@ -539,6 +541,23 @@ Both run on the **main thread**, never in the audio interrupt, and only while th
 - `service` is called about every 50 ms for every synth part (0 to 2) that plays the engine. It is the only place where the engine may call `PLUG_EXT_FILES`. File reads take milliseconds and the audio interrupt keeps running meanwhile, so publish what you prepare (a table in the work memory) with one aligned store that the audio code reads, an index or a pointer, never a lock. Write the data first, then the store (a compiler barrier between them): the interrupt runs to completion between two instructions of the main thread, so the audio code sees either the old state or the complete new one. Return nonzero when what the part sounds like changed. Keep the call cheap when nothing changed: it runs 20 times a second per part.
 - `view` writes `n` samples (at most `PLUG_VIEW_MAX`, 256) of one cycle of what the oscillator would play with these values, full scale -127 to 127. A pure read: no state changes. The patch editor page draws it in a 200 by 50 pixel box right of the engine logo, above the section grid, and refreshes it at most every 50 ms while the page is open. An engine without `view` has no box.
 - A crash inside either function is not caught by the crash marker (it is written only around attach): test them in the emulator: call them from Python through the extension the way the host does (the work memory and `PLUG_EXT_FILES` stubbed), as the private engine repository does.
+
+### CPU heavy options (ABI 1.5: `cpu_rules`)
+
+Vary and Randomize (F4 on the patch editor) never switch a CPU heavy option on: the value a patch has stays, a draw stops at the cap. An engine tells the host which options these are with two optional fields behind `view`:
+
+```c
+typedef struct { uint8_t param; uint8_t kind; uint8_t pad[2]; float cap; uint32_t mask; } plug_cpu_rule;   // 12 bytes
+const plug_cpu_rule* cpu_rules;   // inside the engine's text, NULL = none
+uint32_t cpu_rule_count;          // <= PLUG_CPU_RULES_MAX (16)
+```
+
+- `kind` `PLUG_CPU_CAP`: `cap` is the highest value a Vary may move parameter `param` to. An off / on switch has `cap` 0. A patch that already holds a value above the cap keeps it, so a heavy option you set by hand stays.
+- `kind` `PLUG_CPU_MASK`: bit n of `mask` set = the enum value n (0..31) is heavy. A draw that lands on it keeps the value the parameter had, and a parameter that sits on one is left alone. Use it where the cost is not monotonic (waves, algorithms).
+- Both kinds on one parameter work together. `param` is the index in `params[]`, an entry at or past `param_count` or with another `kind` is ignored, a table of more than 16 entries or outside the engine's text is ignored whole. The host never reads past `params`.
+- The host reads the table only when `struct_size` covers `cpu_rule_count` (`PLUG_HAS`) and copies it into a side table at attach (not into the engine's `ParamDef`, whose layout stays as it is). Its lookup asks the engine's own rules first and then the host's built-in table (`core/synth/SynthVaryRule.h`), which still protects an engine of ABI 1.4 and older. A rule of the engine for a parameter replaces the host's entry for that parameter. Tracker+ and Mini read the same table through their own loader (the table is copied at attach into a slot table in SDRAM, the engine's own code sits in the slot, so the loader checks the count (16 at most) and each index, not an address range), so a module rule wins over the host table on all three trackers.
+- It is module metadata. Nothing of it is stored in a patch, a project or a file, so a patch made with any firmware loads the same. A 1.4 host never reads the fields.
+- How to measure "heavy": one parameter at a time, 4 voices, the cost against the engine's own default patch, at least 1.4 times is heavy (the shipped engines use `engines/` figures from the Vary CPU report). With `synth_plug.h` declare `static const plug_cpu_rule kRules[] = { PLUG_CPU_CAP_RULE(index, cap), PLUG_CPU_MASK_RULE(index, mask) }` after `#include "plug_abi.h"` and before the `synth_plug.h` include, and `#define PLUG_SYNTH_CPU_RULES kRules` (this implies `PLUG_SYNTH_ABI12`). The `.plg` bytes of an engine that does not define it do not change.
 
 ### Card files (`PLUG_EXT_FILES`, host level 2)
 
@@ -1210,7 +1229,7 @@ This repository holds the plugin host and this SDK, but no plugin module. tracke
 | [tracker-engines-os](https://github.com/sbialy/tracker-engines-os) | public | the synth engines JU6, FM4, B-Type, D-Type, CS-Type, A-Type, T-Type, 8-Type, Hand-Type, Arc-Type |
 | tracker-engines | private | the synth engines PHZ, PLK and ALCO (freeware binaries) |
 | [tracker-effects-os](https://github.com/sbialy/tracker-effects-os) | public | the master inserts Dirt, Tape, Lo-Fi, BBD, Phaser |
-| tracker-effects | private | the master inserts Console, Tube and Glue (freeware binaries) |
+| tracker-effects | private | the master inserts Console, Tube, Glue and OTT (freeware binaries) |
 
 [`engines/engines.json`](../engines/engines.json) keeps the identity of every shipped module (file id, name, engine numbers, version, repository), [`engines/external.lock.json`](../engines/external.lock.json) pins a release of each repository by tag, commit and the sha256 of every file, and [`engines/README.md`](../engines/README.md) shows how to fetch, check and package them.
 

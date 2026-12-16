@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "ThemeManager.h"
+#include "CardLayout.h"
 #include "Platform.h"
 #include "core/interface.h"
 #include "display.h"
@@ -64,7 +65,7 @@ static bool hasExtension(const char* filename, const char* ext)
 
 
 // The JSON parser (ThemeManagerJson.cpp): in the release image of the original Tracker (FEATURE_THEME_MODULE) the theme tenant of
-// /Plugins/Ext/extras.plg, loaded on the first custom theme. A missing, foreign or damaged extras.plg is a failed parse: applyTheme falls
+// /Plugins/Ext/extras-abi<major>.plg, loaded on the first custom theme. A missing, foreign or damaged extras file is a failed parse: applyTheme falls
 // back to the built in default theme, as it does for a bad file.
 void ThemeManager::init(Platform* p)
 {
@@ -155,6 +156,8 @@ static void scanAssetDirectory(
 
 void ThemeManager::scanThemes()
 {
+    char dir[32];
+    cardlayout::dir(platform ? platform->getFileSystem() : nullptr, cardlayout::kThemes, dir, sizeof dir);
     ensureDefaultsInitialized();
     themeCount = 3;
     themeNamePointers[0] = themeNames[0];
@@ -163,8 +166,8 @@ void ThemeManager::scanThemes()
 
     scanAssetDirectory(
       platform,
-      "Themes",
-      "/Themes",
+      dir,
+      dir,
       [](const char* name) { return hasExtension(name, ".json"); },
       ".json",
       5,
@@ -180,6 +183,8 @@ void ThemeManager::scanThemes()
 
 void ThemeManager::scanFonts()
 {
+    char dir[32];
+    cardlayout::dir(platform ? platform->getFileSystem() : nullptr, cardlayout::kFonts, dir, sizeof dir);
     ensureDefaultsInitialized();
     fontCount = 2;
     fontNamePointers[0] = fontNames[0];
@@ -187,8 +192,8 @@ void ThemeManager::scanFonts()
 
     scanAssetDirectory(
       platform,
-      "Fonts",
-      "/Fonts",
+      dir,
+      dir,
       [](const char* name) { return hasExtension(name, ".ptfont"); },
       ".ptfont",
       7,
@@ -227,10 +232,10 @@ bool ThemeManager::applyTheme(uint8_t index)
     ensureDefaultsInitialized();
     if (index < 3)
     {
-        currentThemeIndex = index;
-        display.setTheme(index);
+        const bool ok = display.setTheme(index);
+        currentThemeIndex = ok ? index : 0;   // no extras.plg: Whiteout and Anniversary fall back to the default theme
         mtInterface.refreshInterfaceControlsColors();
-        return true;
+        return ok;
     }
 
     if (index >= themeCount || !platform)
@@ -315,9 +320,9 @@ bool ThemeManager::applyFont(uint8_t index)
 {
     if (index < 2)
     {
-        currentFontIndex = index;
-        display.setFont(index);
-        return true;
+        const bool ok = display.setFont(index);
+        currentFontIndex = ok ? index : 0;   // no extras.plg: Font 2 falls back to Roboto Mono
+        return ok;
     }
 
     if (index >= fontCount || !platform)

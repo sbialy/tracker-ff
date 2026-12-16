@@ -31,12 +31,13 @@ isr i2c0        8  ^i2c0_isr$                 vec=i2c0_isr              # fsl_i2
 isr i2c1        8  ^i2c1_isr$                 vec=i2c1_isr              # as i2c0
 isr i2c2        8  ^i2c2_isr$                 vec=i2c2_isr              # as i2c0
 isr i2c3        8  ^i2c3_isr$                 vec=i2c3_isr              # as i2c0
-isr port_a      8  ^port_A_isr$               ram                       # pins_teensy.c:244-248 attachInterruptVector(IRQ_PORTA..E, port_X_isr) from attachInterrupt(pin), enabled at :548-552, priority stays 128 = level 8
-isr port_b      8  ^port_B_isr$              ram                       # as port_a
-isr port_c      8  ^port_C_isr$               ram                       # as port_a
-isr port_d      8  ^port_D_isr$               ram                       # as port_a
-isr port_e      8  ^port_E_isr$               ram                       # as port_a
-isr display_dma 8  ^dataTransferComplite\(\)$ ram                       # DisplayDriverImpl.cpp:194 dmatx.attachInterrupt(dataTransferComplite), no setInterruptPriority call: level 8 (DMAChannel.h:659 enables it)
+isr port_a      8  ^port_A_isr(\.lto_priv\.[0-9]+)?$               ram                       # pins_teensy.c:244-248 attachInterruptVector(IRQ_PORTA..E, port_X_isr) from attachInterrupt(pin), enabled at :548-552, priority stays 128 = level 8
+isr port_b      8  ^port_B_isr(\.lto_priv\.[0-9]+)?$              ram                       # as port_a
+isr port_c      8  ^port_C_isr(\.lto_priv\.[0-9]+)?$               ram                       # as port_a
+isr port_d      8  ^port_D_isr(\.lto_priv\.[0-9]+)?$               ram                       # as port_a
+isr port_e      8  ^port_E_isr(\.lto_priv\.[0-9]+)?$               ram                       # as port_a
+# display_dma is gone: the MCU display lists (upstream 9d6d10ae) write the list with the synchronous SPI path, the MK66 DisplayDriverImpl no longer
+# attaches dataTransferComplite to a DMA channel (it was level 8, DisplayDriverImpl.cpp:194 on 2.1-int)
 
 # ---- flash vectors with a handler that nothing enables ----
 off uart0   ^uart0_status_isr$   # serial1.c is linked (the HardwareSerial object exists) but nothing calls Serial1.begin: NVIC_ENABLE_IRQ(IRQ_UART0_STATUS) at serial1.c:163 never runs. If it did: level 4 (serial1.c:47 IRQ_PRIORITY 64), +132 B at most
@@ -75,7 +76,6 @@ src 2 platforms/mk66/3rdparty/teensy_core/serial5.c
 src 2 platforms/mk66/3rdparty/teensy_core/serial6.c
 src 2 platforms/mk66/3rdparty/teensy_core/serial6_lpuart.c
 src 3 platforms/mk66/3rdparty/teensy_core/usb_dev.c
-src 1 platforms/mk66/source/DisplayDriverImpl.cpp
 src 1 platforms/mk66/source/TimerImpl.cpp
 src 1 platforms/mk66/source/interruptsControl.cpp
 src 1 platforms/mk66/source/util.cpp

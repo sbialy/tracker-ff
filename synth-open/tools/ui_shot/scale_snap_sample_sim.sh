@@ -26,6 +26,7 @@ if [ -z "${BIN:-}" ]; then   # the plain ui_shot of this tree (build/ui-shot, th
     [ -n "${UI_SHOT_BIN:-}" ] || make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" ${SAN:+SAN=$SAN} >"$WORK/make.log" 2>&1 || { tail -30 "$WORK/make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "scale_snap_sample_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 [ -n "$EVID" ] && mkdir -p "$EVID"
 KEEP="${EVID:-$WORK}"
 

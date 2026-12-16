@@ -208,14 +208,23 @@ fi
 r=$(syn y6 "0 0 0 0" "setfx 0 0 3 $PAN 80")
 expect "D5 the rank 3 value sits in its own source of the part (instrument, Fx1, Fx2, Performance, Fx3 = rank 2, Fx4 = rank 3)" "60.0 [0.0 - - - - 60.0 -]" "$r"
 # Performance mode custom FX (D8): custom play mode 15 puts a Roll (id 3) on every step, in the first empty slot. Ranks 2 and 3 only with the switch
+# A sample step with a ramping Roll (the custom mode 15 value) has the Roll slot rewritten to the V FX that carries the ramp (cc5330374), the
+# slot index is what D6 to D8 check, so cfr reads "18:n" in the slot as the Roll "3:". D9 reads the raw slots: another FX there must stay.
+cfr() { cf "$@" | sed 's/18:[0-9]*/3:/'; }
 cf() {   # cf NAME SWITCH f0 f1 -> the 4 slots of the step that sounded
     local o; o=$(run "$1" "$SAMPLE; fx34on $2; setstep 0 1 60 0 $3 $4; poke fx34play custom 0; tap Play; wait 60; poke fx34play slots 0; tap Play")
     sed -n 's/^slots 0 //p' <<<"$o" | tail -1
 }
-expect "D6 custom FX, ranks 0 and 1 free: the Roll takes rank 0" "3:" "$(cf e1 1 "0 0" "0 0" | cut -c1-2)"
-expect "D7 custom FX, rank 0 full: the Roll takes rank 1" "30:40 3:" "$(cf e2 1 "$DLY 40" "0 0" | cut -c1-8)"
-expect "D8 custom FX, ranks 0 and 1 full, switch on: the Roll takes rank 2" "30:40 30:41 3:" "$(cf e3 1 "$DLY 40" "$DLY 41" | cut -c1-14)"
+expect "D6 custom FX, ranks 0 and 1 free: the Roll takes rank 0" "3:" "$(cfr e1 1 "0 0" "0 0" | cut -c1-2)"
+expect "D7 custom FX, rank 0 full: the Roll takes rank 1" "30:40 3:" "$(cfr e2 1 "$DLY 40" "0 0" | cut -c1-8)"
+expect "D8 custom FX, ranks 0 and 1 full, switch on: the Roll takes rank 2" "30:40 30:41 3:" "$(cfr e3 1 "$DLY 40" "$DLY 41" | cut -c1-14)"
 expect "D9 custom FX, ranks 0 and 1 full, switch off: no room, the Roll is not played" "30:40 30:41 0:0 0:0" "$(cf e4 0 "$DLY 40" "$DLY 41")"
+# D10: the roll that runs on from the note-less step retriggers the noted step (stepSent, the copy the roll rewrites): its Delay sends must stay
+cfs() {   # cfs NAME SWITCH f0 f1 -> the 4 slots of the step the track sent last, after the roll retriggered
+    local o; o=$(run "$1" "$SAMPLE; fx34on $2; setstep 0 1 60 0 $3 $4; poke fx34play custom 0; tap Play; wait 400; poke fx34play sent 0; tap Play")
+    sed -n 's/^sent 0 //p' <<<"$o" | tail -1
+}
+expect "D10 custom FX Roll running on into a step with Delay sends in ranks 0 and 1: the retriggers keep both sends" "30:40 30:41 0:0 0:0" "$(cfs e5 0 "$DLY 40" "$DLY 41")"
 
 echo "-- E: switch off, the 2 slot step"
 out=$(run e_on "$M; fx34on 1; setstep 0 0 48 48 $CHORD 24 $STRUM 10; setfx 0 0 3 $CHANCE 0; tap Play; wait 300; tap Play; wait 100; midilog 0")

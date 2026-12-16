@@ -68,6 +68,7 @@ extern unsigned long _estack;
 extern void restartMCU();
 extern void powerOffGuardFault(void);
 extern void ffFaultRestart(const uint32_t *frame); // PlatformImpl.cpp: mute the audio, record the fault, restart once
+extern void ffFaultBootTake(void); // PlatformImpl.cpp: the boot cause latch of the fault restart rule
 void ffFaultHalt(void);
 
 extern int main (void);
@@ -90,7 +91,7 @@ void ffFaultHalt(void)
 #include DEVHOOK_DEFS(fault_isr) // development hooks (devhooks.h): a console image with REBOOT_ON_FAULT records the fault
 #ifndef DEVHOOK_FAULT_ISR
 // naked: the handler needs the stacked frame (msp or psp by EXC_RETURN bit 2) for the fault record
-void ff_fault_isr(const uint32_t *frame);
+__attribute__((used)) void ff_fault_isr(const uint32_t *frame); // used: only the naked fault_isr asm names it, LTO would drop it
 __attribute__((naked)) void fault_isr(void)
 {
 	__asm volatile (
@@ -102,7 +103,7 @@ __attribute__((naked)) void fault_isr(void)
 	);
 }
 
-void ff_fault_isr(const uint32_t *frame)
+__attribute__((used)) void ff_fault_isr(const uint32_t *frame)
 {
 #if 0
 	uint32_t addr;
@@ -806,6 +807,7 @@ void ResetHandler(void)
 	while (dest < &_edata) *dest++ = *src++;
 	dest = &_sbss;
 	while (dest < &_ebss) *dest++ = 0;
+	ffFaultBootTake(); // PlatformImpl.cpp: did a fault restart begin this boot (review 2.1 finding 8), before any code that can fault
 
 	// default all interrupts to medium priority level
 	for (i=0; i < NVIC_NUM_INTERRUPTS + 16; i++) _VectorsRam[i] = _VectorsFlash[i];

@@ -177,7 +177,7 @@ AUDIO_CORE_RAM void AudioStream::transmit(audio_block_t* block, unsigned char in
     }
 }
 
-#ifdef AUDIO_NULL_IS_SILENCE
+#ifdef AUDIO_FX_MUTE
 __attribute__((noinline)) AUDIO_CORE_FLASH void FxMuteGate::ramp(int16_t* data, int32_t from, int32_t to)
 {
     const int32_t delta = to - from;
@@ -187,6 +187,13 @@ __attribute__((noinline)) AUDIO_CORE_FLASH void FxMuteGate::ramp(int16_t* data, 
         data[i] = (int16_t)((data[i] * g) >> 15);
     }
 }
+
+#ifdef PLATFORM_IMX
+// Tracker+ / Mini: the rare gate paths out of the SRAM_ITC audio functions (fx_mute_gate.h)
+__attribute__((noinline)) AUDIO_CORE_FLASH void FxMuteGate::setMuted(bool muted, AudioStream* self) { setMutedImpl(muted, self); }
+__attribute__((noinline)) AUDIO_CORE_FLASH FxMuteGate::Step FxMuteGate::stepSlow() { return stepImpl(); }
+__attribute__((noinline)) AUDIO_CORE_FLASH void FxMuteGate::sleep(AudioStream* self) { sleepImpl(self); }
+#endif
 
 AUDIO_CORE_FLASH void AudioStream::sleepStream()
 {
@@ -252,15 +259,19 @@ void AudioConnection::connect(void)
     }
     else
     {
-        while (p->next_dest)
+        // Every node of the list is compared, the last one too, and the streams themselves (the old test took the addresses of the two
+        // pointer members, which differ for any two connection objects, so a duplicate was never found: review finding 27)
+        for (;;)
         {
-            if (&p->src == &this->src && &p->dst == &this->dst && p->src_index == this->src_index &&
+            if (p->src == this->src && p->dst == this->dst && p->src_index == this->src_index &&
                 p->dest_index == this->dest_index)
             {
                 // Source and destination already connected through another connection, abort
                 ENABLE_GLOBAL_INTERRUPTS();
                 return;
             }
+            if (!p->next_dest)
+                break;
             p = p->next_dest;
         }
         p->next_dest = this;
@@ -291,6 +302,61 @@ void AudioConnection::connect(void)
 
     isConnected = true;
 
+    ENABLE_GLOBAL_INTERRUPTS();
+}
+
+AudioStream* AudioStream::detachTail(AudioStream* a, AudioStream* b)
+{
+    if (a->next_update != b || b->next_update != NULL)
+        return NULL;
+    for (AudioStream* q = first_update; q; q = q->next_update)
+    {
+        if (q->next_update == a)
+        {
+            q->next_update = NULL;
+            return q;
+        }
+    }
+    return NULL;
+}
+
+void AudioStream::rejoinAfter(AudioStream* prev, AudioStream* a, AudioStream* b)
+{
+    DISABLE_GLOBAL_INTERRUPTS();
+    b->next_update = prev->next_update; // b first: a traversal that is inside update_all sees a whole list at every step
+    a->next_update = b;
+    prev->next_update = a;
+    ENABLE_GLOBAL_INTERRUPTS();
+}
+
+void AudioConnection::retarget(AudioStream* destination, unsigned char destinationInput)
+{
+    if (destinationInput >= destination->num_inputs)
+        return;
+    DISABLE_GLOBAL_INTERRUPTS();
+    if (isConnected)
+    {
+        dst->numConnections--;
+        if (dst->numConnections == 0)
+            dst->active = false;
+        destination->numConnections++;
+        destination->active = true;
+        bool srcFirst = false; // as connect(): is src updated before the new destination?
+        for (AudioStream* q = AudioStream::first_update; q; q = q->next_update)
+        {
+            if (q == src)
+            {
+                srcFirst = true;
+                break;
+            }
+            if (q == destination)
+                break;
+        }
+        if (!srcFirst)
+            destination->hasLaterSource = true;
+    }
+    dst = destination;
+    dest_index = destinationInput;
     ENABLE_GLOBAL_INTERRUPTS();
 }
 
@@ -386,6 +452,28 @@ AUDIO_CORE_RAM void AudioStream::update_all(void)
             // any input blocks that weren't consumed?
         }
     }
+}
+
+AudioStream* AudioStream::detachOne(AudioStream* a)
+{
+    for (AudioStream* q = first_update; q; q = q->next_update)
+    {
+        if (q->next_update == a)
+        {
+            q->next_update = a->next_update;
+            a->next_update = NULL;
+            return q;
+        }
+    }
+    return NULL;
+}
+
+void AudioStream::rejoinOneAfter(AudioStream* prev, AudioStream* a)
+{
+    DISABLE_GLOBAL_INTERRUPTS();
+    a->next_update = prev->next_update; // a first: a traversal that is inside update_all sees a whole list at every step
+    prev->next_update = a;
+    ENABLE_GLOBAL_INTERRUPTS();
 }
 
 void artificial_isr(void) // AudioStream::update_all()

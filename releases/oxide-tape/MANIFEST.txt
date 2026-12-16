@@ -1,0 +1,5 @@
+# OXIDE tape files of the release zip (our own render, CC0 1.0), sha256  bytes  file. Regenerate: python3 -I synth-open/tools/oxide_tape.py build
+954bead0790eb3352413a90247f07d46a5128467577f20a0516d2bab29286d6e  61782  Bell_C4.wav
+352e672e0fdefbe593f4cd9c74c8599f690298353811bf25f98b0118f0dafc21  63548  Pad_C4.wav
+142bdcbe810d9bcd0c9b19505428ec04faba2f444dde374ca9dc992809611451  61782  Pluck_C3.wav
+7b9522507daa66a64173d5e76a12d343317f2e4a2f9ae1ab59686e708e820e7c  52964  Thump_C2.wav

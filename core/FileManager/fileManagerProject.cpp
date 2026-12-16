@@ -1,4 +1,5 @@
 #include "fileManagerDefs.h"
+#include "fileReplace.h"
 #include "ff_hooks.h"
 #include "mtStructs.h"
 
@@ -11,6 +12,7 @@
 #include "log.h"
 
 #if FILEMANAGER_HANDLE_SYNTH == 1
+#include "synth_engineset.h"
 #include "Synth.h"
 #endif
 
@@ -46,10 +48,13 @@ void cFileManager::saveProjectFileToWorkspace()
     if (writeProjectFileToFileStruct(&mtProject, &fileManagerProjectBuffer))
     {
 
-        uint8_t saveStatus = fileTransfer.saveMemoryToFile(
-          (uint8_t*)&fileManagerProjectBuffer, cProjectFileNameInWorkspace, sizeof(strProjectFile));
+        // through <file>.tmp and a rename (fileReplace.h, as the pattern files): stock removed project.mt and wrote it again, so a power cut
+        // or a card error in the write left the Workspace without its project
+        const char* const tmp = filereplace::tmpOf(cProjectFileNameInWorkspace);
+        uint8_t saveStatus = tmp ? fileTransfer.saveMemoryToFile((uint8_t*)&fileManagerProjectBuffer, tmp, sizeof(strProjectFile))
+                                 : uint8_t(fileTransferError);
 
-        if (saveStatus == fileTransferEnd)
+        if (saveStatus == fileTransferEnd && filereplace::commitOn(fileSystem, tmp, cProjectFileNameInWorkspace))
         {
             clearProjectChangedFlag();
             return;
@@ -158,6 +163,20 @@ bool cFileManager::loadProjectFileFormFileStruct(strMtProject* project, strProje
         projectPatchfromProjectFile[PATCH_SIZE - PROJECT_NAME_SIZE - 1] = 0;
     }
 
+    // The audio interrupt runs the sequencer on these values from the moment they are
+    // copied, before loadProjectValues() checks the project, and a tempo that is not a
+    // positive number keeps it in its tick loop for ever. Patterns are numbered from 1;
+    // pattern 0 becomes index 255 of the 255-entry pattern bitmasks.
+    strMtValues& fileValues = pFile->projectDataAndHeader.project.values;
+    if (!(fileValues.globalTempo > 0.0f && fileValues.globalTempo <= 1000.0f))
+    {
+        fileValues.globalTempo = DEFAULT_TEMPO;
+    }
+    if (fileValues.actualPattern < PATTERN_INDEX_MIN)
+    {
+        fileValues.actualPattern = PATTERN_INDEX_MIN;
+    }
+
     ffHookProjectStamp(storedCRC, projectFileSize); // project.mtff compares it with the stamp it was written with
     memcpy(&project->song, &pFile->projectDataAndHeader.project.song, sizeof(strSong));
     memcpy(&project->values, &pFile->projectDataAndHeader.project.values, sizeof(strMtValues));
@@ -170,6 +189,15 @@ bool cFileManager::writeProjectFileToFileStruct(strMtProject* project, strProjec
 {
     memcpy(&pFile->projectDataAndHeader.project.song, &project->song, sizeof(strSong));
     memcpy(&pFile->projectDataAndHeader.project.values, &project->values, sizeof(strMtValues));
+#ifdef PLATFORM_IMX
+    // Engine switch (synth_engineset.h): the file carries the stock engine number of a part that plays one of our open engines, project.mtff
+    // (eng.ours) says which. The original and older firmware open the project with the engines they have built in, which are these
+    for (int part = 0; part < kSynthInstrumentsCount; part++)
+    {
+        SynthPartSettings& ps = pFile->projectDataAndHeader.project.values.synthPart[part];
+        ps.synthType = engineset::toStock(ps.synthType);
+    }
+#endif
     strcpy(pFile->projectDataAndHeader.project.projectName, currentProjectName);
     // The path of the open project can be longer than its field in the project file.
     strncpy(pFile->projectDataAndHeader.project.projectPath,
@@ -431,7 +459,7 @@ void cFileManager::getCurrentProjectPathWithName(char* path, int maxLen)
     }
 }
 
-// noinline on the functions with a 500 B or larger frame: with FW_LTO=ui the optimiser inlined them into callers that then kept the frame
+// noinline on the functions with a 500 B or larger frame: with UI only LTO the optimiser inlined them into callers that then kept the frame
 // while they called the next big one (ProjectSave::saveProjectInit 296 B -> 568 B, main loop +312 B at the stack-margin gate)
 __attribute__((noinline)) bool cFileManager::createCurrentProjectFolderTree()
 {
@@ -580,6 +608,9 @@ bool cFileManager::getProjectRecentList(char** list, int& listLen)
 
 bool cFileManager::readProjectRecentList()
 {
+    // R2-26: the list is __NOINIT SDRAM. Nothing of a previous read or a cold boot is kept: a card without the file, or a short file,
+    // leaves empty entries (an add after it writes no garbage to the card)
+    memset(&externalRamRecentProjectsList, 0, sizeof(externalRamRecentProjectsList));
     if (!fileSystem->exists(cProjectsRecentFilePath))
     {
         return false;
@@ -681,7 +712,7 @@ __attribute__((noinline)) bool cFileManager::openRecentProject(int indexOnRecent
     volatile int pathSize = sizeof(projectFilePath);
     snprintf(projectFilePath, pathSize, "%s/%s", projectFullPath, cProjectFileName);
 
-    if (!fileSystem->exists(projectFilePath))
+    if (!filereplace::recoverOn(fileSystem, projectFilePath))
     {
         return false;
     }

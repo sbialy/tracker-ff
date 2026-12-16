@@ -698,7 +698,8 @@ void cProjectEditor::showExportWindow()
     display.setControlText2(label[4], "As .it");
     display.setControlText(label[5], "Export");
     display.setControlText2(label[5], "Samples");
-    display.setControlText(label[6], "");
+    display.setControlText(label[6], "Render");
+    display.setControlText2(label[6], "Options");
     display.setControlText(label[7], "Back");
 
     for (uint8_t i = 0; i < 8; i++)
@@ -710,7 +711,6 @@ void cProjectEditor::showExportWindow()
         display.refreshControl(label[i]);
     }
 
-    display.setControlValue(label[6], 0);
     display.setControlValue(label[7], 0);
 
     display.setControlValue(bgLabel, 255);
@@ -720,6 +720,44 @@ void cProjectEditor::showExportWindow()
 
     hideProjectCover();
 
+    mtPopups.hideInfoPopup();
+    display.synchronizeRefresh();
+}
+
+// File > Export > Render Options: the song repeat count (the tail of each pass runs on into the next, one file) and a bypass of the Delay, the Reverb and the ModFX
+// in the render (their return into the master and their stems are silent, no ModFX send). Kept until the unit is switched off
+void cProjectEditor::showExportOptions()
+{
+    static char rep[8];
+    snprintf(rep, sizeof(rep), "x%d", exporter.repeatCount);
+    titleBar->setTitle("File - Export Options");
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        display.setControlText(label[i], "");
+        display.setControlText2(label[i], "");
+    }
+    display.setControlText(label[0], "Repeat");
+    display.setControlText2(label[0], rep);
+    display.setControlText(label[1], "Delay");
+    display.setControlText2(label[1], (exporter.bypassMask & mtAudioExport::kBypassDelay) ? "Bypass" : "On");
+    display.setControlText(label[2], "Reverb");
+    display.setControlText2(label[2], (exporter.bypassMask & mtAudioExport::kBypassReverb) ? "Bypass" : "On");
+    display.setControlText(label[3], "ModFX");
+    display.setControlText2(label[3], (exporter.bypassMask & mtAudioExport::kBypassModFx) ? "Bypass" : "On");
+    display.setControlText(label[7], "Back");
+
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        display.setControlStyle(label[i],
+                                controlStyleCenterX | controlStyleCenterY | controlStyleFont3 |
+                                  controlStyleShow);
+        display.setControlValue(label[i], i < 4 ? 1 : 0);
+        display.refreshControl(label[i]);
+    }
+    display.setControlValue(bgLabel, 255);
+    display.refreshControl(bgLabel);
+    display.setControlHide(frameControl);
+    hideProjectCover();
     mtPopups.hideInfoPopup();
     display.synchronizeRefresh();
 }

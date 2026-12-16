@@ -29,6 +29,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$BUILD"
 [ -n "${UI_SHOT_BIN:-}" ] || make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" "${BRIDGE_ARGS[@]}" OUT="$BUILD" >"$BUILD.make.log" 2>&1 || { tail -30 "$BUILD.make.log"; exit 2; }
 [ -x "$BIN" ] || { echo "microtune_chip_sim.sh: no bridge ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 [ -n "$EVID" ] && mkdir -p "$EVID"
 fails=0; checks=0
 check() { checks=$((checks+1)); if [ "$2" = ok ]; then printf 'ok    %s\n' "$1"; else fails=$((fails+1)); printf 'FAIL  %s\n      %s\n' "$1" "$2"; fi; }
@@ -43,7 +44,7 @@ ed() {
     [ "$d" -ne 0 ] && t="$t enc $d;"
     echo "$t tap F8; wait 200;"
 }
-UITUNE="tap File; wait 800; tap F7; wait 800; tap Down 20; tap Up; tap F8; wait 300; $(ed 0 1) $(ed 4 7) $(ed 9 3) $(ed 10 -62) $(ed 11 -56) tap F7; wait 300; tap F7; wait 800;"
+UITUNE="tap File; wait 800; tap F7; wait 800; tap Down 30; tap Up 1; tap F8; wait 300; $(ed 0 1) $(ed 4 7) $(ed 9 3) $(ed 10 -62) $(ed 11 -56) tap F7; wait 300; tap F7; wait 800;"
 
 stage() { local sd="$1"; rm -rf "$sd"; mkdir -p "$sd/Plugins/Master" "$sd/Plugins/Synth"; cp "$plg/chip.plg" "$sd/Plugins/Synth/"; [ -f "$plg/chip.plgi" ] && cp "$plg/chip.plgi" "$sd/Plugins/Synth/"; }
 # CHIP is picked the way a player does it: the Synth screen of part 1 (WTFM), Down onto PERC, Down onto CHIP, the 1 s rest installs the plugin

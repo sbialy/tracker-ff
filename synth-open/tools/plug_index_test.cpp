@@ -182,6 +182,20 @@ int main(int argc, char** argv)
         snprintf(what, sizeof(what), "%s: header (uid %08x v %u, image %u, rw %u, bss %u, rebase %u)", kPlugs[i], h.uid,
                  h.version, h.image_size, h.rw_offset, h.bss_size, h.rebase_count);
         check(checkHeader(h, PLUG_KIND_MASTER_INSERT) == kOk, what);
+        if (i == 0)
+        {
+            // the host level (hostlvl3-210): 3 since 2.1.0, a plugin with min_host up to it passes the scan, one above is refused (kAbi). The same
+            // checkHeader is the scan of the MK66 build, the Tracker+ and the Mini (plug_index.h is shared), so one test covers all three.
+            check(PLUG_HOST_LEVEL == 3, "PLUG_HOST_LEVEL is 3 (2.1.0), the level that an engine needing the 2.1.0 host names in min_host");
+            plug_file_header lv = h;
+            for (uint32_t mh = 0; mh <= PLUG_HOST_LEVEL + 1; mh++)
+            {
+                lv.min_host = mh;
+                snprintf(what, sizeof(what), "min_host %u against host level %u: %s", unsigned(mh), unsigned(PLUG_HOST_LEVEL),
+                         mh <= PLUG_HOST_LEVEL ? "accepted" : "refused (kAbi)");
+                check(checkHeader(lv, PLUG_KIND_MASTER_INSERT) == (mh <= PLUG_HOST_LEVEL ? kOk : kAbi), what);
+            }
+        }
         snprintf(what, sizeof(what), "%s: file size = header + image + rebase table", kPlugs[i]);
         check(b.size() == size_t(h.header_size) + h.image_size + 4u * h.rebase_count, what);
         snprintf(what, sizeof(what), "%s: crc32 of everything after the 64 byte header", kPlugs[i]);
@@ -640,6 +654,45 @@ int main(int argc, char** argv)
     check(isPlugName("a.plg") && isPlugName("A.PLG") && isPlugName("x.Plg"), "filter takes .plg in any case");
     check(!isPlugName("._dirt.plg") && !isPlugName(".plg") && !isPlugName("dirt.plgx") && !isPlugName("dirt.txt"),
           "filter refuses AppleDouble twins and other names");
+
+    // ---- a Polyend CE .psyn on the card (round poly-psyn-host-210): Tracker+ and Mini load them from /System/Synths (PsynSynthVoice),
+    // the original Tracker cannot run their FPv5 code and must never open one. The scan lists *.plg only, so a .psyn in /Plugins/Synth or
+    // /Plugins/Master is not even read, and a .psyn renamed to .plg fails checkHeader on its magic ("PSYN" is not PLUG_MAGIC) for either kind.
+    {
+        std::string psyn(4096, '\0');
+        const uint32_t magic = 0x4E595350u;   // PSYN_MAGIC of core/synth/psyn/psyn_plugin.h
+        const uint16_t api = 1;
+        memcpy(&psyn[0], &magic, 4);
+        memcpy(&psyn[4], &api, 2);
+        for (size_t i = 128; i < psyn.size(); i++) psyn[i] = char(i * 131u + 7u);   // stand-in code bytes, never a real engine
+        check(!isPlugName("OXIDE.psyn") && !isPlugName("oxide.PSYN") && !isPlugName("a.plg.psyn"), "filter never lists a .psyn");
+        plug_file_header ph;
+        memcpy(&ph, psyn.data(), sizeof(ph));
+        check(checkHeader(ph, PLUG_KIND_SYNTH) != kOk && checkHeader(ph, PLUG_KIND_MASTER_INSERT) != kOk,
+              "a .psyn header fails checkHeader as a synth engine and as a master insert");
+        static IndexEntry px[kIndexMax];
+        static char pnames[kScanMax * 40];
+        static char* plist[kScanMax];
+        for (const char* dir : {"Synth", "Master"})
+        {
+            CardFs pc;
+            pc.folder("", "Plugins");
+            pc.folder("Plugins", dir);
+            pc.folder("", "System");
+            pc.folder("System", "Synths");
+            const std::string d = std::string("Plugins/") + dir;
+            pc.file(d, "OXIDE.psyn", psyn);
+            pc.file(d, "OXIDE.plg", psyn);   // renamed by hand
+            pc.file("System/Synths", "OXIDE.psyn", psyn);
+            ScanStats ps;
+            const uint32_t kind = dir[0] == 'S' ? PLUG_KIND_SYNTH : PLUG_KIND_MASTER_INSERT;
+            const int got = scanIndex(pc, ("/" + d).c_str(), px, kIndexMax, pnames, plist, ps, kind);
+            char what[160];
+            snprintf(what, sizeof(what), "/%s with OXIDE.psyn and a .psyn renamed OXIDE.plg: listed %d (the .plg), rejected %d, kept %d",
+                     d.c_str(), ps.listed, ps.rejected, got);
+            check(got == 0 && ps.listed == 1 && ps.rejected == 1 && strcmp(ps.reject[0].file, "OXIDE.plg") == 0, what);
+        }
+    }
 
     printf("%s\n", g_fail ? "FAILED" : "all passed");
     return g_fail ? 1 : 0;

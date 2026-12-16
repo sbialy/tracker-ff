@@ -137,17 +137,17 @@ expect "seed.take 300 (out of range) in a file reads as Off" "seed 0" "$out"
 # 9. the Project Settings page (File, F7): Random seed (a list: Off, 1..255, Apply) and Reroll seed (Enter), as a user presses them. The
 #    encoder moves the list 3 steps a call at most (fConfigEdit.cpp), so the long way back to Off takes 90 calls
 sd="$WORK/ui"
-out=$(ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tap File; wait 800; tap F7; wait 800; tap Down 3; wait 300; $(shot seed-row); tap F8; wait 300; $(shot seed-list); enc 3; enc 2; wait 200; tap F8; wait 300; seed; $(shot seed-set); tap Down; wait 200; tap F8; wait 300; seed; $(shot seed-reroll); tap Up; tap F8; wait 300; $(for i in $(seq 1 90); do echo -n "enc -3; "; done) wait 200; tap F8; wait 300; seed" 2>"$WORK/ui.err" | grep '^seed ')
+out=$(ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tap File; wait 800; tap F7; wait 800; tap Down 10; wait 300; $(shot seed-row); tap F8; wait 300; $(shot seed-list); enc 3; enc 2; wait 200; tap F8; wait 300; seed; $(shot seed-set); tap Down; wait 200; tap F8; wait 300; seed; $(shot seed-reroll); tap Up; tap F8; wait 300; $(for i in $(seq 1 90); do echo -n "enc -3; "; done) wait 200; tap F8; wait 300; seed" 2>"$WORK/ui.err" | grep '^seed ')
 expect "page: Random seed list, 5 steps down from Off, Apply: seed 5" "seed 5" "$(sed -n 1p <<<"$out")"
 r1=$(sed -n 2p <<<"$out" | cut -d' ' -f2)
 expect "page: Reroll seed (Enter) gives another seed 1..255" "yes" "$([ -n "$r1" ] && [ "$r1" -ge 1 ] && [ "$r1" -le 255 ] && [ "$r1" != 5 ] && echo yes || echo "no ($r1)")"
 expect "page: Random seed list, all the way up, Off, Apply: seed 0" "seed 0" "$(sed -n 3p <<<"$out")"
 # the row marks the project changed: the sidecar follows without any other edit
 sd="$WORK/ui2"
-ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tap File; wait 800; tap F7; wait 800; tap Down 3; tap F8; wait 300; enc 3; enc 3; enc 3; wait 200; tap F8; wait 12000" >/dev/null 2>&1
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tap File; wait 800; tap F7; wait 800; tap Down 10; tap F8; wait 300; enc 3; enc 3; enc 3; wait 200; tap F8; wait 12000" >/dev/null 2>&1
 expect "page: a seed set on the page is written to project.mtff by the Workspace save" "seed.take 9" "$(grep '^seed' "$sd/Workspace/project.mtff" 2>/dev/null)"
 sd="$WORK/ui3"
-ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tap File; wait 800; tap F7; wait 800; tap Down 4; tap F8; wait 12000" >/dev/null 2>&1
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tap File; wait 800; tap F7; wait 800; tap Down 11; tap F8; wait 12000" >/dev/null 2>&1
 expect "page: Reroll seed on the page is written to project.mtff by the Workspace save" "yes" "$(grep -q '^seed.take [0-9]' "$sd/Workspace/project.mtff" 2>/dev/null && echo yes || echo no)"
 
 # 10. the sanitizer build reports (SAN=...): nothing besides the stock one

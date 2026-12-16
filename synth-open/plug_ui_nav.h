@@ -74,7 +74,8 @@ inline void slotLabel(Shown st, const char* name, char* out)
 }
 
 // The Master button repeat-press cycle (cMasterParams::switchScreen). Stock walks Master values -> Track Mixer -> Global
-// Mixer -> Master values. With the plugin host Inserts is the last stop, shown only when there is something to show.
+// Mixer -> Master values. With the plugin host the Track Settings overview (track_ui.cpp) follows Global Mixer, and Inserts is
+// the last stop, shown only when there is something to show.
 // The values stop includes the Reverb, Delay, Limiter and EQ sub-screens (a press leaves them for the mixer), the Inserts
 // page counts as a Master values screen too (it is entered from there).
 enum class Stop
@@ -82,6 +83,7 @@ enum class Stop
     kValues,
     kMixer,
     kGlobalMixer,
+    kTracks,
     kInserts,
 };
 
@@ -99,7 +101,8 @@ constexpr Stop nextStop(Stop cur, bool inserts)
     {
         case Stop::kValues: return Stop::kMixer;
         case Stop::kMixer: return Stop::kGlobalMixer;
-        case Stop::kGlobalMixer: return inserts ? Stop::kInserts : Stop::kValues;
+        case Stop::kGlobalMixer: return Stop::kTracks;
+        case Stop::kTracks: return inserts ? Stop::kInserts : Stop::kValues;
         case Stop::kInserts: return Stop::kValues;
     }
     return Stop::kValues;
@@ -108,7 +111,7 @@ constexpr Stop nextStop(Stop cur, bool inserts)
 // Pages in the cycle, for the "n/N" in the Master screen titles
 constexpr int cyclePages(bool inserts)
 {
-    return inserts ? 4 : 3;
+    return inserts ? 5 : 4;
 }
 
 enum Arrow

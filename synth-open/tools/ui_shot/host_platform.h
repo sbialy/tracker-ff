@@ -91,7 +91,10 @@ void cardAccess(const char* op, const std::string& path);
 bool cardOpen(const std::string& path);               // false: injected open failure
 void cardClose(const std::string& path);
 long cardRead(const std::string& path, long pos, long n);   // bytes the read may return, -1: injected error
+long cardWrite(const std::string& path, long pos, long n);   // bytes the write may store (a full card: fewer than n, 0 when nothing fits)
 bool cardDirItem(const std::string& dir, int index, const char* name, bool& hidden);   // false: injected end of the walk
+void setCardFaults(const char* rules);               // ui_shot cardfaults: replace the SIM_CARD_FAULTS rules
+bool cardList(const std::string& dir);                 // false: injected instrument list error (kListError)
 bool audioViolated();
 void syncSystick();
 #ifdef FEATURE_USB_MSC

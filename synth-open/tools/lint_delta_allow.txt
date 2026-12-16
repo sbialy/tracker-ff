@@ -22,3 +22,14 @@ synth-open/plug_synth.cpp	cppcheck:uninitvar	logoPrefetch(s_logo, ks, m, [](int 
 # mtSequencer_chord.cpp chordSlot: prefer is -1 or the FX slot under the pad cursor, and chordCapturePad refuses fxIndex > 1 first, so st.fx[prefer] stays inside the two slots
 core/FileManager/fileManagerInstrument.cpp	-Wconversion	setInstrumentStructChanged(idx);
 core/source/mtSequencer_chord.cpp	cppcheck:arrayIndexOutOfBoundsCond	if (prefer >= 0 && st.fx[prefer].type == 0)
+# 2026-12-14, Track Settings grid (track_ui.cpp fillRow): cppcheck reads the r < kSampleTracks branches as a way to index the 16 row arrays at 16. r comes from the loop 0..15 or s_row, which the Up and Down keys keep modulo 16 and the Pattern cursor seed keeps below 16
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	snprintf(g.name[r], sizeof(g.name[r]), "%.8s", mtProject.values.midiTrackNames[r - kSampleTracks][0] ? mtProject.values.midiTrackNames[r - kSampleTracks] : "MIDI");
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	if (r >= kSampleTracks && !mtProject.values.midiTrackNames[r - kSampleTracks][0]) snprintf(g.name[r], sizeof(g.name[r]), "MIDI %d", r - kSampleTracks + 1);
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	put(g.cell[r][0], sizeof(g.cell[r][0]), "n/a");
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	g.tint[r][0] = kTgDim;
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	put(g.cell[r][5], sizeof(g.cell[r][5]), "n/a");
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	g.tint[r][5] = kTgDim;
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	put(g.cell[r][6], sizeof(g.cell[r][6]), "n/a");
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	put(g.cell[r][7], sizeof(g.cell[r][7]), "n/a");
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	g.tint[r][6] = g.tint[r][7] = kTgDim;
+synth-open/track_ui.cpp	cppcheck:arrayIndexOutOfBoundsCond	g.tint[r][6] = g.tint[r][7] = kTgDim;

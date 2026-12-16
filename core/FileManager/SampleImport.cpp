@@ -5,6 +5,7 @@
 #include "fileManager.h"
 #include "fileManagerDefs.h"
 #include "fileTransfer.h"
+#include "instrMods.h"
 #include "mtAudioEngine.h"
 
 #include "log.h"
@@ -396,6 +397,7 @@ __attribute__((noinline)) void SampleImport::loadImportingSamplesData(FileManage
                                                             instrumentFileSize,
                                                             sampleImportData[instrIdx].fileOffset))
             {
+                instrmods::clearSlot(instrmods::store(), instrIdx);   // a .pti cannot carry the tracking row, the slot starts clean
                 newFileManager.removeWavExtensionFromName(
                   mtProject.instrument[instrIdx].sample.file_name);
                 mtProject.instrument[instrIdx].isActive = 1;

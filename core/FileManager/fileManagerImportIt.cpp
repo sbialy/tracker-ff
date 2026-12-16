@@ -287,13 +287,15 @@ uint32_t cFileManager::getPatternOffset(uint8_t index)
 uint32_t cFileManager::getFileVariable(uint32_t subFileOffset, uint32_t offset, uint8_t varSize)
 {
 
-    uint8_t byteBuffer[varSize];
+    if (varSize == 0 || varSize > 4)
+        return 0;
+    uint8_t byteBuffer[4] = {};
 
     uint32_t fileOffset = subFileOffset + offset;
 
     uint8_t loadStatus = fileTransfer.loadFileToMemory(impFileData.path,
                                                        byteBuffer,
-                                                       sizeof(varSize),
+                                                       varSize, // the bytes of the variable, not the size of the parameter (review finding R2-36)
                                                        fileOffset,     // fileOffset
                                                        fileWholeOnce); // fileDivIntoParts
 

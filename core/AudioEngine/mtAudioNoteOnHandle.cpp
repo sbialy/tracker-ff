@@ -3,6 +3,7 @@
 #include "mtSequencer.h"
 #include "polyassert.h"
 #include "tapeFx.h"
+#include "instrMods.h"
 
 using namespace mtAudioEngineConstans;
 
@@ -42,6 +43,7 @@ uint8_t playerEngine ::noteOn(uint8_t instr_idx, int8_t note, int8_t _velocity)
     currentInstrument_idx = instr_idx;
     currentNote = note;
     stepVelocity = _velocity;
+    noteOnTracking(instr_idx, note, _velocity);
 
     handleInitNoteOnAllEnvelopes(); // kill + init
 
@@ -61,8 +63,7 @@ uint8_t playerEngine ::noteOn(uint8_t instr_idx, int8_t note, int8_t _velocity)
     if (isTrackDisplayed)
         onEndDisplay = true;
 
-    bool isAmpRandom = (mtProject.instrument[instr_idx].envelope[envAmp].loop == 1) &&
-                       (mtProject.instrument[instr_idx].lfo[envAmp].shape == lfoShapeRandom);
+    bool isAmpRandom = ampLfoIsRandom(instr_idx);
     const uint32_t ampPairSeed = (isAmpRandom && pairFollower != nullptr) ? (timer->micros() | 1u) : 0u; // one seed for L and R of a linked pair
     for (int channel = 0; channel < (int)playMemPtr.size(); channel++)
     {
@@ -78,6 +79,7 @@ uint8_t playerEngine ::noteOn(uint8_t instr_idx, int8_t note, int8_t _velocity)
             bool isRandom = (mtProject.instrument[instr_idx].envelope[i].loop == 1) &&
                             (mtProject.instrument[instr_idx].lfo[i].shape == lfoShapeRandom);
             envelopePtr[i]->setIsRandom(isRandom);
+            envelopePtr[i]->setLfoVariant(instrmods::var(instrmods::store(), instr_idx, i));
             envelopePtr[i]->setWavetableParams(
               mtProject.instrument[instr_idx].lfo[i].shape,
               mtProject.instrument[instr_idx].lfo[i].wtBend,
@@ -117,6 +119,7 @@ AUDIO_CORE_RAM uint8_t playerEngine ::noteOn(uint8_t instr_idx,
     currentInstrument_idx = instr_idx;
     currentNote = note;
     stepVelocity = velocity;
+    noteOnTracking(instr_idx, note, velocity);
 
     handleInitFxNoteOnAllEnvelopes();
 
@@ -157,33 +160,6 @@ AUDIO_CORE_RAM uint8_t playerEngine ::noteOn(uint8_t instr_idx,
         changeTunePerformanceMode(performanceMod.tune);
     }
     //******** seqFx
-    if (velocity >= 0)
-    {
-        if (isFxVelocity(fx1_id))
-        {
-            fx1_id = Sequencer::strFxConsts::FX_TYPE_VOLUME;
-            fx1_val = velocity;
-        }
-
-        if (isFxVelocity(fx2_id))
-        {
-            fx2_id = Sequencer::strFxConsts::FX_TYPE_VOLUME;
-            fx2_val = velocity;
-        }
-
-        if (isFxVelocity(fx3_id))
-        {
-            fx3_id = Sequencer::strFxConsts::FX_TYPE_VOLUME;
-            fx3_val = velocity;
-        }
-
-        if (isFxVelocity(fx4_id))
-        {
-            fx4_id = Sequencer::strFxConsts::FX_TYPE_VOLUME;
-            fx4_val = velocity;
-        }
-    }
-
     // the least significant first. Ranks 2 and 3 are left alone (not even an end of the last FX) while no FX ever sat there
     if (fx4_id | lastSeqFx[3])
         seqFx(fx4_id, fx4_val, 3);
@@ -260,8 +236,7 @@ AUDIO_CORE_RAM uint8_t playerEngine ::noteOn(uint8_t instr_idx,
         }
     }
 
-    bool isAmpRandom = (mtProject.instrument[instr_idx].envelope[envAmp].loop == 1) &&
-                       (mtProject.instrument[instr_idx].lfo[envAmp].shape == lfoShapeRandom);
+    bool isAmpRandom = ampLfoIsRandom(instr_idx);
 
     const uint32_t ampPairSeed = (isAmpRandom && pairFollower != nullptr) ? (timer->micros() | 1u) : 0u; // one seed for L and R of a linked pair
 
@@ -280,6 +255,7 @@ AUDIO_CORE_RAM uint8_t playerEngine ::noteOn(uint8_t instr_idx,
             bool isRandom = (mtProject.instrument[instr_idx].envelope[i].loop == 1) &&
                             (mtProject.instrument[instr_idx].lfo[i].shape == lfoShapeRandom);
             envelopePtr[i]->setIsRandom(isRandom);
+            envelopePtr[i]->setLfoVariant(instrmods::var(instrmods::store(), instr_idx, i));
             if (i != envCutoff ||
                 (!trackControlParameter[(int)controlType::sequencerMode][(int)parameterList::filterAttack] &&
                  !trackControlParameter[(int)controlType::sequencerMode2][(int)parameterList::filterAttack]))
@@ -499,6 +475,20 @@ AUDIO_CORE_RAM void playerEngine::handleInitNoteOnAllEnvelopes()
     handleInitNoteOnEnvelope(envFinetune);
 }
 
+// instrMods.h: the note and velocity tracking of a sample instrument, once per note. The refresh handlers add trackMod to the envelope
+// modulation of cutoff, pan, position and finetune, so an instrument without amounts sets no bit and plays exactly as before
+AUDIO_CORE_RAM void playerEngine::noteOnTracking(uint8_t instr_idx, int8_t note, int8_t volume)
+{
+    // the step volume is a percent (0..100, -1 = none), instrMods.h tracks on the velocity scale (0..127, -1 = full): a full step is full
+    const int8_t velocity = volume < 0 ? volume : (int8_t)(((volume > 100 ? 100 : volume) * 127 + 50) / 100);
+    const instrmods::Offsets o = instrmods::track(instrmods::store(), instr_idx, note, velocity);
+    const bool was = (trackMod[0] != 0.0f) | (trackMod[1] != 0.0f) | (trackMod[2] != 0.0f) | (trackMod[3] != 0.0f);
+    for (int k = 0; k < instrmods::kDest; k++) trackMod[k] = o.d[k];
+    if (o.any || was)
+        setRefreshBit(CUTOFF_MASK | PANNING_MASK | FINETUNE_MASK | WT_POS_SEND_MASK | GRANULAR_POS_SEND_MASK);
+    freeNoteOn(instr_idx, note, velocity);   // G10 free slots (cold): an instrument with none and no earlier one returns at once
+}
+
 AUDIO_CORE_RAM void playerEngine::handleNoteOnFilter()
 {
     if (mtProject.instrument[currentInstrument_idx].filterEnable)
@@ -524,6 +514,7 @@ AUDIO_CORE_RAM void playerEngine::handleNoteOnFilter()
     {
         filterPtr[channel]->setOverdriveAmount(
           mtProject.instrument[currentInstrument_idx].overdrive);
+        filterPtr[channel]->setDriveMode(instrmods::drive(instrmods::store(), currentInstrument_idx));
     }
 }
 
@@ -586,6 +577,11 @@ AUDIO_CORE_RAM void playerEngine::handleNoteOnDelaySend()
     {
         preDelayMixer->gain(nChannel, 0.0f);
         preDelayMixer->gain(nChannel, 0.0f);
+#ifdef PLATFORM_IMX
+        static constexpr int kInputsChannels = 2;
+        preDelayMixer->gain(nChannel + audioEngine::kVoices + kInputsChannels, 0.0f);
+        preDelayMixer->gain(nChannel + audioEngine::kVoices + kInputsChannels, 0.0f);
+#endif
     }
     setRefreshBit(DELAY_SEND_MASK);
 }
@@ -597,6 +593,11 @@ AUDIO_CORE_RAM void playerEngine::handleNoteOnReverbSend()
     {
         prePolyverbMixer->gain(nChannel, 0.0f);
         prePolyverbMixer->gain(nChannel, 0.0f);
+#ifdef PLATFORM_IMX
+        static constexpr int kInputsChannels = 2;
+        prePolyverbMixer->gain(nChannel + audioEngine::kVoices + kInputsChannels, 0.0f);
+        prePolyverbMixer->gain(nChannel + audioEngine::kVoices + kInputsChannels, 0.0f);
+#endif
     }
 
     setRefreshBit(REVERB_SEND_MASK);

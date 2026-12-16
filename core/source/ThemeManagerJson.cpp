@@ -1,6 +1,6 @@
 // The custom theme JSON parser (/Themes/*.json into a Theme): ThemeManager::parseColor, ThemeManager::parseThemeJson and their key tables. Split
 // out of ThemeManager.cpp so the release image (FEATURE_THEME_MODULE, original Tracker) can leave it to the theme tenant of the card module
-// /Plugins/Ext/extras.plg (synth-open/modit/extras.ld): the image keeps the theme list and the file read, applyTheme reaches the parser through
+// /Plugins/Ext/extras-abi<major>.plg (synth-open/modit/extras.ld): the image keeps the theme list and the file read, applyTheme reaches the parser through
 // ext_hooks.theme. Every other build (Tracker+ and Mini, the stock image, the plain sims) links it into the image as before.
 #include <stdio.h>
 #include <string.h>

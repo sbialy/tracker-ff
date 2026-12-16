@@ -7,9 +7,15 @@
 # A features build (Config > Features, restartmode prints " cfg ") has one more row on the Config screen: its config.png is
 # compared with goldens/features/ext-config{,-develop}.png instead of the plain build (UPDATE=1 writes them).
 set -uo pipefail
+# the unlimited host heap: the develop mode Config shows "free heap", and the goldens below were recorded with the host stub (40000 B). The
+# device heap model (the default of the original's sim since 10862559) reads a build dependent number there
+export UISHOT_HEAP=host
 P=$1; X=$2; O=$3; MOD=${4:-}; mkdir -p "$O"; rc=0
 G=$(cd "$(dirname "$0")" && pwd)/goldens/features
 rm -rf "$O/probe"; FEAT=0; "$X" "$O/probe" "restartmode" 2>&1 | grep -q " cfg " && FEAT=1
+# Capture is on by default on every card and image of the 2.0.0 release (Config > Features, no /.develop gate), so the hooks flavour boots with it
+# on: button 3 reads "Capture" where a plain ui_shot (no feature table, Capture off) reads "Fill". The hooks runs switch it off with the sim command
+# so the screens compare the hooks and nothing else (the Capture feature itself is covered by features.sh and capture_sim.sh)
 SCRIPT='wait 500;shot S/pattern.png;tap Config;wait 800;shot S/config.png;tap Master;wait 800;shot S/master.png;tap Pattern;wait 500;pad 2;wait 1000;shot S/pad.png'
 run() {  # name binary develop(0|1) module(0|1) marker(0|1)
   local d=$O/$1; rm -rf "$d"; mkdir -p "$d/sd" "$d/shots"
@@ -17,7 +23,8 @@ run() {  # name binary develop(0|1) module(0|1) marker(0|1)
   if [ "$4" = 1 ] || [ "$5" = 1 ]; then mkdir -p "$d/sd/Plugins/Ext"; fi
   [ "$4" = 1 ] && cp "$MOD" "$d/sd/Plugins/Ext/module.plg"
   [ "$5" = 1 ] && echo ext > "$d/sd/Plugins/Ext/.loading"
-  timeout 300 "$2" "$d/sd" "${SCRIPT//S\//$d/shots/}" > "$d/log.txt" 2>&1; echo "exit $?" >> "$d/log.txt"
+  local script=${SCRIPT//S\//$d/shots/}; [ "$2" = "$X" ] && script="capture 0;$script"
+  timeout 300 "$2" "$d/sd" "$script" > "$d/log.txt" 2>&1; echo "exit $?" >> "$d/log.txt"
 }
 same() {  # case reference
   local bad=0 ref

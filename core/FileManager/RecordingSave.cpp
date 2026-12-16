@@ -100,9 +100,10 @@ bool RecordingSave::updateSave()
         uint32_t blockSize =
           blockLength * sizeof(int16_t) * sdCardFileSaveContext.soundAddress.size();
 
+        int32_t written = -1;
         if (sdCardFileSaveContext.soundAddress.size() == 1)
         {
-            fileSystem->writeFile(
+            written = fileSystem->writeFile(
               &sdCardFileSaveContext.soundAddress[0][sdCardFileSaveContext.savedSoundData],
               blockSize,
               sdCardFileSaveContext.file);
@@ -141,7 +142,7 @@ bool RecordingSave::updateSave()
                 *destAddress++ = sourceRight[idx];
             }
 
-            fileSystem->writeFile(interleavedBuffer, blockSize, sdCardFileSaveContext.file);
+            written = fileSystem->writeFile(interleavedBuffer, blockSize, sdCardFileSaveContext.file);
 
 #if defined(PLATFORM_IMX)
             if (!lease.get())
@@ -151,6 +152,15 @@ bool RecordingSave::updateSave()
 #else
             delete[] interleavedBuffer;
 #endif
+        }
+
+        if (written != int32_t(blockSize))
+        {
+            // a full card or a failed write: close the file (the wav is cut short) and fail the save, so the notice shows
+            fileSystem->closeFile(sdCardFileSaveContext.file, false);
+            sdCardFileSaveContext.isActive = false;
+            stopOperationWithError(fmSaveRecordedError);
+            return true;
         }
 
         sdCardFileSaveContext.savedSoundData += blockLength;
@@ -295,6 +305,9 @@ bool RecordingSave::saveRecordedSound(char* filePath,
 
     if (!isOpen)
     {
+        // the card refused the file (full, write protected, a folder in the way): say so like every other failed save, the caller only
+        // gets false for it and has no popup of its own
+        newFileManager.reportSampleSaveError();
         return false;
     }
 

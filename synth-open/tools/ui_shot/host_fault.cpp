@@ -21,6 +21,11 @@
 
 void* hostHeapAllocate(size_t size); // host_heapmodel.cpp: the device heap model (UISHOT_HEAP=device), plain malloc without it
 void hostHeapRelease(void* p);
+struct HostHeapNoThrow // host_heapmodel.cpp: the allocations of its scope are new (std::nothrow), the IMX model then returns a null
+{
+    HostHeapNoThrow();
+    ~HostHeapNoThrow();
+};
 
 namespace
 {
@@ -105,8 +110,9 @@ HostFaultSuspend::~HostFaultSuspend() { g_suspend--; }
 
 NOOPT void* operator new(size_t n) { return alloc(n); }
 NOOPT void* operator new[](size_t n) { return alloc(n); }
-NOOPT void* operator new(size_t n, const std::nothrow_t&) noexcept { return alloc(n); }
-NOOPT void* operator new[](size_t n, const std::nothrow_t&) noexcept { return alloc(n); }
+// nothrow: the IMX heap model returns its null instead of the malloc guard's FREEZE (PlatformTrackerIMX.cpp, review 2.1 R2-1)
+NOOPT void* operator new(size_t n, const std::nothrow_t&) noexcept { HostHeapNoThrow nt; return alloc(n); }
+NOOPT void* operator new[](size_t n, const std::nothrow_t&) noexcept { HostHeapNoThrow nt; return alloc(n); }
 void operator delete(void* p) noexcept { hostHeapRelease(p); }
 void operator delete[](void* p) noexcept { hostHeapRelease(p); }
 void operator delete(void* p, size_t) noexcept { hostHeapRelease(p); }

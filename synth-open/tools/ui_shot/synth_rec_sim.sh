@@ -20,6 +20,9 @@
 #   R8  nothing played: a take of digital silence lands nothing (popup, no instrument, memory as before)
 #   R9  a page key during a take stops it, lands it and then leaves the page (mode 0, the instrument is there)
 #   R10 works with B on (A/B mode) and with B off, the same take
+#   Stereo: on the original the synth part is panned hard left (poke synthpan) so the master output has a left that differs from its right:
+#   ab_rec_check.py --require-stereo then fails when the reference is mono, and the sample for sample compare tells (L + R) >> 1 from L alone
+#   (a mono mix that reads the left channel twice stayed GREEN with a centred part). The break is reproducible with mutant_check.sh rec_mono.
 # The rows run on the original Tracker, the Tracker+ and the Mini simulators (names pr1.. and mr1.. for the IMX ones, labelled "plus" and "mini").
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED (n failing)". SAN=address,undefined: the sanitizer build.
 set -uo pipefail
@@ -42,7 +45,7 @@ expect() { checks=$((checks+1)); if [ "$2" = "$3" ]; then printf 'ok    %s\n' "$
 run() {
     local n="$1"
     rm -rf "$WORK/$n"; mkdir -p "$WORK/$n"
-    UISHOT_AUDIO_DUMP="$WORK/$n.raw" UISHOT_POKE="$WORK/$n.poke" ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$WORK/$n" "wait 500; instr $INS; audio 1; $2" >"$WORK/$n.out" 2>"$WORK/$n.err"
+    UISHOT_AUDIO_DUMP="$WORK/$n.raw" UISHOT_POKE="$WORK/$n.poke" ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$WORK/$n" "wait 500; instr $INS; $PRE audio 1; $2" >"$WORK/$n.out" 2>"$WORK/$n.err"
     [ -f "$WORK/$n.poke.out" ] || : >"$WORK/$n.poke.out"
 }
 out() { cat "$WORK/$1.out"; }
@@ -59,11 +62,12 @@ iact() { ii "$1" "$2" | awk '{print $2}'; }
 pooln() { grep '^pool ' "$WORK/$1.out" | sed -n "$2p" | sed 's/^pool //'; }
 poolhash() { pooln "$1" "$2" | awk '{print $6}'; }
 pti() { printf '%s/%s/Workspace/instruments/instrument_%02d.pti' "$WORK" "$1" "$2"; }   # slot N (1 based, as the file name)
-
+abrec() { local o; o=$(python3 -I "$HERE/ab_rec_check.py" "$@" 2>&1); case "$o" in PASS*) ;; *) printf "      ab_rec_check: %s\n" "${o:-no output (empty value for one of RAW MARK PTI LENGTH STOP_FRAMES, the ui_shot run did not print audiomark, instrinfo or recstate)}" >&2;; esac; printf "%s\n" "$o"; }   # prints the whole reason of a FAIL, the expect line only shows its first 4 characters
 ENTER="hold Shift; tap Performance; unhold Shift; wait 300"
 # per simulator: the entry instrument (Synth 1 of the open stack on the original, Synth 2 = ACD of the stock parts, a sustained engine), the poke line of
 # the closed page (the original prints "synthplay mode 0 instr N budget B open 0 confirm 0", the stock page "splay open 0 mode 0 part 1 partb 0 voices 0 0 0 vel ...")
 # and what shows that Synth B is on
+PRE="poke synthpan 0 -100;"; STEREO="--require-stereo"   # the original only: its part is hard left, the reference is checked to be stereo
 INS=64; SPCLOSED="mode 0 instr 64 budget 4 open 0 confirm 0"; BONRE='part 1'
 POP="poke popuplines"
 # W MS: a wait of MS ms. RETRIG=1 (the stock parts of Tracker+ and Mini, whose default patches decay in half a second with the key held) plays the
@@ -96,7 +100,7 @@ expect "${T}R1 the saved popup" "'Take saved.' 'AB_001 in slot 3'" "$(popup ${P}
 expect "${T}R1 the file manager is idle again" "fm status 0 op 0" "$(nth ${P}r1 '^fm ' 1)"
 expect "${T}R1 the used memory grew by the take: 16,000 + 2 x frames" "$((16000 + 2 * $(ilen ${P}r1 2)))" "$(pooln ${P}r1 2 | awk '{print $2}')"
 if [ -f "$(pti ${P}r1 3)" ]; then
-    expect "${T}R1 the workspace file is the rendered audio sample for sample (trailing silence cut)" "PASS" "$(python3 -I "$HERE/ab_rec_check.py" "$WORK/${P}r1.raw" "$(mark ${P}r1 1)" "$(pti ${P}r1 3)" "$(ilen ${P}r1 2)" "$(rframes ${P}r1 4)" --min-rms 100 | cut -c1-4)"
+    expect "${T}R1 the workspace file is the rendered audio sample for sample (trailing silence cut)" "PASS" "$(abrec "$WORK/${P}r1.raw" "$(mark ${P}r1 1)" "$(pti ${P}r1 3)" "$(ilen ${P}r1 2)" "$(rframes ${P}r1 4)" --min-rms 100 $STEREO | cut -c1-4)"
 else
     expect "${T}R1 the workspace file instrument_03.pti exists" "yes" "no"
 fi
@@ -131,7 +135,7 @@ run ${P}r5 "poolslot 0 5000; $ENTER; midiono 1 60 100; wait 200; audiomark; tap 
 F5=$(rframes ${P}r5 1); L5=$(ilen ${P}r5 1)
 expect "${T}R5 the instrument is shorter than the take: more than 1 s of the tail went" "yes" "$([ -n "$L5" ] && [ "$L5" -gt 0 ] && [ $((F5 - L5)) -gt 44100 ] && echo yes || echo no)"
 if [ -f "$(pti ${P}r5 2)" ]; then
-    expect "${T}R5 the kept frames are the rendered audio, the last one is above -60 dBFS and every dropped one at or below it" "PASS" "$(python3 -I "$HERE/ab_rec_check.py" "$WORK/${P}r5.raw" "$(mark ${P}r5 1)" "$(pti ${P}r5 2)" "$L5" "$F5" --min-rms 100 | cut -c1-4)"
+    expect "${T}R5 the kept frames are the rendered audio, the last one is above -60 dBFS and every dropped one at or below it" "PASS" "$(abrec "$WORK/${P}r5.raw" "$(mark ${P}r5 1)" "$(pti ${P}r5 2)" "$L5" "$F5" --min-rms 100 $STEREO | cut -c1-4)"
 else
     expect "${T}R5 the workspace file instrument_02.pti exists" "yes" "no"
 fi
@@ -144,7 +148,7 @@ expect "${T}R6 the instrument holds the whole capacity (60,000 frames in whole b
 expect "${T}R6 the memory limit holds: used 10,000 + 119,808 = 129,808 of 130,000" "used 129808 max 130000" "$(pooln ${P}r6 1 | awk '{print $1" "$2" "$3" "$4}')"
 expect "${T}R6 the popup says the memory is full and where the take went" "'Sample memory full.' 'AB_001 in slot 2'" "$(grep '^popuplines' "$WORK/${P}r6.poke.out" | grep -v none | sed -n 1p | sed 's/^popuplines //')"
 expect "${T}R6 the file manager is idle" "fm status 0 op 0" "$(nth ${P}r6 '^fm ' 1)"
-[ -f "$(pti ${P}r6 2)" ] && expect "${T}R6 the take is the rendered audio" "PASS" "$(python3 -I "$HERE/ab_rec_check.py" "$WORK/${P}r6.raw" "$(mark ${P}r6 1)" "$(pti ${P}r6 2)" 59904 59904 --min-rms 100 | cut -c1-4)" || expect "${T}R6 the workspace file instrument_02.pti exists" "yes" "no"
+[ -f "$(pti ${P}r6 2)" ] && expect "${T}R6 the take is the rendered audio" "PASS" "$(abrec "$WORK/${P}r6.raw" "$(mark ${P}r6 1)" "$(pti ${P}r6 2)" 59904 59904 --min-rms 100 $STEREO | cut -c1-4)" || expect "${T}R6 the workspace file instrument_02.pti exists" "yes" "no"
 
 # ===================================================================== R7 two takes, the samples below them untouched
 run ${P}r7 "poolslot 0 3000; poolslot 1 2000; $ENTER; $NOTE; wait 300; tap Rec; $(W 1200); tap Rec; wait 1500; instrinfo 2; pool snap; tap Rec; $(W 1200); tap Rec; wait 1500; instrinfo 2; instrinfo 3; pool old"
@@ -162,13 +166,13 @@ run ${P}r9 "poolslot 0 5000; $ENTER; $NOTE; wait 300; audiomark; tap Rec; $(W 10
 expect "${T}R9 the page key stopped the take, landed it and then left the page (mode 0, closed)" "$SPCLOSED" "$(grep -E '^(synthplay|splay) ' "$WORK/${P}r9.poke.out" | sed -n 1p | sed -e 's/^synthplay //' -e 's/^splay //' -e 's/ vel .*//')"
 expect "${T}R9 the take is the instrument after the used one" "active 1 name AB_001" "$(ii ${P}r9 1 | cut -d' ' -f1-4)"
 expect "${T}R9 no take runs, the file manager is idle" "0|fm status 0 op 0" "$(rs ${P}r9 1 | awk '{print $1}')|$(nth ${P}r9 '^fm ' 1)"
-[ -f "$(pti ${P}r9 2)" ] && expect "${T}R9 the file is the rendered audio" "PASS" "$(python3 -I "$HERE/ab_rec_check.py" "$WORK/${P}r9.raw" "$(mark ${P}r9 1)" "$(pti ${P}r9 2)" "$(ilen ${P}r9 1)" "$(ilen ${P}r9 1)" --min-rms 100 | cut -c1-4)" || expect "${T}R9 the workspace file instrument_02.pti exists" "yes" "no"
+[ -f "$(pti ${P}r9 2)" ] && expect "${T}R9 the file is the rendered audio" "PASS" "$(abrec "$WORK/${P}r9.raw" "$(mark ${P}r9 1)" "$(pti ${P}r9 2)" "$(ilen ${P}r9 1)" "$(ilen ${P}r9 1)" --min-rms 100 $STEREO | cut -c1-4)" || expect "${T}R9 the workspace file instrument_02.pti exists" "yes" "no"
 
 # ===================================================================== R10 A/B mode
 run ${P}r10 "poolslot 0 5000; $ENTER; tap F5; enc 1; wait 200; $NOTE; wait 300; audiomark; tap Rec; $(W 1500); tap Rec; wait 1500; instrinfo 1; poke synthplay"
 expect "${T}R10 B is on (Synth B column)" "$BONRE" "$(grep -E '^(synthplay|splay) ' "$WORK/${P}r10.poke.out" | grep -o "$BONRE" | head -1)"
 expect "${T}R10 the take lands the same with B on" "active 1 name AB_001 length $(ilen ${P}r10 1) offset 10000 ram $(ilen ${P}r10 1) stream 0" "$(ii ${P}r10 1)"
-[ -f "$(pti ${P}r10 2)" ] && expect "${T}R10 and is the rendered audio of both parts" "PASS" "$(python3 -I "$HERE/ab_rec_check.py" "$WORK/${P}r10.raw" "$(mark ${P}r10 1)" "$(pti ${P}r10 2)" "$(ilen ${P}r10 1)" "$(ilen ${P}r10 1)" --min-rms 100 | cut -c1-4)" || expect "${T}R10 the workspace file exists" "yes" "no"
+[ -f "$(pti ${P}r10 2)" ] && expect "${T}R10 and is the rendered audio of both parts" "PASS" "$(abrec "$WORK/${P}r10.raw" "$(mark ${P}r10 1)" "$(pti ${P}r10 2)" "$(ilen ${P}r10 1)" "$(ilen ${P}r10 1)" --min-rms 100 $STEREO | cut -c1-4)" || expect "${T}R10 the workspace file exists" "yes" "no"
 
 }
 
@@ -201,7 +205,7 @@ imx_bin() {   # imx_bin FLAVOUR PRODUCT: BIN of the bridge build, made unless th
 case "$FLAV" in *" plus "*)
     imx_bin plus PLUS
     ENTER="hold Shift; tap Performance; unhold Shift; wait 300"
-    INS=65; RETRIG=1; SPCLOSED="open 0 mode 0 part 1 partb 0 voices 0 0 0"; BONRE='partb 1'
+    INS=65; RETRIG=1; SPCLOSED="open 0 mode 0 part 1 partb 0 voices 0 0 0"; BONRE='partb 1'; PRE=""; STEREO=""
     rows "plus " "p" ;; esac
 case "$FLAV" in *" mini "*)
     imx_bin mini MINI

@@ -79,7 +79,7 @@ void cBar::setColors(const uint32_t* colors)
 
 void cBar::setData(void* data)
 {
-    data = (strBarData*)(data);
+    this->data = (strBarData*)(data);
 }
 
 //--------------------------------------------------------------------------------
@@ -267,17 +267,15 @@ void cBar::update()
         API_VERTEX2F(barX + 1, barFillYtop);
         API_VERTEX2F(barX + barWidth - 1, barFillYbott);
         API_END();
-    }
-    else if (style & controlStyleValueLeftRight_24_24 && value >= -24 && value <= 24)
-    {
-        uint16_t barFillY = barHeight - (barHeight * value) / 100;
 
-        API_COLOR(colors[0]);
-
-        API_LINE_WIDTH(16);
-        API_BEGIN(RECTS);
-        API_VERTEX2F(barX + 1, barY + barFillY + 1);
-        API_VERTEX2F(barX + barWidth - 1, barY + barHeight - 1);
-        API_END();
+        if (style & controlStyleCenterTick)
+        {
+            const uint16_t midY = barY + halfFill;
+            API_LINE_WIDTH(8); // half a pixel each side of the line: 1 px
+            API_BEGIN(RECTS);
+            API_VERTEX2F(barX + 1, midY);
+            API_VERTEX2F(barX + barWidth - 1, midY);
+            API_END();
+        }
     }
 }

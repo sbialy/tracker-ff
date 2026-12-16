@@ -25,6 +25,15 @@ inline bool modeOn()
 bool enabled();
 // an edit of the list from the UI: project.mtff is written at the next Workspace save, the preload is redone
 void changed();
+// An edit that moves records of the list (Insert, Delete: part[], start[] and tsp[] shift) runs between these. The audio interrupt reads
+// part[] and tsp[] of the playing Part, so a torn move gave a step another Part's transpose. Main loop, short: no file access inside
+struct ListLock
+{
+    ListLock();
+    ~ListLock();
+};
+// inside a ListLock, after the move: the playing and queued Part indexes follow the records (Insert: delta n, Delete: delta -n)
+void moved(int at, int delta);
 
 // ---- project files (main loop, file manager steps)
 void projectLoaded(const char* workspaceDir, bool newProject = false);   // the list and the playback state emptied: plug::projectLoaded fills it
@@ -38,6 +47,8 @@ void update();                 // main loop (Sequencer::update): preload, the pa
 bool playing();                // a Part image is the playing pattern (edits are off)
 bool patternTaken(uint8_t pattern); // notes, on screen, in the song or a Part's source (the bake's rule, the Capture spill)
 int currentPart();             // the Part that plays, -1 when none
+// The transpose of track `track` in the Part that plays (m8g-tsp, List::tsp), 0 when no Part plays. Audio interrupt
+int8_t trackTranspose(int track);
 int passesLeft();              // passes of the current Part still to play (this one included)
 int queuedPart();              // -1 when none
 // Queue Part `at` (main loop). atPassEnd: at the end of the current pass, else at the end of the current Part

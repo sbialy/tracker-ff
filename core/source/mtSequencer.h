@@ -6,6 +6,7 @@
 #include "mtChordDefs.h"
 #include "mtMidi.h"
 #include "mtStructs.h"
+#include "groove_format.h"
 #include "scales.h"
 #include "seqRandom.h"
 #include "util_math.h"
@@ -72,6 +73,7 @@ class Sequencer
         STEP_VELO_MIN = 0,
         STEP_VELO_MAX = 127,
         STEP_VELO_DEFAULT = -1,
+        STEP_VELO_OFF = -2,
     };
     enum enFillStep
     {
@@ -219,6 +221,35 @@ class Sequencer
             FX_TYPE_TABLE = FX_TYPE_R12, // tracker-ff: TBL, starts table 1..16 on the track (with the note of the step, or on the sounding note), 0 stops it (core/source/tables_format.h)
             FX_TYPE_R13, // nna-fx: id 54, 1.4.x firmware shows it as no FX (its FX_MAX is 54)
             FX_TYPE_NNA = FX_TYPE_R13, // tracker-ff: NNA, the New note action of the note on this step (value 0 Release, 1 Continue, 2 Cut, 3 Fade as the Synth page), see nnaFxMode
+            FX_TYPE_R14, // m8g-tsp: id 55, older firmware shows it as no FX (its FX_MAX is 56)
+            FX_TYPE_TSP = FX_TYPE_R14, // tracker-ff: TSP, the transpose of every track from this step on, 0..96 = -48..+48 semitones (core/source/mtTranspose.h)
+            FX_TYPE_R15, // m8g-groove: id 56, older firmware shows it as no FX
+            FX_TYPE_GRV = FX_TYPE_R15, // tracker-ff: GRV, the groove 1..16 of the track from this step (0 none), core/source/groove_format.h
+            FX_TYPE_R16, // m8g-flow: id 57, older firmware shows it as no FX
+            FX_TYPE_HOP = FX_TYPE_R16, // tracker-ff: HOP, the track jumps to row v (1 based) of its next pass from the next step on, 0 = the track stops for the rest of the pass (mtSequencer_flow.inc)
+            FX_TYPE_R17, // m8g-flow: id 58
+            FX_TYPE_RMX = FX_TYPE_R17, // tracker-ff: RMX, every other track plays row v (1 based) from the next step on, a track too short for it is left alone
+            FX_TYPE_R18, // m8g-flow: id 59
+            FX_TYPE_INS = FX_TYPE_R18, // tracker-ff: INS, the note, instrument and velocity of this step (or the sounding note) also trigger on the track v places to the right (1 = the next track), if its own step has no note
+            FX_TYPE_R19 = 60, // m8g-djf: id 60 (55..59 are R14..R18 of the other M8 gap branches), older firmware shows it as no FX
+            FX_TYPE_DJF = FX_TYPE_R19, // tracker-ff: DJF, the DJ filter knob of the master bus (value 0..127 low-pass, 128 off, 129..255 high-pass), see core/AudioEngine/djf_dsp.h
+            FX_TYPE_R20, // m8g-modfx: id 61
+            FX_TYPE_MODFX_SEND = FX_TYPE_R20, // tracker-ff: ModFX send of the note on this step, 0..100 (sample tracks), the ModFX type of FX 62
+            FX_TYPE_R21, // m8g-modfx: id 62
+            FX_TYPE_MODFX_TYPE = FX_TYPE_R21, // tracker-ff: ModFX type from this step on, 0 Chorus, 1 Phaser, 2 Flanger, 3 Comb (latched)
+            FX_TYPE_R22, // gapfill-g6: id 63, the last id under the old FX_MAX 64 (gapfill-g12 moved it to 72). Older firmware shows it as no FX
+            FX_TYPE_EQ = FX_TYPE_R22, // tracker-ff: EQ bank, the track uses EQ bank v (1..16, 0 its own EQ) from this step on, Stop puts back the
+                                      // bank of the Track EQ page (core/libs/Audio/track_eq.h). Sample tracks, a table row takes it too
+            // gapfill-g12: the send effect FX, ids 64..71 under FX_MAX 72. Each moves one parameter of the delay, the reverb or a return
+            // volume from its step on, Stop puts the project's value back (core/AudioEngine/send_fx.h). Older firmware shows them as no FX
+            FX_TYPE_XDT = 64, // Delay time, 1..96 sixths of a step at the tempo of the step
+            FX_TYPE_XDF, // Delay feedback 0..99 %
+            FX_TYPE_XRS, // Reverb size 0..100 %
+            FX_TYPE_XRD, // Reverb damping 0..100 %
+            FX_TYPE_XRZ, // Reverb freeze, 1 holds the tail (nothing new goes in), 0 lets go
+            FX_TYPE_VMX, // ModFX return volume 0..100 (100 = full)
+            FX_TYPE_VDE, // Delay volume 0..100, as the Mixer's
+            FX_TYPE_VRE, // Reverb volume 0..100, as the Mixer's
 
         };
 
@@ -368,7 +399,7 @@ class Sequencer
                 }
                 bool hasAnyFx()
                 {
-                    return fx[0].type != 0 || fx[1].type != 0 || volume >= 0 || micromove >= 0;
+                    return fx[0].type != 0 || fx[1].type != 0 || volume != STEP_VELO_DEFAULT || micromove >= 0;
                 }
 
             } step[MAXSTEP + 1];
@@ -402,6 +433,8 @@ class Sequencer
         uint8_t selectionModeLastStep = 0;
 
         uint16_t sequencialSwitch_pattern = 0;
+        uint16_t sequencialSwitch_pendingPattern = 0;
+        volatile uint8_t midiProgramChange_pendingStoppedPattern = 0;
         bool sequencialSwitch_isArmed = 0;
         bool sequencialSwitch_loaded = 0;
         // Set by stop() in the audio callback, carried out by update().
@@ -520,6 +553,16 @@ class Sequencer
             int16_t noteLength = -1; // nieskonczenie dluga jesli -1
 
             uint8_t cancelStep = 0;
+            uint8_t grvFx = 0xFF;  // m8g-groove: the GRV FX latch of the track (0 none, 1..16 the groove), 0xFF = the project setting
+            uint8_t grvLen = 48;   // m8g-groove: the uSteps of the step now playing (48 = plain, Sequencer::grooveSync)
+            // Flow FX (HOP, RMX, INS, mtSequencer_flow.inc): what a step of another track or this one asked for, taken at the next step change
+            int16_t flowHop = -1;       // HOP: the row (0 based) of the next pass, -1 none
+            int16_t flowRmx = -1;       // RMX set by another track: the row (0 based) this track plays next, -1 none
+            int16_t flowInsNote = -1;   // INS set by another track: the note to play on this track at its next step start (-1 none)
+            uint8_t flowInsInstr = 0;   // the instrument of that note
+            int8_t flowInsVol = -1;     // and its velocity (-1 = not set)
+            uint8_t flowStopReq = 0;    // HOP stop on this step: the track goes quiet from the next step
+            uint8_t flowStopped = 0;    // quiet until the end of the pass (the next wrap, pattern change or Play)
             uint8_t snapFx = 0xFF; // the Snap FX latch of the track (a scale snap mode 0..3), 0xFF = none (sits in the padding before passCount)
             uint32_t passCount = 0;
             bool lastCondFired = true;
@@ -685,6 +728,8 @@ class Sequencer
     // Seeded random takes (seqRandom.h): 0 = Off (every take differs, as before), 1..255 = the same decisions on every playback.
     // The project keeps it in its plugin sidecar (plug_host.cpp), the rows of the Project Settings page (File screen, F7) change it. A change counts from the
     // next Play.
+    // Length in steps of a new or cleared pattern (project.mtff pat.length): 0 = DEFAULT_PATTERN_LENGTH, 1..128 the project's own
+    uint8_t defaultPatternLength = 0;
     uint8_t randomSeed = 0;           // the "Random seed" row of the Project Settings page (File screen, F7) edits it in place
     uint8_t rerollRandomSeed(void);   // a new seed 1..255 other than the current one, returned
     bool isRec(void);
@@ -811,6 +856,8 @@ class Sequencer
     void setSynthMute(MuteState muteState);
 
     void sequencialSwitch_changeNextPattern(int8_t delta);
+    void sequencialSwitch_queuePattern(uint8_t patternNumber);
+    void requestStoppedPatternSwitch(uint8_t patternNumber);
     void sequencialSwitch_SetReady();
     void sequencialSwitch_SetReadyNow();
     void sequencialSwitch_Reset();
@@ -1136,6 +1183,39 @@ class Sequencer
     } chordCap = {};
     void chordCaptureSnapshot(bool restore);
     uint32_t chordParaTracks = 0; // tracks whose MIDI Chord note-on went out as one paraphonic note (sendMidiChordOn / Off)
+
+    // MIDI Glide (Config > MIDI, mtSequencer_glide.inc). Legato holds nothing between calls: play_microStep keeps the old note in locals. Bend keeps
+    // up to 4 ramps (one per MIDI channel, the wheel is per channel), stepped from tick() while midiGlideMask is not 0. A fifth channel plays its
+    // glide note without a ramp. The replace that arms a Bend ramp resolves it in the same call (midiGlideBeforeOn): two bytes
+    struct MidiGlideRamp
+    {
+        int16_t startBend; // wheel value the ramp starts from (14 bit, signed, 0 = centre)
+        int16_t bend;      // the last wheel value sent
+        uint16_t totalMs;  // ramp length
+        uint16_t elapsedMs; // time into the ramp
+        int8_t note;       // the note the ramp belongs to
+        uint8_t channel;   // 1..16, 0 = the slot is free
+        uint8_t range;     // the wheel range in semitones the synth was told for this ramp
+    };
+    static constexpr uint8_t kMidiGlideRamps = 4;
+    // The state is static (one Sequencer exists): a member would move noteSerial and everything after it and break the extras layout lock
+    // (synth-open/modit/ext_layout.def), see noteSerial below. The definitions in mtSequencer.cpp put it into SRAM_OC on the Tracker+ and Mini
+    static MidiGlideRamp midiGlide[kMidiGlideRamps];
+    static constexpr uint8_t kMidiGlideArmed = 0x80; // midiGlideMask: a replace armed a Bend (midiGlideFromNote on midiGlideArmCh)
+    static constexpr uint8_t kMidiGlideHeld = 0x40;  // midiGlideMask: a Legato note-off is held back (midiGlideHeld*)
+    static uint8_t midiGlideMask;                    // bit n (0..3): ramp n is running, plus the two above: tick() calls in while it is not 0
+    static int8_t midiGlideFromNote;                 // only read while kMidiGlideArmed is set (midiGlideReplace sets it first), midiGlideClearAll puts -1
+    static uint8_t midiGlideArmCh;
+    static int8_t midiGlideHeldNote;
+    static uint8_t midiGlideHeldInstrument;
+    static uint16_t midiGlideHeldId;
+    static uint16_t midiGlideAccumUs;
+    bool midiGlideReplace(uint8_t row, const strPlayer::strPlayerTrack::strSendStep& next, bool noteOpen, uint8_t nna);
+    void midiGlideBeforeOn(uint8_t row, const strPlayer::strPlayerTrack::strSendStep& next);
+    void midiGlideAfterOn();
+    void midiGlideStep(uint32_t dtUs);
+    void midiGlideRampEnd(uint8_t slot);
+    void midiGlideClearAll();
 #ifdef FEATURE_SYNTH_OPEN
     // Note ids (polysynth::open::noteTag): every synth note the sequencer sends gets the next number (1..65535, 0 = none). noteId[track] is the
     // id of the track's latest note-on, the note-off that ends it carries the same id, so it releases the voice that note started and no other
@@ -1250,12 +1330,9 @@ class Sequencer
         uint32_t t0;      // seqClockUs of the first note
         uint32_t tLast;   // seqClockUs of the latest note that joined (or of the first)
         bool strumOwn;    // the Strum FX in the step is this group's roll (mtRoll.h), so the group may update or clear it
-        // recJoinPend: notes of the group's window that did not join (no exact chord yet), still held. A note that spread to another armed track
-        // remembers its track (kRecJoinNoTrack: a dropped note), a later note that completes an exact chord pulls them into the group's step
+        // the pend list of recJoinPendAdd (notes of the group's window that did not join) lives in mtSequencer_chord.cpp, not here: a member would
+        // grow the Sequencer and break the extras layout (ext_layout.def, extras ABI 2.0)
         static constexpr uint8_t kPendMax = 6;
-        uint8_t pendCount;
-        uint8_t pendNote[kPendMax];
-        uint8_t pendTrack[kPendMax];
     } recJoin = {};
     static constexpr uint8_t kRecJoinNoTrack = 0xFF;
     void recJoinStart(uint8_t track, uint8_t step, uint8_t note);
@@ -1345,7 +1422,26 @@ class Sequencer
     // Scale snap (scales.h): moves the note of the step in place, so the note off that follows names the note that was sent
     void snapStepNote(uint8_t track, strPlayer::strPlayerTrack::strSendStep* step, uint8_t rollMode = kSnapOff);
     // Snap FX latch of a track: back to the project setting / the latch a forward start at step `pos` would hold (the last Snap FX above it)
-    void snapFxReset(uint8_t track) { player.track[track].snapFx = kSnapFxNone; }
+    void snapFxReset(uint8_t track)
+    {
+        player.track[track].snapFx = kSnapFxNone;
+        player.track[track].grvFx = 0xFF;   // m8g-groove: the GRV latch ends with the pass as well
+    }
+    // m8g-groove (core/source/mtSequencer_groove.inc): the groove of a track now (the GRV latch or the project setting), the length of its
+    // current step in uSteps and the skip of zero length steps
+    uint8_t grooveOf(uint8_t track) const;
+    void grooveSync(uint8_t track);        // grvLen of the step the track is on (never 0)
+    bool grooveSkipHere(uint8_t track);    // the step the track is on has no length: it does not play
+    void flowReset(uint8_t track); // HOP, RMX and INS state of a track back to none (the places SNAP_FX_RESET names)
+    int16_t flowJumpTake(uint8_t track, int16_t firstPos, int16_t lastPos, bool& newPass); // the row a HOP or RMX sends the track to at this step change (-1 none), newPass for a HOP
+    bool flowJump(uint8_t track, int16_t firstPos, int16_t lastPos); // HOP / RMX: the play head after the step change, true when moved
+    void flowStepEnd(uint8_t track);
+    void flowInsTake(uint8_t track, strPlayer::strPlayerTrack::strSendStep& step);
+    bool flowQuiet(uint8_t track); // a HOP stop is in force
+    void flowStepBegin(uint8_t track); // the step change of a track: a HOP stop asked on the step it ends takes effect
+    void flowHop(uint8_t track, uint8_t value); // the HOP FX of a step of `track`
+    void flowRmx(uint8_t track, uint8_t value); // the RMX FX
+    void flowIns(uint8_t track, uint8_t value, const strPlayer::strPlayerTrack::strSendStep& step); // the INS FX (step: the note that goes on to the other track)
     void snapFxEnter(uint8_t track, int pos);
 
   public: // called by the hooks (core/include/ff_hooks.h), from the stock sequencer files
@@ -1355,9 +1451,9 @@ class Sequencer
     // changed, else only a synth part's transpose and gain are reset)
     void tableNoteOn(uint8_t track, const strPlayer::strPlayerTrack::strSendStep& step, int fxSlots);
     void tableRetrigger(uint8_t track, const strPlayer::strPlayerTrack::strSendStep& step);
-    void tableStart(uint8_t track, uint8_t table, int instrument);
+    void tableStart(uint8_t track, uint8_t table, int instrument, int note, int velo);   // note, velo 0..127: the TIC map modes
     // a live note (pads, MIDI in) on the track: the instrument's table, tableIdleTick advances it while the sequencer is stopped
-    void tableLiveNoteOn(uint8_t track, int instrument);
+    void tableLiveNoteOn(uint8_t track, int instrument, int note, int velo);
     // the live note went off (pad release, MIDI note off): a Loop table runs through the release and ends when the voice is silent
     void tableLiveNoteOff(uint8_t track);
     bool tableVoiceSilent(uint8_t track);
@@ -1369,7 +1465,17 @@ class Sequencer
 #endif
     static constexpr float kTableIdleClockGapSec = 0.5f;
     void tableAdvance(uint8_t track);
+    bool tableFreeDue(uint8_t track);   // g2 TIC FF: the row time is up (cold, from tableAdvance)
     void tableApply(uint8_t track);
+    uint8_t tableRunnerFx(uint8_t track);   // rows A: Chance FX, Kil, Del and TBL cells of the row that starts (tables_run.inc)
+    void tableChain(uint8_t track);         // rows A: the TBL cell of the row that ended
+    // g8 (tables_run.inc): RET and ARP per uStep, the retrigger note, N and V onto the voice, the RND / RNL value of an FX cell
+    void tableFxTick(uint8_t track);
+    void tableRetrigNote(uint8_t track);
+    uint8_t tableRetBase(uint8_t track);   // g8 RET: the level the velocity ramp starts from
+    void tableSetVoice(uint8_t track, int8_t semis, uint8_t vol);
+    void tableNoteVolFx(uint8_t track, uint8_t gate, int8_t& semis, uint8_t& vol);
+    uint16_t tableCellFx(uint8_t track, uint8_t gate, int c);   // type in the low byte, value in the high byte
     void tableStop(uint8_t track, bool restore);
     void tableStopAll();
     void tableFxStep(uint8_t track, int fxIndex, uint8_t value, bool noteSounds, int instrument);
@@ -1415,6 +1521,7 @@ class Sequencer
     };
     void stop(StopContext context);
     void reloadPatternAfterStop();
+    void processPendingMidiProgramChange();
     void stopForMissingNextPattern();
     bool canReuseCurrentPattern(uint8_t patternNumber);
 

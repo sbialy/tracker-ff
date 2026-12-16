@@ -4,14 +4,20 @@
 //   every input of a mixer of the largest size of the platform carries a constant block, the output is the exact sum of the gains
 //   a smaller mixer (11 inputs) and the sizes of the IMX graph (18, 21) work the same
 //   inputs left out (NULL = silence) and inputs with gain 0 do not disturb the sum
-#include "AudioStream.h"
-#include "mixer.h"
-
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
+
+// scenario 30 reads the destination list of a stream: the lists are private to AudioStream and protected in AudioConnection
+#define private public
+#define protected public
+#include "AudioStream.h"
+#undef private
+#undef protected
+#include "mixer.h"
 
 void disableAudioInterrupt() {}
 void enableAudioInterrupt() {}
@@ -114,6 +120,46 @@ void run(const char* name, const std::vector<bool>& mute, const std::vector<bool
         ;
     CHECK(freeBlocks == N + 8, "%s: %d of %d pool blocks free (leak)", name, freeBlocks, N + 8);
 }
+
+// review finding 27: AudioConnection::connect drops a connection that repeats a live one (same source, destination and both indices).
+// The test used the addresses of the pointer members, which differ for any two connection objects, and never looked at the last node,
+// so every repeat went in and the destination received the source's block twice per round
+int listLen(AudioStream* s)
+{
+    int n = 0;
+    for (AudioConnection* c = s->destination_list; c; c = c->next_dest)
+        n++;
+    return n;
+}
+void dupConnect()
+{
+    Const* a = new Const;
+    Probe* p1 = new Probe;
+    Probe* p2 = new Probe;
+    new AudioConnection(a, 0, p1, 0);
+    CHECK(listLen(a) == 1, "first connection: list %d, expected 1", listLen(a));
+    // the only node is the last node: the old loop never compared it
+    new AudioConnection(a, 0, p1, 0);
+    CHECK(listLen(a) == 1, "repeat of the only node: list %d, expected 1", listLen(a));
+    new AudioConnection(a, 0, p2, 0);
+    CHECK(listLen(a) == 2, "second destination: list %d, expected 2", listLen(a));
+    // a repeat of the first node and of the last node of a list of two
+    new AudioConnection(a, 0, p1, 0);
+    new AudioConnection(a, 0, p2, 0);
+    CHECK(listLen(a) == 2, "repeats of both nodes: list %d, expected 2", listLen(a));
+    CHECK(p1->numConnections == 1 && p2->numConnections == 1, "destination counts %d %d, expected 1 1", p1->numConnections, p2->numConnections);
+    // a different destination input is not a repeat (Probe has one input: use a mixer)
+    AudioMixer<4>* m = new AudioMixer<4>;
+    new AudioConnection(a, 0, m, 0);
+    new AudioConnection(a, 0, m, 1);
+    new AudioConnection(a, 0, m, 1);
+    CHECK(listLen(a) == 4, "two inputs of one mixer: list %d, expected 4", listLen(a));
+    // and a different source input / source is not a repeat
+    Const* b = new Const;
+    new AudioConnection(b, 0, p1, 0);
+    CHECK(listLen(b) == 1 && listLen(a) == 4, "another source: lists %d %d, expected 1 4", listLen(b), listLen(a));
+    printf("%-26s lists a=%d b=%d %s\n", "duplicate connections", listLen(a), listLen(b), gFail ? "DIFFERS" : "ok");
+}
 } // namespace
 
 // The graph registers its streams for good (AudioStream keeps them in a list): one scenario per process, argv[1] picks the size
@@ -150,6 +196,7 @@ int main(int argc, char** argv)
             break;
         }
 #endif
+        case 30: dupConnect(); break;
         default: printf("unknown scenario %d\n", n); return 2;
     }
     return gFail ? 1 : 0;

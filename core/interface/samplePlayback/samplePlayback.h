@@ -16,7 +16,8 @@
 const char playModeFunctLabels[playModeCount][15] = {
     "1-Shot", "Forward Loop", "Backward Loop", "Pingpong Loop",
     "Slice",  "Beat Slice",   "Wavetable",     "Granular",
-    "1-Shot Rev", "Pingpong Rev", "Oscillator",
+    "1-Shot Rev", "Pingpong Rev", "Oscillator", "Oscillator Rev",
+    "Oscillator PP",
 
 };
 

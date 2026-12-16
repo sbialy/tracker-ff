@@ -168,6 +168,10 @@ int dataBuffSize(DataBuff* buf)
     return buf->wridx - buf->rdidx;
 }
 
+// The USB record stream is live for the block being built (upstream CE 1.1 7482cc8c / 02387867): latched once per audio block by
+// beginUsbAudioFill, so the fill and the finish of one block agree even when the USB interrupt changes usbIsoReady in between.
+static bool usbAudioBlockActive = false;
+
 void resetUsbAudioBuffer()
 {
 #if defined(USB_LOG_ENABLED) && USB_LOG_ENABLED == 1
@@ -184,7 +188,15 @@ void resetUsbAudioBuffer()
     audioRecBuffer.rdidx = 0;
     audioRecBuffer.wridx = 0;
     usbIsoReady = false;
+    usbAudioBlockActive = false;
     audioReady = false;
+}
+
+// a host records from us right now: configured and the isochronous IN stream started. UsbOutputStream::syncActive leaves update_all
+// without it, so no source spends a block on the USB outputs while nothing is connected or the host does not stream
+bool isUsbAudioOutputActive(void)
+{
+    return usbIsoReady && g_deviceAudioComposite != NULL && g_deviceAudioComposite->audioUnified.attach != 0;
 }
 
 bool isUsbAudioInputActive(void)
@@ -196,12 +208,10 @@ bool isUsbAudioInputActive(void)
 
 void beginUsbAudioFill()
 {
-    if (!usbIsoReady)
-        return;
-
     USB_DeviceIsrDisable();
 
-    if (audioToSend > (AUDIO_BUFFERS - 1) * SAMPLES_CODEC)
+    usbAudioBlockActive = isUsbAudioOutputActive();
+    if (usbAudioBlockActive && audioToSend > (AUDIO_BUFFERS - 1) * SAMPLES_CODEC)
         resetUsbAudioBuffer();
 
     USB_DeviceIsrEnable();
@@ -212,12 +222,12 @@ void beginUsbAudioFill()
 
 void finishUsbAudioFill()
 {
-    if (!usbIsoReady)
+    if (!usbAudioBlockActive)
         return;
 
     USB_DeviceIsrDisable();
 
-    if (usbIsoReady)
+    if (usbAudioBlockActive && usbIsoReady)
     {
         if (audioReady)
         {
@@ -241,17 +251,18 @@ void finishUsbAudioFill()
             audioReady = true;
     }
 
+    usbAudioBlockActive = false;
     USB_DeviceIsrEnable();
 }
 
 void fillUsbAudioChannelData(void* data, int count, int channel)
 {
-    if (!usbIsoReady || channel >= CHANNELS_REC_COUNT)
+    if (!usbAudioBlockActive || !usbIsoReady || channel >= CHANNELS_REC_COUNT)
         return;
 
     USB_DeviceIsrDisable();
 
-    if (usbIsoReady)
+    if (usbAudioBlockActive && usbIsoReady)
     {
         for (int i = 0; i < count; i++)
         {

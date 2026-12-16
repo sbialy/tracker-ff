@@ -150,6 +150,13 @@ class FxEngine
 
     static constexpr size_t GetSize() { return size; }
 
+    // ring 3 to zero (the side input lines, review 2.1 R2-25), the write position stays
+    void ClearRing3()
+    {
+        if constexpr (size3 != 0)
+            std::fill(&buffer3_[0], &buffer3_[size3], 0);
+    }
+
     void Reset()
     {
         std::fill(&buffer_[0], &buffer_[size], 0);

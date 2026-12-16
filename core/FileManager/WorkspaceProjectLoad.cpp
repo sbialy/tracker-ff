@@ -2,6 +2,7 @@
 #include "parts.h"
 #endif
 #include "WorkspaceProjectLoad.h"
+#include "fileReplace.h"
 #include "mtFollowChord.h"
 #include "ff_hooks.h"
 
@@ -18,6 +19,8 @@
 
 #include <cstring>
 #include <new>
+
+#include "synth_engineset.h"
 
 #ifdef FEATURE_SYNTH_OPEN
 #include "mainLoopScratch.h"
@@ -155,6 +158,7 @@ void WorkspaceProjectLoad::loadProjectFromWorkspaceInit()
     // tu czysci flagi zmian plikow bo podczas ladowania moga one zostac ustawione
     // jezeli np ladowany jest starsza wersja pliku i struktura jest modyfikwoana
     newFileManager.clearChangeFlags();
+    newFileManager.clearInstrumentNoSpaceAll(); // set again below for each slot that does not fit
     fx34io::projectClosing(); // the 4 FX switch of the last project does not carry over: project.mtff turns it on again below
     ffHookProjectClosing(); // so does the macro depth mode: a patch the load adds is no patch of the last project
 
@@ -198,6 +202,19 @@ void WorkspaceProjectLoad::loadProjectFromWorkspaceFinish()
         newFileManager.getSynth()->validateSynthPartSettings(part,
                                                              mtProject.values.synthPart[part]);
     }
+#ifdef PLATFORM_IMX
+    // Engine switch (synth_engineset.h): a part that project.mtff says plays one of our open engines holds the stock number in project.mt
+    {
+        const uint8_t ours = ffProjectEngOurs(cWorkspacePath);
+        for (int part = 0; part < kSynthParts; part++)
+        {
+            if ((ours >> part) & 1u)
+            {
+                mtProject.values.synthPart[part].synthType = engineset::toOurs(mtProject.values.synthPart[part].synthType);
+            }
+        }
+    }
+#endif
     newFileManager.getSynth()->updateToSettings(mtProject.values, true);
     for (int part = 0; part < kSynthParts; part++)
     {
@@ -241,7 +258,7 @@ bool WorkspaceProjectLoad::openProjectFromWorkspace()
 
     if (!fileSystem->exists(cWorkspacePath))
         return false;
-    if (!fileSystem->exists(cProjectFileNameInWorkspace))
+    if (!filereplace::recoverOn(fileSystem, cProjectFileNameInWorkspace))   // an interrupted replace left the old file at project.mt.bak
         return false;
 
     newFileManager.clearCurrentProjectName();

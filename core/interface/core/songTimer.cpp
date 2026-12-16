@@ -41,7 +41,7 @@ void cSongTimer::hide()
     visible = false;
 }
 
-AUDIO_CORE_RAM void cSongTimer::start()
+AUDIO_CORE_RAM_COLD void cSongTimer::start()
 {
     songTimeCounter = 0;
     counting = true;

@@ -96,7 +96,9 @@ void cSampleImporter::update()
     if (managerStatus == fmBrowseSamplesEnd)
     {
         locationExplorerCount =
-          newFileManager.getBrowsedFilesList(&explorerNames, &currentFolderMemoryFileUsage);
+          newFileManager.getBrowsedFilesList(&explorerNames,
+                                             &currentFolderMemoryFileUsage,
+                                             &currentFolderMemoryFileStereo);
 
         showFilesTree();
         handleMemoryBar();
@@ -850,20 +852,38 @@ void cSampleImporter::calcImportFreeMem()
 
 bool cSampleImporter::calcImportIsEnoughMemoryNormal()
 {
+    constexpr uint32_t kSafetyMarginBytes = 10000;
+    if (importMemoryFree <= kSafetyMarginBytes)
+    {
+        return false;
+    }
+
     float sampleStartPoint = ((float)importSampleSamplesCount / MAX_16BIT) * importStartPoint;
     float sampleEndPoint = ((float)importSampleSamplesCount / MAX_16BIT) * importEndPoint;
+    bool isStereo = (lowerData.size() >= 2 &&
+                     newFileManager.getSampleMode() == FileManagerOperation::kLeftAndRight);
+    uint32_t bytesPerFrame = isStereo ? 4u : 2u;
 
-    return ((sampleEndPoint - sampleStartPoint) * 2) <
-           (importMemoryFree - 10000); // 10000B mniej dla bezpieczenstwa
+    return ((sampleEndPoint - sampleStartPoint) * bytesPerFrame) <
+           (float)(importMemoryFree - kSafetyMarginBytes); // 10000B mniej dla bezpieczenstwa
 }
 
 bool cSampleImporter::calcImportIsEnoughMemoryLoFi()
 {
+    constexpr uint32_t kSafetyMarginBytes = 10000;
+    if (importMemoryFree <= kSafetyMarginBytes)
+    {
+        return false;
+    }
+
     float sampleStartPoint = ((float)importSampleSamplesCount / MAX_16BIT) * importStartPoint;
     float sampleEndPoint = ((float)importSampleSamplesCount / MAX_16BIT) * importEndPoint;
+    bool isStereo = (lowerData.size() >= 2 &&
+                     newFileManager.getSampleMode() == FileManagerOperation::kLeftAndRight);
+    uint32_t bytesPerSourceFrame = isStereo ? 2u : 1u;
 
-    return (sampleEndPoint - sampleStartPoint) <
-           (importMemoryFree - 10000); // 10000B mniej dla bezpieczenstwa
+    return ((sampleEndPoint - sampleStartPoint) * bytesPerSourceFrame) <
+           (float)(importMemoryFree - kSafetyMarginBytes); // 10000B mniej dla bezpieczenstwa
 }
 
 bool cSampleImporter::calcImportIsEnoughMemoryStream()
@@ -875,10 +895,10 @@ bool cSampleImporter::calcImportIsEnoughMemoryStream()
     {
         return false;
     }
-    uint32_t preCacheBytes =
-      kStreamPreCacheFrames *
-      ((newFileManager.getSampleMode() == FileManagerOperation::kLeftAndRight) ? 4 : 2);
-    return (preCacheBytes + 10000) < importMemoryFree;
+    bool isStereo = (lowerData.size() >= 2 &&
+                     newFileManager.getSampleMode() == FileManagerOperation::kLeftAndRight);
+    uint32_t preCacheBytes = kStreamPreCacheFrames * (isStereo ? 4u : 2u);
+    return (preCacheBytes + 10000u) < importMemoryFree;
 }
 //==============================================================================================================
 //==============================================================================================================
@@ -1558,19 +1578,16 @@ void cSampleImporter::calculateFileMemUsage()
     uint32_t tempInstrumentMemorySize = 0;
     uint8_t tempSelectionLength;
 
-    auto estimateFileRamUsage = [this](uint32_t rawBytes) -> uint32_t {
-        uint32_t minStreamableBytes = kStreamPreCacheFrames * sizeof(int16_t);
-        uint32_t maxPreCacheBytes =
-          kStreamPreCacheFrames *
-          ((newFileManager.getSampleMode() == FileManagerOperation::kLeftAndRight) ? 4 : 2);
-        if (sampleLoadMode == enSampleLoadMode::kStream && rawBytes > minStreamableBytes)
+    auto estimateFileRamUsage = [this](uint32_t rawBytes, bool isStereo) -> uint32_t {
+        uint32_t preCacheBytes = kStreamPreCacheFrames * (isStereo ? 4u : 2u);
+        if (sampleLoadMode == enSampleLoadMode::kStream && rawBytes > preCacheBytes)
         {
-            return std::min<uint32_t>(rawBytes, maxPreCacheBytes);
+            return preCacheBytes;
         }
         if (sampleLoadMode == enSampleLoadMode::kAuto && rawBytes >= kStreamThresholdBytes &&
-            rawBytes > minStreamableBytes)
+            rawBytes > preCacheBytes)
         {
-            return std::min<uint32_t>(rawBytes, maxPreCacheBytes);
+            return preCacheBytes;
         }
         return rawBytes;
     };
@@ -1592,7 +1609,8 @@ void cSampleImporter::calculateFileMemUsage()
         // get file selection size
         for (int i = selectionStart; i < (selectionStart + tempSelectionLength); i++)
         {
-            tempSelectMemorySize += estimateFileRamUsage(currentFolderMemoryFileUsage[i]);
+            tempSelectMemorySize += estimateFileRamUsage(currentFolderMemoryFileUsage[i],
+                                                         currentFolderMemoryFileStereo[i]);
         }
 
         // get size when pasted on current isntrument slot
@@ -1608,7 +1626,8 @@ void cSampleImporter::calculateFileMemUsage()
     }
     else
     {
-        currentSelectMemorySize = estimateFileRamUsage(currentFolderMemoryFileUsage[selectedFile]);
+        currentSelectMemorySize = estimateFileRamUsage(currentFolderMemoryFileUsage[selectedFile],
+                                                       currentFolderMemoryFileStereo[selectedFile]);
 
         if (mtProject.instrument[selectedSlot].isActive)
         {

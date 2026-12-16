@@ -170,8 +170,18 @@ void statusLine(const char* path, uint32_t crc, uint32_t run)
 }
 }   // namespace
 
+// review 2.1 finding 23: the recovery console owns the console slot's bytes only on a develop image with no console module loaded there
+void slotOwner()
+{
+    check(ext::recoveryOwnsSlot(true, ext::Status::kOff), "recovery: develop image, no module: replies into the idle console slot");
+    check(ext::recoveryOwnsSlot(true, ext::Status::kOtherImage), "recovery: develop image, module refused: replies");
+    check(!ext::recoveryOwnsSlot(true, ext::Status::kLoaded), "recovery: a loaded console module (even one without an update hook): its bytes are left alone");
+    check(!ext::recoveryOwnsSlot(false, ext::Status::kOff), "recovery: release image: no recovery console");
+}
+
 int main(int argc, char** argv)
 {
+    slotOwner();
     lines();
     sender();
     if (argc == 4) statusLine(argv[1], uint32_t(strtoul(argv[2], nullptr, 0)), uint32_t(strtoul(argv[3], nullptr, 0)));

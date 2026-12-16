@@ -15,6 +15,7 @@ struct parts_table_data_t
     const uint8_t* rec;   // the Part records (parts::Part), first byte src[0]
     uint8_t stride;             // record size
     const uint8_t* start;       // the start step of each track per Part, 16 bytes a Part (parts::List::start), 0 = step 1
+    const int8_t* tsp;          // the transpose of each track per Part, 16 bytes a Part (parts::List::tsp), 0 = as written
     uint16_t count;             // Parts in the list
     uint16_t top;               // the first row on screen
     uint16_t sel;               // the selected Part
@@ -68,6 +69,7 @@ class cPartsTable : public cDisplayControl
 
     const uint8_t* src(int part) const { return d->rec + part * d->stride; }
     const uint8_t* start(int part) const { return d->start + part * 16; }
+    const int8_t* tspOf(int part) const { return d->tsp + part * 16; }
     int rows() const;
     int stepsOf(int part) const;
     void cells();

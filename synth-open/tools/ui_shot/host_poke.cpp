@@ -11,6 +11,8 @@
 //   importlabels                         the three importer label buffers byte by byte (start/end/play time)
 //   importplayend                        redraw the three importer labels with the play position at the end of the sample
 //   sizes                                sizeof(strProjectFile)
+//   cardlayout                           the card folders of the firmware's own scans (CardLayout.h): "cardlayout root R themes [..] fonts [..] effects [..] env H", the custom themes, fonts
+//                                        and .ptfx files the scans list and an FNV of the wavetable envelope bank the boot read (card_layout_sim.sh)
 //   seeffects                            the effect list of the Sample Editor: "seeffects rows N sel S apply 0|1 [row|row|...]", a row of a moved effect without its card file reads Missing: <name>
 //   samplestat N                         "samplestat N len L peak P sum S fnv H": instrument N's sample after an Apply (septfx_sim.sh)
 //   osclook N                            "osclook N pm P len L start S loop A-B frames F1-F2 cycle C end E": play mode and points of instrument N (osc_prep_sim.sh)
@@ -43,6 +45,7 @@
 //   morphkinds P                         (PATCHFX) the Morph kind of every param (l blend, r rounded, s switch) and the stock names
 //   popup                                the text popup the UI shows now (first line, "popup none" when hidden), for model_rest_sim.sh
 //   popuplines                           every line of that popup, "popuplines 'L1' 'L2'" ("popuplines none" when hidden), for skipback_sim.sh
+//   recents                              the recent projects list of the Project screen: "recents N 'name' ...", for save_fail_sim.sh
 //   rhs                                  the right-hand side of the Synth screen as the UI holds it (the engine the part plays and its voice limit,
 //                                        patch name, polyphony, gain, panning, sends), for model_rest_sim.sh
 //   imode                                the page of the instrument editor: synth (1/3), macros, automation or other (synth_order_sim.sh scenario 12)
@@ -56,12 +59,20 @@
 //                                        give it a wait), for workspace_backup_sim.sh
 //   synthval                             the synth patch editor's selected parameter: its position, the knob scale value (edit mapped, 0 to 1) or the
 //                                        list position, for ui_niceties_sim.sh
+//   drive                                "drive <48 digits>": the Drive mode 0 Clip 1 Sin 2 Fold 3 Wrap of every sample instrument (drive_sim_ui.sh)
+//   freemods N T                         "freemods <slots> | <active> <touched> <sum x10>": the 4 free slots of sample instrument N (0 based, type.dest.amount
+//                                        each) and the free modulator runtime of voice T (G10, mods_free_sim_ui.sh)
+//   modfull N                            "modfull <t.d.a.p1.p2.p3.p4.p5 x4> | <8 tracking amounts>": instrument N's free slots and tracking (G11, mods_page_sim.sh)
+//   trigcount                            "trigcount c0..c7": the note ons per sample track, the Trig env sources (G11, trig_env_sim.sh)
 //   playing                              "playing 0|1": sequencer.isPlay() (ui_niceties_sim.sh)
 //   table N TIC LOOP LEN / table row N R NOTE VOL FXTYPE FXVAL / table bind INSTR N   (FEATURE_TABLES) the table setup of a flow (plus_flows.sh)
 //   partauto P [N X|N off]               (Tracker+ / Mini) part destination N of synth part P (core/AudioEngine/partAuto.h), prints the partauto line
 //   trackmidi on TRACK NOTE | off TRACK    a live note on a track as a MIDI keyboard on its listening channel plays it: Sequencer::handleTrackMidiNoteOn / Off,
 //                                        the note goes to the instrument the track played last (a flow plays its step once first), "trackmidi on|off T=<ms>"
 //   plugpart P                           (the plus sim with a plugin engine) the part controls of PlugSynthVoice: "plugpart P act A bend B tsemi S tgain G tmode M tpos N treq R"
+//   plugsmp P                            (the plus sim with a plugin engine) the sample slot of part P: "plugsmp P frames F status S serial N s0 X calls C"
+//   cardcp SRC DST                       copies a card file (paths from the card root): a file put on the card while the unit runs
+//   wavepin P                            (the plus sim) the sample pin of part P (patch field 101): "wavepin part P param N index V path X written W"
 //   at MS LINE                           LINE runs once the virtual clock reaches MS ms
 //   stepnote TRACK STEP NOTE INSTR       a note on a step of the playing pattern (a Mini flow's setup)
 //   pat MS LINE                          LINE runs MS ms after the pattern screen first showed (a flow's setup after the boot project load)
@@ -84,6 +95,8 @@
 //   macromode [N]                       the project's macro depth mode (plug::macroMode: 0 per patch, 1 Add, 2 Scale), set to N when given: "macromode N" (projset_sim.sh)
 //   patchmode PART                      "patchmode part P scale|add": the macro depth mode of the patch of synth part P (OpenPatch::macroScale)
 //   synthlib save|load PART NAME        the patch library (Patches folder) as the Synth screen uses it: Synth::savePatch / Synth::loadPatch of synth part PART
+//   synthlib ws PART                    Synth::savePatchToWorkspace (what a project save writes for the open slot)
+//   synthlib revert PART NAME           Synth::revertCurrentPatch, the library browser's Cancel (back to the open slot, named NAME)
 //   synthlib init PART                  Synth::initPatch (the Init action), "synthlib engine PART N": Synth::setInstrumentType to the Nth engine of the list
 //   fmsave PATH NAME                    newFileManager.saveProject(PATH, NAME): Save As into Projects folder PATH ("-" for the empty path), the
 //                                       whole save runs in the main loop, "wait" for it. fmopen PATH NAME: newFileManager.openProject, the
@@ -147,6 +160,11 @@ extern int16_t* externalRamEffectsBuff;   // core/source/Tracker.cpp
 #include "fileManagerDefs.h"
 #include "mtStructs.h"
 #include "Synth.h"
+#include "CardLayout.h"
+#include "ThemeManager.h"
+#include "ptfx_manager.h"
+#include "ptfx_paths.h"
+#include "mtWavetableEnvelopes.h"
 #include "open_patch.h"
 #include "host_platform.h"
 #include "displayControls.h"
@@ -158,17 +176,29 @@ extern int16_t* externalRamEffectsBuff;   // core/source/Tracker.cpp
 #endif
 #if defined(PLATFORM_IMX)
 #include "plug_imx.h"
+#include "plug_files_imx.h"
 #endif
 #include "ff_hooks.h"
 #include "stereoPairs.h"
+#include "track_eq.h"
+#include "send_fx.h"
+#include "instrMods.h"
+#include "configEditor/configMenuActions.h"
 #include "fx34.h"
 #include "fx34_io.h"
 #include "mtFollowChord.h"
+#ifdef FEATURE_PLUG_HOST
+#include "track_ui.h"
+#include "tableGridControl.h"
+namespace trackui { extern uint8_t s_row, s_col; extern track_grid_data_t s_data; extern int8_t s_grid; bool eqSet(int track, int row, int pos); int eqGet(int track, int row); bool menuOpened(); }   // track_ui.cpp
+#endif
 #ifdef FEATURE_PARTS
 #include "parts.h"
 #include "songEditor/songEditor.h"
 #endif
 #include "mtAudioEngine.h"
+#include "djf_dsp.h"
+#include "modfx_base.h"
 #include "partAuto.h"
 #include "masterParams/masterParams.h"
 #include "sampleEditor/sampleEditor.h"
@@ -286,7 +316,9 @@ static std::string logosLine()
 }
 #endif
 #endif
-namespace polysynth::open { int hostVoices(int part, char* buf, unsigned n); } // open_synth.cpp (ui_shot overlay, gen_overlay.py)
+namespace polysynth::open { int hostVoices(int part, char* buf, unsigned n); uint32_t hostOverlaps(); } // open_synth.cpp (ui_shot overlay, gen_overlay.py)
+// The Tracker+ and Mini console bridge builds link no open_synth.cpp (hostVoices comes from the devtools UsbTest), so `poke overlaps` reads 0 there: a weak default, the strong one in open_synth.cpp wins
+__attribute__((weak)) uint32_t polysynth::open::hostOverlaps() { return 0; }
 namespace polysynth::open { int hostPart(int part, float* bend, float* range, int* voiceCount); int hostMpeVoices(int part, char* buf, size_t n); }
 namespace polysynth::open { int hostCapSim(int part, int maxVoices); }
 namespace polysynth::open { int hostGain(int part, float* gain, float* voiceGain); }
@@ -765,6 +797,22 @@ void run(const char* line)
             out("synthsend part %d %s = %g", part, which, (double)v);
         }
     }
+    else if (!strcmp(cmd, "synthpan"))
+    {   // synthpan PART VALUE (-100..100): the synth part's panning as the Params page sets it (the project value, then the engine's pan amplifiers).
+        // synth_rec_sim.sh pans the part hard to one side so the left and right of the master output differ (a mono mix of L and L reads wrong)
+        int part = -1;
+        float v = 0.0f;
+        if (sscanf(line, "%*s %d %f", &part, &v) != 2 || part < 0 || part >= kSynthInstrumentsCount || v < -100.0f || v > 100.0f)
+        {
+            out("synthpan: usage synthpan PART -100..100");
+        }
+        else
+        {
+            mtProject.values.synthPart[part].panning = roundf(v);
+            instrumentEditor.setSynthPanning(part, v, false);
+            out("synthpan part %d = %g", part, (double)v);
+        }
+    }
     else if (!strcmp(cmd, "synthfmt"))
     {   // synthfmt PART NAME VALUE: the text the parameter's Metadata::valueFormatter gives VALUE (what the param pages show), "-" without one.
         // On the plus pin the formatter is the closed lib's own code (host_plusproxy.cpp, h2_format)
@@ -781,12 +829,16 @@ void run(const char* line)
             auto& patch = instrumentEditor.getSynth()->getPatch(part);
             const auto& md = patch.getMetadata();
             std::string t = "?";
+            // as the patch editor shows it: the part is the last used instrument while its values are formatted (the Tape File pin lookup)
+            const uint8_t shown = mtProject.values.lastUsedInstrument;
+            mtProject.values.lastUsedInstrument = uint8_t(SYNTH_INSTRUMENTS_START_IDX + part);
             for (size_t i = 0; i < md.params.size(); i++)
                 if (md.params[i].displayName == nm)
                 {
                     t = md.params[i].valueFormatter ? md.params[i].valueFormatter(patch, v) : std::string("-");
                     break;
                 }
+            mtProject.values.lastUsedInstrument = shown;
             out("synthfmt part %d %s %g = %s", part, nm, double(v), t.c_str());
         }
     }
@@ -851,6 +903,30 @@ void run(const char* line)
             }
         }
     }
+    else if (!strcmp(cmd, "cardlayout"))
+    {   // cardlayout: the card folders the firmware's own scans use (CardLayout.h, card_layout_sim.sh): the system root, the custom themes and fonts
+        // ThemeManager lists, the .ptfx files PtfxManager lists and an FNV of the wavetable envelope bank after loadUserWavetablesFromSD
+        FileSystem* cfs = hostp::platform()->getFileSystem();
+        ThemeManager::scanThemesAndFonts();
+        std::string themes, fonts, fx;
+        for (uint8_t i = 3; i < ThemeManager::getThemeCount(); i++) themes += std::string(themes.empty() ? "" : "|") + ThemeManager::getThemeNames()[i];
+        for (uint8_t i = 2; i < ThemeManager::getFontCount(); i++) fonts += std::string(fonts.empty() ? "" : "|") + ThemeManager::getFontNames()[i];
+        {   // the .ptfx files of the folder PtfxPaths resolves (the Sample Editor lists them on the original, picks them on Tracker+ and Mini)
+            static char names[64 * 48];
+            static char* list[64];
+            int cnt = 64;
+            cfs->listDirContents(PtfxPaths::effectsDir(cfs), FileSystem::DirContentType::kFiles,
+                                 [](const char* n) { size_t l = strlen(n); return l > 5 && strcasecmp(n + l - 5, ".ptfx") == 0; },
+                                 names, sizeof names, 48, cnt, list);
+            for (int i = 0; i < cnt; i++) fx += std::string(fx.empty() ? "" : "|") + list[i];
+        }
+        loadUserWavetablesFromSD(cfs);   // what the first user envelope shape in the instrument editor does (gInstrEdit.cpp), once per process
+        uint64_t h = 0xcbf29ce484222325ull;
+        const uint8_t* bank = reinterpret_cast<const uint8_t*>(g_wtEnvelopeBank);
+        for (size_t i = 0; i < sizeof g_wtEnvelopeBank; i++) h = (h ^ bank[i]) * 0x100000001b3ull;
+        const char* rt = cardlayout::root(cfs);
+        out("cardlayout root %s themes [%s] fonts [%s] effects [%s] env %016llx", rt ? rt : "-", themes.c_str(), fonts.c_str(), fx.c_str(), (unsigned long long)h);
+    }
     else if (!strcmp(cmd, "seeffects"))
     {   // the effect list of the Sample Editor as it holds it: the row texts, the selected row and whether Apply works for it (septfx_sim.sh)
         auto& d = sampleEditor.effectListData;
@@ -858,6 +934,11 @@ void run(const char* line)
         for (uint16_t i = 0; i < d.length; i++)
             rows += std::string(i ? "|" : "") + (d.data[i] ? d.data[i] : "(null)");
         out("seeffects rows %u sel %u apply %d [%s]", unsigned(d.length), unsigned(sampleEditor.selectedEffectListIdx), int(sampleEditor.canApplyCurrentEffect()), rows.c_str());
+    }
+    else if (!strcmp(cmd, "sevalue"))
+    {   // sevalue N: the value label of parameter N of the Sample Editor effect as the screen shows it (ce11_ptfx_sim.sh CP6, a file slot says "Select...")
+        const int n = atoi(a);
+        out("sevalue %d [%s]", n, (n >= 0 && n < kMaxParametersInEffect) ? sampleEditor.parameterValueLabelPtr[n] : "-");
     }
     else if (!strcmp(cmd, "samplestat"))
     {   // samplestat N: the sample of instrument N now: length, peak, sum and an FNV-1a 64 of the samples (septfx_sim.sh)
@@ -916,6 +997,67 @@ void run(const char* line)
         out("%s", synthtextLine().c_str());
     else if (!strcmp(cmd, "synthgrid"))
         out("%s", synthgridLine().c_str());
+    else if (!strcmp(cmd, "drive"))
+    {   // drive: the Drive modes (instrMods.h, G4) of the 48 sample instruments as one string of digits 0..3, and the effects page cell of the instrument on screen
+        char d[instrmods::kInstr + 1];
+        for (int i = 0; i < instrmods::kInstr; i++) d[i] = char('0' + instrmods::drive(instrmods::store(), i));
+        d[instrmods::kInstr] = 0;
+        out("drive %s", d);
+    }
+    else if (!strcmp(cmd, "freemods"))
+    {   // freemods N T: the free slots of instrument N and the sums of voice T (instrMods.h, G10)
+        const int ni = atoi(a), t = int(n);
+        std::string l = "freemods";
+        char b[48];
+        for (int k = 0; ni >= 0 && ni < instrmods::kInstr && k < instrmods::kFree; k++)
+        {
+            const instrmods::Slot& x = instrmods::store().slot[ni][k];
+            snprintf(b, sizeof(b), " %d.%d.%d", x.type, x.dest, x.amount);
+            l += b;
+        }
+        const instrmods::Voice* v = (t >= 0 && t < 8) ? instrumentPlayer[t].freeVoice() : nullptr;
+        if (v)
+        {
+            snprintf(b, sizeof(b), " | %d %d", v->active, v->touched);
+            l += b;
+            for (int d = 0; d < instrmods::kSums; d++)
+            {
+                snprintf(b, sizeof(b), " %.4f", double(v->sum[d]));
+                l += b;
+            }
+        }
+        out("%s", l.c_str());
+    }
+    else if (!strcmp(cmd, "modfull"))
+    {   // modfull N: every field of the 4 free slots of instrument N (type.dest.amount.p1.p2.p3.p4.p5) and its 8 tracking amounts (G11 page, mods_page_sim.sh)
+        const int ni = atoi(a);
+        std::string l = "modfull";
+        char b[64];
+        for (int k = 0; ni >= 0 && ni < instrmods::kInstr && k < instrmods::kFree; k++)
+        {
+            const instrmods::Slot& x = instrmods::store().slot[ni][k];
+            snprintf(b, sizeof(b), " %d.%d.%d.%d.%d.%d.%d.%d", x.type, x.dest, x.amount, x.p[0], x.p[1], x.p[2], x.p[3], x.p[4]);
+            l += b;
+        }
+        l += " |";
+        for (int k = 0; ni >= 0 && ni < instrmods::kInstr && k < instrmods::kAmt; k++)
+        {
+            snprintf(b, sizeof(b), " %d", instrmods::store().amt[ni][k]);
+            l += b;
+        }
+        out("%s", l.c_str());
+    }
+    else if (!strcmp(cmd, "trigcount"))
+    {   // trigcount: the note on count of each sample track, the Trig env sources (G11, trig_env_sim.sh)
+        std::string l = "trigcount";
+        char b[16];
+        for (int k = 0; k < instrmods::kTrigTracks; k++)
+        {
+            snprintf(b, sizeof(b), " %u", unsigned(instrmods::trigCounts()[k]));
+            l += b;
+        }
+        out("%s", l.c_str());
+    }
     else if (!strcmp(cmd, "playing"))
         out("playing %d", int(sequencer.isPlay()));
     else if (!strcmp(cmd, "trackmidi"))
@@ -935,7 +1077,43 @@ void run(const char* line)
         out("plugpart %d act %d bend %d tsemi %d tgain %d tmode %d tpos %d treq %d", p, uishotPlugPart(p, 0), uishotPlugPart(p, 1), uishotPlugPart(p, 2),
             uishotPlugPart(p, 3), uishotPlugPart(p, 4), uishotPlugPart(p, 5), uishotPlugPart(p, 6));
     }
+    else if (!strcmp(cmd, "plugsmp"))
+    {   // "plugsmp P": the guest's PLUG_EXT_SAMPLE slot of part P (PlugSynthVoice.cpp smpProbe): frames, load status, serial, first sample and
+        // the cache hits counted since a failed load
+        const int p = atoi(a);
+        out("plugsmp %d frames %d status %d serial %d s0 %d calls %d", p, uishotPlugPart(p, 8), uishotPlugPart(p, 9), uishotPlugPart(p, 10),
+            uishotPlugPart(p, 11), uishotPlugPart(p, 12));
+    }
+    else if (!strcmp(cmd, "wavepin"))
+    {   // "wavepin P": the sample pin of synth part P (plug_files_imx.h WavePin, patch field 101) and whether field 101 is written for the
+        // part's engine: "wavepin part P param N index V path X written W" (path - for none)
+        const int p = atoi(a);
+        const plug::WavePin* w = plug::imxWavePin(p);
+        if (!w)
+            out("wavepin: usage wavepin PART");
+        else
+            out("wavepin part %d param %d index %d path %s written %d", p, int(w->param), int(w->index), w->path[0] ? w->path : "-",
+                int(instrumentEditor.getSynth()->autoPinWritten(p)));
+    }
 #endif
+    else if (!strcmp(cmd, "cardcp"))
+    {   // "cardcp SRC DST": copies the card file SRC to DST (paths on the card, from its root), as a user copies a file onto the card while the
+        // unit runs (USB drive mode). The firmware sees nothing until it opens DST
+        char src[256] = {}, dst[256] = {};
+        if (sscanf(line, "%*s %255s %255s", src, dst) != 2)
+            out("cardcp: usage cardcp SRC DST");
+        else
+        {
+            FILE* in = fopen((hostp::sdRoot() + src).c_str(), "rb");
+            FILE* o = in ? fopen((hostp::sdRoot() + dst).c_str(), "wb") : nullptr;
+            size_t n = 0, got;
+            char buf[4096];
+            while (o && (got = fread(buf, 1, sizeof buf, in)) > 0) n += fwrite(buf, 1, got, o);
+            if (o) fclose(o);
+            if (in) fclose(in);
+            out("cardcp %s %s %s %zu", src, dst, o ? "ok" : "FAILED", n);
+        }
+    }
     else if (!strcmp(cmd, "stepnote"))
     {   // "stepnote TRACK STEP NOTE INSTR": a note on a step of the pattern that plays (a flow's setup on the Mini, which has no pads)
         int v[4] = {0, 0, 0, 0};
@@ -1578,7 +1756,7 @@ void run(const char* line)
         out("textw %s px %d", a, (int)getTextWidth(&fonts[0], a, 32));
     }
     else if (!strcmp(cmd, "popup"))
-    {   // the popup on screen: globalPopupDisplayTime is non zero from show() until hide()
+    {   // the popup on screen: globalPopupDisplayTime is non zero from show() or a notice until hide()
         if (mtPopups.globalPopupDisplayTime && mtPopups.popupData.multiLineText && mtPopups.popupData.textLinesCount)
             out("popup '%s'", mtPopups.popupData.multiLineText[0] ? mtPopups.popupData.multiLineText[0] : "");
         else
@@ -1595,6 +1773,10 @@ void run(const char* line)
         }
         else
             out("popuplines none");
+    }
+    else if (!strcmp(cmd, "overlaps"))
+    {
+        out("overlaps %u", (unsigned)polysynth::open::hostOverlaps());
     }
     else if (!strcmp(cmd, "voices"))
     {
@@ -1865,7 +2047,34 @@ void run(const char* line)
         out("duck: not in this build");
 #endif
     }
+    else if (!strcmp(cmd, "mfx"))
+        out("mfx knob=%u res=%u dtype=%u type=%u send=%u live=%u page=%s place=%u", unsigned(djf::g_ctl.knob), unsigned(djf::g_ctl.res), unsigned(djf::g_ctl.type), unsigned(modfxbase::type),
+            unsigned(modfxbase::send), unsigned(engine.getMixerAndFx()->getModFx()->getType()),
+            !extMasterParams.isLimiterScreen ? "none" : (extMasterParams.fxPage ? "mfx" : "limiter"), (unsigned)extMasterParams.selectedPlaceLimiter);   // DJ filter and ModFX base (master_djf_modfx_sim.sh)
 #ifdef FEATURE_PLUG_HOST   // plugin host commands (project.mtff, inserts): not in the plus sim (stock Tracker+ CE)
+    else if (!strcmp(cmd, "tracks"))
+    {   // the Track Settings overview (track_ui.cpp): the page state, "tracks R" adds the cells of row R as the grid draws them (track_settings_sim.sh)
+        const int r = got >= 2 ? atoi(a) : -1;
+        out("tracks active=%d row=%u col=%u fm=%d", int(trackUiActive()), unsigned(trackui::s_row), unsigned(trackui::s_col), int(newFileManager.getStatus()));
+        out("ctx %s", trackui::s_data.ctx);
+        out("grid handle %d", int(trackui::s_grid));
+        {   // the Track EQ menu: open flag, the band row and the column under the cursor (8 none), the column heads, then a row per band "|bank|type|freq|gain|q|"
+            const track_grid_data_t& m = trackui::s_data;
+            const bool o = trackui::menuOpened();
+            out("eqmenu open=%d band=%u col=%u", int(o), unsigned(o ? m.row : 0), unsigned(o ? m.col : 8));
+            if (o)
+            {
+                out("eqhead |%s|%s|%s|%s|%s|", m.head[0], m.head[1], m.head[2], m.head[3], m.head[4]);
+                for (int b = 0; b < 3; b++) out("eqrow %d %s |%s|%s|%s|%s|%s|", b, m.name[b], m.cell[b][0], m.cell[b][1], m.cell[b][2], m.cell[b][3], m.cell[b][4]);
+                out("eqctx %s", m.ctx);
+            }
+        }
+        if (r >= 0 && r < 16)
+        {
+            const track_grid_data_t& g = trackui::s_data;
+            out("row %d name=%s |%s|%s|%s|%s|%s|%s|%s|%s|", r, g.name[r], g.cell[r][0], g.cell[r][1], g.cell[r][2], g.cell[r][3], g.cell[r][4], g.cell[r][5], g.cell[r][6], g.cell[r][7]);
+        }
+    }
     else if (!strcmp(cmd, "projsave"))
         out("projsave %s", ffHookWorkspaceSave(cWorkspacePath) ? "ok" : "FAILED");   // both sidecars, as the Workspace save
     else if (!strcmp(cmd, "projload"))
@@ -1911,11 +2120,23 @@ void run(const char* line)
         sscanf(line, "%*s %15s %d %63[^\n]", verb, &part, name); // the rest of the line is the name, it may hold spaces
         Synth* sy = instrumentEditor.getSynth();
         if (part < 0 || part >= kSynthInstrumentsCount)
-            out("synthlib: usage synthlib save|load|init|engine PART [NAME|N]");
+            out("synthlib: usage synthlib save|load|ws|revert|init|engine PART [NAME|N]");
         else if (!strcmp(verb, "save"))
             out("synthlib save part %d %s rc=%d", part, name, int(sy->savePatch(part, name)));
         else if (!strcmp(verb, "load"))
             out("synthlib load part %d %s rc=%d", part, name, int(sy->loadPatch(part, name)));
+#if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
+        else if (!strcmp(verb, "ws"))
+        {   // the open slot into its Workspace file, as a project save writes it (Synth::savePatchToWorkspace)
+            sy->setPatchDirty(part);
+            out("synthlib ws part %d saved %d", part, int(sy->savePatchToWorkspace(part)));
+        }
+        else if (!strcmp(verb, "revert"))
+        {   // the library browser's Cancel (cInstrumentEditor::revertPatch): back to the open slot, NAME the name it had
+            sy->revertCurrentPatch(part, name);
+            out("synthlib revert part %d %s", part, name);
+        }
+#endif
         else if (!strcmp(verb, "init"))
         {
             sy->initPatch(part);
@@ -1931,7 +2152,7 @@ void run(const char* line)
             out("synthlib engine part %d %d", part, idx);
         }
         else
-            out("synthlib: usage synthlib save|load|init|engine PART [NAME|N]");
+            out("synthlib: usage synthlib save|load|ws|revert|init|engine PART [NAME|N]");
     }
     else if (!strcmp(cmd, "mtff"))
     {   // the settings project.mtff carries (core/FileManager/projectSidecar.cpp), set and read straight on the core objects: no plugin host, no
@@ -1966,12 +2187,86 @@ void run(const char* line)
     {   // the linked stereo pairs (stereoPairs.h): the engine's mask and what the project load decided for the stereo .pti files
         out("pairs %d stereo %d notice %d fx %d", int(stereopairs::g_mask), newFileManager.getSampleMode() == FileManagerOperation::kLeftAndRight ? 1 : 0, int(stereopairs::g_linkNotice), stereopairs::g_linkNoticeFx ? 1 : 0);
     }
+    else if (!strcmp(cmd, "eq"))
+    {   // eq [T B G]: the Track EQ menu rows as the page edits them (track_ui.cpp eqPut): track T (0 based), band B, gain list position G
+        // (12 = 0 dB, 24 = +12 dB), the band keeps its frequency and Q. Prints every track: active bands and the gains of its three bands
+        int t = 0, b = 0, g = 12;
+        if (sscanf(line, "%*s %d %d %d", &t, &b, &g) == 3 && t >= 0 && t < trackeq::kTracks && b >= 0 && b < trackeq::kBands)
+        {
+            trackui::eqSet(t, 1 + 4 * b + 2, g);
+        }
+        std::string r;
+        for (int k = 0; k < trackeq::kTracks; k++)
+        {
+            const trackeq::Params& p = trackeq::g_params[k];
+            r += (k ? " " : "") + std::to_string(trackeq::activeBands(p)) + ":" + std::to_string(p.gain[0]) + "/" + std::to_string(p.gain[1]) + "/" + std::to_string(p.gain[2]);
+        }
+        out("eq %s", r.c_str());
+    }
+    else if (!strcmp(cmd, "eqt"))
+    {   // eqt [T B Y]: the Band type row (eqPut): track T, band B, type Y (track_eq.h Type, 2 = Bell). Prints every track: active bands and the 3 types
+        int t = 0, b = 0, y = 2;
+        if (sscanf(line, "%*s %d %d %d", &t, &b, &y) == 3 && t >= 0 && t < trackeq::kTracks && b >= 0 && b < trackeq::kBands)
+        {
+            trackui::eqSet(t, 1 + 4 * b, y);
+        }
+        std::string r;
+        for (int k = 0; k < trackeq::kTracks; k++)
+        {
+            const trackeq::Params& p = trackeq::g_params[k];
+            r += (k ? " " : "") + std::to_string(trackeq::activeBands(p)) + ":" + std::to_string(p.type[0]) + "/" + std::to_string(p.type[1]) + "/" + std::to_string(p.type[2]);
+        }
+        out("eqt %s", r.c_str());
+    }
+    else if (!strcmp(cmd, "eqb"))
+    {   // eqb [T P]: the EQ bank row of the Track EQ menu (eqPut): track T (0 based) picks P (0 Own, 1..16). Prints every track as pick:live, then
+        // "b" and the gains of banks 1 and 2, then "f" and the 3 band frequencies of the EQ track 1 edits (gapfill-g6, eq_wire_sim.sh section 8)
+        int t = 0, pk = 0;
+        if (sscanf(line, "%*s %d %d", &t, &pk) == 2 && t >= 0 && t < trackeq::kTracks)
+        {
+            trackui::eqSet(t, 0, pk);
+        }
+        std::string r;
+        for (int k = 0; k < trackeq::kTracks; k++) r += (k ? " " : "") + std::to_string(trackeq::g_pick[k]) + ":" + std::to_string(trackeq::g_live[k]);
+        for (int k = 0; k < 2; k++)
+        {
+            const trackeq::Params& p = trackeq::g_bankParams[k];
+            r += " b" + std::to_string(k + 1) + " " + std::to_string(p.gain[0]) + "/" + std::to_string(p.gain[1]) + "/" + std::to_string(p.gain[2]);
+        }
+        const trackeq::Params& e = trackeq::editParams(0);
+        r += " f " + std::to_string(e.freq[0]) + "/" + std::to_string(e.freq[1]) + "/" + std::to_string(e.freq[2]);
+        out("eqb %s", r.c_str());
+    }
+    else if (!strcmp(cmd, "sendfx"))
+    {   // sendfx: the send effect FX state (gapfill-g12, send_fx_sim.sh): the mask of FX that hold a step value, delay time ms and feedback
+        // 0..255, reverb time, LP and input gain x1000, ModFX return x1000, the delay and reverb volumes the sends use
+        MixerAndFxs<audioEngine::kVoices>* m = engine.getMixerAndFx();
+        out("sendfx m%u dt %d fb %u rt %d lp %d ig %d mx %d dv %u rv %u", unsigned(sendfx::activeMask()), m->getDelay()->getTime(),
+            unsigned(m->getDelay()->getFeedbackRaw()), int(lrintf(m->getPolyverb()->getTime() * 1000.0f)),
+            int(lrintf(m->getPolyverb()->getLP() * 1000.0f)), int(lrintf(m->getPolyverb()->getInputGain() * 1000.0f)),
+            int(lrintf(m->getModFx()->getReturn() * 1000.0f)), unsigned(sendfx::delayVol()), unsigned(sendfx::reverbVol()));
+    }
     else if (!strcmp(cmd, "strumdepth"))
     {
         if (got >= 2) projstore::setStrumRampDepth(atoi(a));
         out("strumdepth %d", projstore::strumRampDepth());
     }
 #endif
+#if defined(FEATURE_PROJECT_STORE) && !defined(PLATFORM_IMX)
+    else if (!strcmp(cmd, "engask"))
+    {   // the original's engine question (projectSidecar.h): 0 none, 1 waiting, 2 on screen
+        out("engask %d", int(projstore::engAskState()));
+    }
+#endif
+    else if (!strcmp(cmd, "recents"))
+    {   // the recent projects list as the Project screen gets it (getProjectRecentList): "recents N 'name' ...", for save_fail_sim.sh (R2-26)
+        char* list[kRecentProjectListLength] = {};
+        int n = kRecentProjectListLength;
+        if (!newFileManager.getProjectRecentList(list, n)) n = 0;
+        std::string t = "recents " + std::to_string(n);
+        for (int i = 0; i < n; i++) t += std::string(" '") + (list[i] ? list[i] : "") + "'";
+        out("%s", t.c_str());
+    }
     else if (!strcmp(cmd, "fmsave") || !strcmp(cmd, "fmopen"))
     {
         char path[300] = {}, name[64] = {};
@@ -2370,7 +2665,7 @@ extern "C" void hostPokePoll()
             starts[t] += pl && !was[t];
             was[t] = pl;
         }
-        n += snprintf(l + n, sizeof l - size_t(n), " pm %d rs %d starts %d,%d play %d,%d", int(in0.playMode), int(in0.repitchSteps()), starts[0], starts[1],
+        n += snprintf(l + n, sizeof l - size_t(n), " pm %d rs %d starts %d,%d play %d,%d", int(in0.playMode), int(in0.repitchValue()), starts[0], starts[1],
                       was[0], was[1]);
         if (prev != l)
         {

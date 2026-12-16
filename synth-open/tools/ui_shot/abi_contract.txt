@@ -1,5 +1,5 @@
 # The plugin ABI contract of the release under test (read by fw_engine_mismatch_sim.sh, scenario 0, so by release_gate.sh).
-# This is ABI 1.4 (PLUG_ABI_MINOR 4, PLUG_HOST_LEVEL 2): what synth-open/plug/plug_abi.h of this tree has to say, line for line. One line per fact:
+# This is ABI 1.6 (PLUG_ABI_MINOR 6, PLUG_HOST_LEVEL 3): what synth-open/plug/plug_abi.h of this tree has to say, line for line. One line per fact:
 #   define NAME VALUE       every PLUG_ #define of the header
 #   struct NAME SHA1        sha1 (first 12 hex digits) of the struct body with comments and white space normalised: field order, types and names, so
 #                           a moved, retyped, renamed or inserted field (a changed offset) turns the gate RED
@@ -13,37 +13,51 @@
 # An intended ABI change: edit plug_abi.h, regenerate this file with the command below, read the diff, say in the commit why.
 #   python3 -I <(sed -n '/^cat >"$WORK\/fwm.py"/,/^PY$/p' fw_engine_mismatch_sim.sh | sed '1d;$d') contract synth-open/plug/plug_abi.h
 # plug_ext_files grew by an optional tail (wave_ref, read_path, next_path: waves by name, merge synth-ab-140-wavename), read only when struct_size covers it, still ABI 1.4: only this struct hash changed.
+# ABI 1.5 (cpu_rules) appended cpu_rules and cpu_rule_count to plug_ext_synth behind view (read only when struct_size covers them, min_host stays 1) and added plug_cpu_rule, PLUG_CPU_RULES_MAX, PLUG_CPU_CAP and PLUG_CPU_MASK.
+# ABI 1.6 (PLUG_EXT_NOTE) added the host query id 8 and plug_ext_note { struct_size, velocity }: a live pointer, the real velocity 0..1 of the note being started (min_host stays 1, host level stays 2). SynthNote.velocity is unchanged (host-vel-210).
+# Host level 3 (release 2.1.0, hostlvl3-210): PLUG_HOST_LEVEL 2 -> 3 and nothing else in this file moves. Level 3 is the 2.1.0 host (engine stage 35,840 B, PLUG_EXT_NOTE), so an engine that needs it declares min_host 3 and 1.4.x and 2.0.x (level 2) refuse it at the scan instead of failing the install with err 13. Every shipped plugin has min_host <= 2 and still loads.
+# PLUG_EXT_SAMPLE (oxide-210, firmware 2.1.0): the host query id 9, plug_ext_sample { struct_size, load, get } and plug_sample { data, frames, rate, base_note, serial }, PLUG_SAMPLE_FRAMES 32768u (one 64 KB int16 slice per part). Additive, the minor and the host level stay (a host without it answers NULL and the engine plays its fallback).
 define PLUG_ABI_MAJOR 1
-define PLUG_ABI_MINOR 4
+define PLUG_ABI_MINOR 6
 define PLUG_CHORD_NO_STRUM 0xFFFFFFFFu
+define PLUG_CPU_RULES_MAX 16u
 define PLUG_DESCRIPTOR __attribute__((section(".rodata.plug_desc"),
 define PLUG_ENTRY __attribute__((used,
 define PLUG_FILES_FRAMES 2048u
 define PLUG_FILES_MAX 1024u
 define PLUG_FILES_PATH 48u
-define PLUG_HOST_LEVEL 2
+define PLUG_HOST_LEVEL 3
 define PLUG_MAGIC 0x31474C50u
+define PLUG_SAMPLE_FRAMES 32768u
 define PLUG_SYNTH_MANIFEST 0x314E5953u
 define PLUG_TEMPO_BEAT_WRAP 1024.0f
 define PLUG_VIEW_MAX 256u
+struct plug_cpu_rule 38db840306b1
 struct plug_desc e4da71fb97e6
 struct plug_ext_chord 8c60c44606c8
 struct plug_ext_files 53a6a4877096
+struct plug_ext_note db6de56c9747
+struct plug_ext_sample 2d2a227f5a00
 struct plug_ext_strum 0c6def9ac376
-struct plug_ext_synth b42c52b23346
+struct plug_ext_synth bda48f1aaab8
 struct plug_ext_tail 9bffd2ea12a5
 struct plug_ext_tempo 926cf6e93c0c
 struct plug_file_header 787039864167
 struct plug_manifest 5a8ae8a94ab8
 struct plug_param 41f195a3c9c4
+struct plug_sample 560881c90ce1
 struct plug_synth_macro 7eefb7391137
 struct plug_synth_param 7f4dc37a7abc
 struct plug_synth_section cf00251d4fc4
+enum PLUG_CPU_CAP 1
 enum PLUG_CPU_CM4F 1
 enum PLUG_CPU_CM7 2
+enum PLUG_CPU_MASK 2
 enum PLUG_CURVE_LINEAR 0
 enum PLUG_EXT_CHORD 6
 enum PLUG_EXT_FILES 5
+enum PLUG_EXT_NOTE 8
+enum PLUG_EXT_SAMPLE 9
 enum PLUG_EXT_STATE 1
 enum PLUG_EXT_STRUM 7
 enum PLUG_EXT_SYNTH 3

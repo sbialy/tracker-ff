@@ -23,4 +23,5 @@ if [ -z "${UI_SHOT_BIN:-}" ]; then
     make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" PLATFORM=IMX PRODUCT="$P" >"$OUT.make.log" 2>&1 || { tail -30 "$OUT.make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "microtune_scl_imx_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 LISTKEYS="$LK" BIN="$BIN" PLAT="$P" exec bash "$HERE/${SCRIPT:-microtune_scl_sim.sh}" "${2:-}"

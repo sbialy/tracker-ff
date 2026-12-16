@@ -70,6 +70,17 @@ void mtEffectModular::configurePlugin(const PtfxHeader& hdr,
     }
 }
 
+void mtEffectModular::unloadPlugin()
+{
+    m_initFunc         = nullptr;
+    m_setParamFunc     = nullptr;
+    m_processBlockFunc = nullptr;
+    m_state            = false;
+    operationType      = OperationType::operationTypeIdle;
+    processing.processParams.state = false;
+    processing.isApplyOnEnd        = false;
+}
+
 void mtEffectModular::setParameter(float& value, int idx)
 {
     if (idx >= 0 && idx < 12)
@@ -84,7 +95,13 @@ uint32_t mtEffectModular::getExpectedProcessLength()
 {
     bool isGenerator = (m_flags & PTFX_FLAG_GENERATOR) != 0;
     if (isGenerator)
+    {
+        // a generator that asked for samples with set_extra_samples (Speech Gen: as long as the text) sets its own length
+        uint32_t requested = m_prependSamples + m_appendSamples;
+        if (requested > 0)
+            return requested;
         return (m_targetLength > 0) ? m_targetLength : 44100;
+    }
     return confirmed[0].selection.length + m_prependSamples + m_appendSamples;
 }
 
@@ -119,6 +136,10 @@ bool mtEffectModular::startProcess()
     m_inputLength = isGenerator ? 0 : confirmed[0].selection.length;
     m_length = getExpectedProcessLength();
     if (m_length == 0)
+        return false;
+    // init and the parameters may have asked for more samples than the check before the start saw (a convolution tail follows the IR)
+    if (isGenerator ? (m_length > maxFrames())
+                    : (static_cast<uint64_t>(confirmed[0].area.length) + m_length > static_cast<uint64_t>(confirmed[0].selection.length) + maxFrames()))
         return false;
 
     m_processedSamples = 0;

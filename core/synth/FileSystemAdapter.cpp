@@ -44,7 +44,8 @@ std::vector<std::string_view> FileSystemAdapter::listFiles(
   tiny_optional<int> /*maxFiles*/)
 {
 
-    memset(listDataName, 0, kMaxFilesListLength);
+    // every pointer of the list, not its first kMaxFilesListLength bytes (a quarter of it): review finding R2-35
+    std::fill_n(listDataName, kMaxFilesListLength, nullptr);
 
     fileCount = kMaxFilesListLength;
     platformFileSystem->listDirContents((pathPrefix + path).c_str(),

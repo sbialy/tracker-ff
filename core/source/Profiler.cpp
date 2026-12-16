@@ -31,7 +31,8 @@ static uint32_t profilerCycles()
 }
 #endif
 
-void Profiler::init()
+// noinline: the stack margin gate (synth-open/tools/stack/stack_margin.py) roots its boot walk at this symbol, LTO would inline it into main
+__attribute__((noinline)) void Profiler::init()
 {
     // allocate and then free all available memory for malloc to claim all space
     // from sbrk, so that mallinfo data includes all of it

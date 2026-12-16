@@ -1,5 +1,6 @@
 #if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
 
+#include "ff_host_seam.h"
 #include "synthPlay/synthPlay.h"
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include "core/interfaceMenuPopup.h"
 #endif
 #include "cr_section_macros.h"
+#include "ff_wdog.h"
 #include "interruptsControl.h"
 #include "mtAudioEngine.h"
 #include "mtConfig.h"
@@ -498,6 +500,7 @@ void cSynthPlay::stop()
     {
         newFileManager.update();
         recUpdate();
+        ffWdogKick();   // up to 30 s in this loop, the main loop does not come round
     }
 #endif
 #ifdef TRACKER_MINI
@@ -1295,6 +1298,7 @@ void cSynthPlay::padNote(uint8_t pad, bool down)
 {
     const uint8_t note = mtPadBoard.getNoteFromPad(pad);
     padsBacklight.setFrontLayer(down, down ? mtConfig.values.padsLightFront : 0, pad);
+    DISABLE_AUDIO_INTERRUPTS();   // MIDI in drives the same router in the audio interrupt (R2-13)
     if (down)
     {
         sp::noteOn(sp::kPad, 0, note, sp::value[sp::kFixedVel]);   // the pads report no velocity: the Fixed vel setting
@@ -1303,6 +1307,8 @@ void cSynthPlay::padNote(uint8_t pad, bool down)
     {
         sp::noteOff(sp::kPad, 0, note);
     }
+    FF_HOST_PREEMPT(FF_PREEMPT_SP_ROUTER);
+    ENABLE_AUDIO_INTERRUPTS();
 }
 
 //=============================================================================================================
@@ -1642,6 +1648,7 @@ static void functRec()
 static void functMiniNote(uint8_t state)
 {
     constexpr uint8_t kMiniNote = 60;   // C4, the note of the preview pad (mtPadBoard getNoteFromPad), the router adds Transpose
+    DISABLE_AUDIO_INTERRUPTS();   // as padNote (R2-13)
     if (state == buttonPress)
     {
         sp::noteOn(sp::kPad, 0, kMiniNote, uint8_t(sp::value[sp::kFixedVel]));
@@ -1650,6 +1657,8 @@ static void functMiniNote(uint8_t state)
     {
         sp::noteOff(sp::kPad, 0, kMiniNote);
     }
+    FF_HOST_PREEMPT(FF_PREEMPT_SP_ROUTER);
+    ENABLE_AUDIO_INTERRUPTS();
 }
 
 // The keyboard takes the F-row (the column buttons): the labels still held their text and showed through the keys, so they are blanked

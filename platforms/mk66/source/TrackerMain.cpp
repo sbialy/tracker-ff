@@ -31,7 +31,7 @@ extern "C" void restartMCU()
     {
         resetAfterPowerOff();
     }
-    platform.resetMCU();
+    platform.resetMCURaw();   // emergency: no card access, an insert start marker stays (a crash)
 }
 
 void updateBuffers(void* bufLeft, void* bufRight)
@@ -61,7 +61,8 @@ void updateInputBuffers(void* data)
 }
 
 //=======================================================================
-void setup()
+// noinline: the stack margin gate roots its boot walk (ResetHandler to Profiler::init) through this symbol, LTO would inline it into main
+__attribute__((noinline)) void setup()
 {
     trackerInstance = Tracker::getInstance();
 
@@ -77,7 +78,8 @@ void setup()
 }
 
 //=======================================================================
-void loop()
+// noinline: the stack margin gate (synth-open/tools/stack/stack_margin.py) roots its main loop walk at this symbol, LTO would inline it into main
+__attribute__((noinline)) void loop()
 {
     // the software watchdog (PlatformImpl.cpp ffWdogTick): a pass of the loop is the sign of life, not while the unit is off or in
     // the power-off sequence (that has its own guard and sleeps without coming round)

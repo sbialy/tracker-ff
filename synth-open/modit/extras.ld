@@ -7,6 +7,7 @@
      theme     the custom theme JSON parser (core/source/ThemeManagerJson.cpp)
      selftest  the factory self test (core/source/mtTest.cpp)
      takefile  the Capture take file writer and reader (core/source/mtSequencer_captureFile.cpp)
+     texts     the random name word tables and the other read only texts (core/source/extrasTextsData.cpp, mtRandomNameTabs.cpp)
      capture   the Capture take logic (core/source/mtSequencer_captureMod.cpp, ext_hooks.capture), its note feed tap stays in the image
    No sub-slot has a fixed size: the linker places each tenant from its real size and pack_ext.py writes the table it reads from the
    __sub_<name>_start / _end symbols into the file (ext_rel_table_t). Every tenant but the last carries its bss as zeros in the file (the next
@@ -19,19 +20,20 @@ SECTIONS
     __ext_base = .;
     __sub_modit_start = .;
     .text : { KEEP(*(.text.plug_entry))
-              *(EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o) .text*
-                EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o) .rodata*)
+              *(EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o *extrasTextsData.o *mtRandomNameTabs.o *ThemesExtra.o *LiberationSans-*.o) .text*
+                EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o *extrasTextsData.o *mtRandomNameTabs.o *ThemesExtra.o *LiberationSans-*.o) .rodata*)
               . = ALIGN(4); __init_array_start = .; KEEP(*(.init_array*)) __init_array_end = .; . = ALIGN(8); }
     __rw_start = .;
-    .data : { *(EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o) .data*) . = ALIGN(8); }
+    .data : { *(EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o *extrasTextsData.o *mtRandomNameTabs.o *ThemesExtra.o *LiberationSans-*.o) .data*) . = ALIGN(8); }
     /* the pattern buffer of the IT import (__NOINIT(EXTERNAL_RAM), SDRAM in the image) is plain bss here: it need not survive a reset */
-    .bss_modit (NOLOAD) : { *(EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o) .bss*
-                              EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o) COMMON)
-                            *(EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o) .noinit.$EXTERNAL_RAM*) . = ALIGN(8); }
+    .bss_modit (NOLOAD) : { *(EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o *extrasTextsData.o *mtRandomNameTabs.o *ThemesExtra.o *LiberationSans-*.o) .bss*
+                              EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o *extrasTextsData.o *mtRandomNameTabs.o *ThemesExtra.o *LiberationSans-*.o) COMMON)
+                            *(EXCLUDE_FILE(*mtSequencer_captureMod.o *mtSequencer_captureFile.o *ThemeManagerJson.o *mtTest.o *extrasTextsData.o *mtRandomNameTabs.o *ThemesExtra.o *LiberationSans-*.o) .noinit.$EXTERNAL_RAM*) . = ALIGN(8); }
     __sub_modit_end = .;
     .theme (MODULE_BASE + ALIGN(. - MODULE_BASE, EXT_SUB_ALIGN)) : { __sub_theme_start = .; *ThemeManagerJson.o(.text* .rodata* .data* .bss* COMMON .noinit.$EXTERNAL_RAM*) . = ALIGN(8); __sub_theme_end = .; }
     .selftest (MODULE_BASE + ALIGN(. - MODULE_BASE, EXT_SUB_ALIGN)) : { __sub_selftest_start = .; *mtTest.o(.text* .rodata* .data* .bss* COMMON .noinit.$EXTERNAL_RAM*) . = ALIGN(8); __sub_selftest_end = .; }
     .takefile (MODULE_BASE + ALIGN(. - MODULE_BASE, EXT_SUB_ALIGN)) : { __sub_takefile_start = .; *mtSequencer_captureFile.o(.text* .rodata* .data* .bss* COMMON .noinit.$EXTERNAL_RAM*) . = ALIGN(8); __sub_takefile_end = .; }
+    .texts (MODULE_BASE + ALIGN(. - MODULE_BASE, EXT_SUB_ALIGN)) : { __sub_texts_start = .; *extrasTextsData.o(.text* .rodata* .data* .bss* COMMON .noinit.$EXTERNAL_RAM*) *mtRandomNameTabs.o(.text* .rodata* .data* .bss* COMMON .noinit.$EXTERNAL_RAM*) *ThemesExtra.o(.text* .rodata* .data* .bss* COMMON .noinit.$EXTERNAL_RAM*) *LiberationSans-*.o(.text* .rodata* .data* .bss* COMMON .noinit.$EXTERNAL_RAM*) . = ALIGN(8); __sub_texts_end = .; }
     .cap (MODULE_BASE + ALIGN(. - MODULE_BASE, EXT_SUB_ALIGN)) : { __sub_capture_start = .; *mtSequencer_captureMod.o(.text* .rodata* .data*) . = ALIGN(8); }
     __image_end = .;
     .bss (NOLOAD) : { *mtSequencer_captureMod.o(.bss* COMMON .noinit.$EXTERNAL_RAM*) . = ALIGN(8); }

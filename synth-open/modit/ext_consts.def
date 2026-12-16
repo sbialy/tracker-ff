@@ -1,0 +1,26 @@
+// The compile-time constants the extras tenants inline from the image's headers (ext_abi.h EXTRAS_ABI_MAJOR / EXTRAS_ABI_MINOR). The size and offset lock of ext_layout.def
+// covers the types, not a #define or constexpr the tenant code bakes in at its own compile time (a memory size, an array bound, the op numbers of a hook): the
+// image could change one and the extras file packed earlier would keep the old value (review 2.1 finding 18). ext_abi_check.py reads the value of each name from the
+// header named here and records it in ext_abi.lock as `const NAME value`, so a change without an ABI bump fails the release gate like a layout change.
+// EXT_CONST("NAME", "path of the header that defines it"): an integer #define or a constexpr, a simple expression of integers (* + - << and parentheses).
+// To add one: the tenant code (core/makefile MODIT_OBJS sources, synth-open/modit/modit_entry.cpp) uses it and the image's behaviour depends on its value.
+// Then `python3 synth-open/tools/ext_abi_check.py --update` (and a bump of the ABI number when the extras file of the previous release is still in use).
+EXT_CONST("CAPTURE_OP_TICK", "core/source/mtCapture.h")
+EXT_CONST("CAPTURE_OP_COMMIT", "core/source/mtCapture.h")
+EXT_CONST("CAPTURE_OP_CLEAR", "core/source/mtCapture.h")
+EXT_CONST("CAPTURE_OP_COUNT", "core/source/mtCapture.h")
+EXT_CONST("CAPTURE_OP_TAKE", "core/source/mtCapture.h")
+EXT_CONST("CAPTURE_OP_END", "core/source/mtCapture.h")
+EXT_CONST("CAPTURE_OP_FLUSHNOW", "core/source/mtCapture.h")
+EXT_CONST("CAPTURE_OP_FILE", "core/source/mtCapture.h")
+EXT_CONST("EXT_SELFTEST_SETUP", "core/include/ext_abi.h")
+EXT_CONST("EXT_SELFTEST_START", "core/include/ext_abi.h")
+EXT_CONST("EXT_SELFTEST_LOOP", "core/include/ext_abi.h")
+EXT_CONST("DEFAULT_INSTRUMENT_VOLUME", "core/source/mtStructs.h")
+EXT_CONST("DELAY_MEMORY_SIZE", "core/source/mtStructs.h")
+EXT_CONST("EDIT_BUFF_SIZE", "core/source/mtStructs.h")
+EXT_CONST("EXTERAL_MEMORY_ADDRESS", "core/source/mtStructs.h")
+EXT_CONST("TOTAL_EXTERNAL_MEMORY", "core/source/mtStructs.h")
+EXT_CONST("MAX_16BIT", "core/source/mtStructs.h")
+EXT_CONST("PATCH_SIZE", "core/source/mtStructs.h")
+EXT_CONST("SONG_MAX", "core/source/mtStructs.h")

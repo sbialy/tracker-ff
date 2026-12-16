@@ -9,9 +9,43 @@
 #endif
 // the Snap FX latch (FX_TYPE_SNAP) of a track ends: a new pass, a new pattern, a new take. Nothing without the plugin host build
 #ifdef FEATURE_FF_CORE
-#define SNAP_FX_RESET(track) snapFxReset(track)
+#define SNAP_FX_RESET(track) (snapFxReset(track), flowReset(track)) // the flow FX state (HOP, RMX, INS) ends with it
 #else
 #define SNAP_FX_RESET(track) ((void)0)
+#endif
+
+// groove tables (mtSequencer_groove.inc): the step length of a track after its step moved on (a zero entry skips the step without time),
+// the sync of the length at the start of a step, the skip of a zero length step that starts from Play or a jump
+#ifdef FEATURE_FF_CORE
+#define GROOVE_AFTER_STEP(row)                                                         \
+    for (int grvSkip = 0; grvSkip < grooves::kEntries && grooveSkipHere(row); grvSkip++) \
+        switchRowStep(row);                                                             \
+    grooveSync(row)
+#define GROOVE_STEP_START(row, playerRow)  \
+    if (playerRow.uStep == 1)              \
+    {                                      \
+        grooveSync(row);                   \
+        if (grooveSkipHere(row))           \
+            return;                        \
+    }
+#else
+#define GROOVE_AFTER_STEP(row) ((void)0)
+#define GROOVE_STEP_START(row, playerRow) ((void)0)
+#endif
+
+// the flow step FX (HOP, RMX, INS: mtSequencer_flow.inc). Nothing without the plugin host build
+#ifdef FEATURE_FF_CORE
+#define FLOW_STEP_BEGIN(row) flowStepBegin(row)
+#define FLOW_JUMP(row, firstPos, lastPos) flowJump(row, firstPos, lastPos)
+#define FLOW_STEP_END(row) flowStepEnd(row)
+#define FLOW_INS_TAKE(row, step) flowInsTake(row, step)
+#define FLOW_QUIET(row) flowQuiet(row)
+#else
+#define FLOW_STEP_BEGIN(row) ((void)0)
+#define FLOW_JUMP(row, firstPos, lastPos) false
+#define FLOW_STEP_END(row) ((void)0)
+#define FLOW_INS_TAKE(row, step) ((void)0)
+#define FLOW_QUIET(row) false
 #endif
 
 #ifdef FEATURE_SYNTH_OPEN

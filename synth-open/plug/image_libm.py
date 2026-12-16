@@ -45,7 +45,10 @@ def elf_symbols(raw):
             if not nm or shndx == 0:
                 continue
             a = strtab[4] + nm
-            out.setdefault(raw[a:raw.index(b"\0", a)].decode("latin1"), (val, size))
+            name = raw[a:raw.index(b"\0", a)].decode("latin1")
+            out.setdefault(name, (val, size))
+            if ".lto_priv." in name:   # LTO renames file statics to "<mangled>.lto_priv.N": also list them by the plain name
+                out.setdefault(name.split(".lto_priv.")[0], (val, size))
     return out
 
 

@@ -2,6 +2,8 @@
 #include "mtAudioEngine.h"
 #endif
 #include "fx_auto_mute.h"
+#include "djf_dsp.h"
+#include "modfx_base.h"
 #include "stereoPairs.h"
 #include "ampLogarythmicValues.h"
 #include "mtMasterEnhancer.h"
@@ -13,6 +15,7 @@
 #include <masterParams/masterParams.h>
 #ifdef FEATURE_PLUG_HOST
 #include "plug_ui.h"
+#include "track_ui.h"
 #endif
 
 static const uint16_t framesPlaces[8][4] = {
@@ -31,15 +34,7 @@ const char* const saturationListTexts[kSaturationTypeEnd] = { "Hard Clip",
                                                              "Saturate",
                                                              "Overdrive",
                                                              "Drive+"
-#ifdef FEATURE_FF_DIRT
-                                                             ,
-                                                             "Dirt Soft",
-                                                             "Dirt Hard",
-                                                             "Dirt Fold",
-                                                             "Dirt Asym",
-                                                             "Dirt Crush"
-#endif
-#if defined(FEATURE_SAT_SOFTKNEE) && !defined(FEATURE_FF_DIRT)
+#if defined(FEATURE_SAT_SOFTKNEE)
                                                              // 5..9, the Dirt values of FF builds: never listed (plug_ui.cpp)
                                                              ,
                                                              "Hard Clip",
@@ -265,7 +260,7 @@ void cMasterParams::initDisplayControls()
     saturationListData.linesCount = std::min<uint16_t>(kSatListCount, 14);
     saturationListData.start = 0;
     saturationListData.length = kSatListCount;
-#if defined(FEATURE_SAT_SOFTKNEE) && !defined(FEATURE_PLUG_HOST) && !defined(FEATURE_FF_DIRT)
+#if defined(FEATURE_SAT_SOFTKNEE) && !defined(FEATURE_PLUG_HOST)
     saturationListData.data = (char**)saturationListNames;
 #else
     saturationListData.data = (char**)saturationListTexts;
@@ -669,7 +664,7 @@ void cMasterParams::showLimiterScreen()
     {
         barData[i].value = display.getTheme().white;
     }
-    barData[3].value = display.getTheme().cyan;
+    barData[3].value = fxPage ? display.getTheme().white : display.getTheme().cyan;   // the meter column is a value bar on the DJ+ModFX page
 
     titleBar->show();
     titleBar->setTitle("Master Limiter");
@@ -697,8 +692,20 @@ void cMasterParams::showLimiterScreen()
     display.setControlText(label[5], " ");
 #endif
     display.setControlText2(label[5], " ");
-    display.setControlText(label[6], " ");
+    display.setControlText(label[6], "DJ+ModFX");   // button 6: the third page, the DJ filter and ModFX of the master bus
     display.setControlText2(label[6], " ");
+    if (fxPage)
+    {
+        titleBar->setTitle("DJ Filter and ModFX");
+        display.setControlText(label[0], "DJ Filter");
+        display.setControlText(label[1], "DJ Res");
+        display.setControlText(label[2], "DJ Type");
+        display.setControlText(label[3], "ModFX Type");
+        display.setControlText2(label[3], " ");
+        display.setControlText(label[4], "ModFX Send");
+        display.setControlText(label[5], "Limiter");
+        display.setControlText(label[6], " ");
+    }
     display.setControlText(label[7], "Back");
     display.setControlText2(label[7], " ");
 
@@ -709,7 +716,7 @@ void cMasterParams::showLimiterScreen()
     uint32_t gradient = (display.getTheme().barShadow > 0 ? controlStyleGradient : 0);
 
     display.setControlStyle(barControl[3],
-                            controlStyleReverse_0_100 | controlStyleBackground | shadow | gradient);
+                            (fxPage ? controlStyleValue_0_100 : controlStyleReverse_0_100) | controlStyleBackground | shadow | gradient);
     display.setControlColors(barControl[3], levelBarColors[3]);
     for (uint8_t i = 0; i < 8; i++)
     {
@@ -730,10 +737,22 @@ void cMasterParams::showLimiterScreen()
         display.refreshControl(barControl[i]);
     }
 
-    display.setControlValue(label[3], 0);
+    display.setControlValue(label[3], fxPage ? 1 : 0);   // the ModFX Type column of the DJ+ModFX page has a value text, the meter column none
     display.refreshControl(bgLabel);
     display.setControlValue(bgLabel, 255); // 0b10111111
 
+    if (fxPage)
+    {
+        display.setControlHide(limiterSidechainList);   // the sidechain list of the limiter page: column 4 is a bar here
+        display.refreshControl(limiterSidechainList);
+        setBarBipolar(0, true);                   // the DJ filter: low-pass left of the middle, high-pass right of it
+        showMfxFilter();
+        showMfxRes();
+        showMfxDjType();
+        showMfxType();
+        showMfxSend();
+    }
+    else
 #ifdef FEATURE_SEND_DUCK
     if (duckPage)
     {
@@ -776,7 +795,7 @@ void cMasterParams::showLimiterScreen()
 
     // empty space covers
     display.setControlPosition(blankSpaceCover[0], (800 / 8) * 5 + 2, -1);
-    display.setControlSize(blankSpaceCover[0], (800 / 1) * 3 - 3, -1);
+    display.setControlSize(blankSpaceCover[0], (800 / 8) * 3 - 3, -1);
     display.setControlShow(blankSpaceCover[0]);
     display.refreshControl(blankSpaceCover[0]);
 
@@ -867,6 +886,7 @@ void cMasterParams::showLimiterSidechain()
 }
 
 #include "gMasterParams_duck.inc"
+#include "gMasterParams_mfx.inc"
 
 // EQ
 
@@ -931,11 +951,12 @@ void cMasterParams::showEqualizerScreen()
 
     for (uint8_t band = 0; band < 5; band++)
     {
+        setBarBipolar(band, true); // 0 dB in the middle
         showEqualizerBand(band);
     }
 
     frameData.placesCount = 5;
-    frameData.startPlace = selectedPlaceLimiter;
+    frameData.startPlace = selectedPlaceEqualizer;
     frameData.places[0] = &framesPlaces[0][0];
     frameData.places[1] = &framesPlaces[1][0];
     frameData.places[2] = &framesPlaces[2][0];
@@ -957,7 +978,7 @@ void cMasterParams::showEqualizerScreen()
 
     // empty space covers
     display.setControlPosition(blankSpaceCover[0], (800 / 8) * 5 + 2, -1);
-    display.setControlSize(blankSpaceCover[0], (800 / 1) * 3 - 3, -1);
+    display.setControlSize(blankSpaceCover[0], (800 / 8) * 3 - 3, -1);
     display.setControlShow(blankSpaceCover[0]);
     display.refreshControl(blankSpaceCover[0]);
 
@@ -984,8 +1005,8 @@ void cMasterParams::showEqualizerBand(uint8_t n)
 
     sprintf(eqBandAdjustment[n], "%.2f dB", selectedBandIndB);
 
-    uint8_t barValue = map(
-      mtProject.values.eqBandAdjustment[n], BAND_ADJUSTMENT_MIN, BAND_ADJUSTMENT_MAX, 0.0f, 100.0f);
+    int8_t barValue = map(
+      mtProject.values.eqBandAdjustment[n], BAND_ADJUSTMENT_MIN, BAND_ADJUSTMENT_MAX, -100.0f, 100.0f);
 
     display.setControlValue(barControl[n], barValue);
     display.refreshControl(barControl[n]);
@@ -1082,10 +1103,23 @@ void cMasterParams::resizeToDefaultConfig()
     }
 }
 
+void cMasterParams::setBarBipolar(uint8_t col, bool on)
+{   // add and remove the style bits, a replaced style would also drop the bar's show state
+    constexpr uint32_t kBipolar = controlStyleValueLeftRight_100_100 | controlStyleCenterTick;
+    display.setRemoveControlStyle(barControl[col], on ? controlStyleValue_0_100 | controlStyleReverse_0_100 : kBipolar | controlStyleReverse_0_100);
+    display.setAddControlStyle(barControl[col], on ? kBipolar : uint32_t(controlStyleValue_0_100));
+}
+
 void cMasterParams::resizeBarControl(displayMode val)
 {
     uint32_t shadow = (display.getTheme().bottomScreenShadow > 0 ? controlStyleBottomShadow : 0);
     uint32_t gradient = (display.getTheme().barShadow > 0 ? controlStyleGradient : 0);
+
+    for (uint8_t i = 0; i < 8; i++)
+    {   // the columns start unipolar on every page, the EQ and the insert pages ask for the bipolar bar after this
+        if (!(i == 3 && val == displayMode::masterValues && isLimiterScreen))
+            setBarBipolar(i, false);
+    }
 
     // the track strips: Track N sits in slot N on every page. On the Mixer a linked stereo pair is two strips (L meter in the odd slot, R meter in
     // the even one) under ONE header and ONE mute label that span both slots, the follower's own header and label are hidden

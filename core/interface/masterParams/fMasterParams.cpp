@@ -1,3 +1,5 @@
+#include "djf_dsp.h"
+#include "modfx_base.h"
 #include "mtAudioEngine.h"
 #include "stereoPairs.h"
 #include "fx_auto_mute.h"
@@ -26,6 +28,7 @@
 #ifdef FEATURE_PLUG_HOST
 #include "plug_host.h"
 #include "plug_ui.h"
+#include "track_ui.h"
 #endif
 
 cMasterParams masterParams;
@@ -74,6 +77,9 @@ static void functSelectLimiterRelease();
 static void functSelectLimiterThreshold();
 static void functSelectLimiterSidechain();
 static void functLimiterCancel();
+static void functToggleMfxPage();
+static void functSelectMfxType();
+static void functMfxBack();
 #ifdef FEATURE_SEND_DUCK
 static void functToggleDuckPage();
 #endif
@@ -283,6 +289,7 @@ void cMasterParams::start(uint32_t options)
     // releasing Menu on the Master box starts the module again with option 0: the Inserts page stays up
     const bool miniInserts = moduleMode == 0 && plugUiActive();
 #endif
+    FF_MP_TRK_START_DECL(moduleMode);
     if (moduleMode == 1)
         displayType = displayMode::masterValues;
     else if (moduleMode == 2)
@@ -290,8 +297,8 @@ void cMasterParams::start(uint32_t options)
     else if (moduleMode == 3)
         displayType = displayMode::mixerDelayReverb;
 #if defined(TRACKER_MINI) && defined(FEATURE_PLUG_HOST)
-    else if (moduleMode == 4)
-    {   // the Menu popup's Master Inserts mode (interfaceMenuPopup.cpp): the Inserts page on top of the Master values screen
+    else if (moduleMode == 4 || moduleMode == 5)
+    {   // the Menu popup's Master Inserts and Track Settings modes (interfaceMenuPopup.cpp): the Inserts page on top of the Master values screen
         displayType = displayMode::masterValues;
         isDelayScreen = isReverbScreen = isLimiterScreen = isEqualizerScreen = false;
     }
@@ -349,8 +356,10 @@ void cMasterParams::start(uint32_t options)
 #if defined(TRACKER_MINI) && defined(FEATURE_PLUG_HOST)
     if (moduleMode == 4 || miniInserts) plugUiOpen();
 #endif
+    FF_MP_TRK_START_OPEN(moduleMode);
 
     displayTypeBeforeMasterPress = displayType;
+    FF_MP_TRK_SNAPSHOT();
     isDelayScreenBeforeMasterPress = isDelayScreen;
     isReverbScreenBeforeMasterPress = isReverbScreen;
     isLimiterScreenBeforeMasterPress = isLimiterScreen;
@@ -378,6 +387,7 @@ uint8_t cMasterParams::getCurrentModeIdx()
 {
 #if defined(TRACKER_MINI) && defined(FEATURE_PLUG_HOST)
     if (plugUiActive()) return 3;   // the Menu popup's Master Inserts mode, the next Master pick wraps to the Master values
+    if (trackUiActive()) return 4;  // the Track Settings mode
 #endif
     return displayType == displayMode::masterValues ? 0
                                                     : (displayType == displayMode::mixer ? 1 : 2);
@@ -541,6 +551,7 @@ static void functEncoder(int16_t value)
         return;
     }
 
+    FF_MP_TRK_OR_RETURN(trackUiEncoder(value));
     FF_MP_PLUG_OR_RETURN(plugUiEncoder(value));
     if (MP->isDelayScreen)
     {
@@ -579,8 +590,9 @@ static void functEncoder(int16_t value)
             case 0: changeLimiterAttack(value); break;
             case 1: changeLimiterRelease(value); break;
             case 2: changeLimiterTreshold(value); break;
+            case 3: FF_MP_MFX_PLACE3(value, false); break;   // the ModFX Type column of the DJ+ModFX page, the meter column elsewhere
             case 4:
-                changeLimiterSidechain(interfaceGlobals.invertValForList ? -value : value);
+                changeLimiterSidechain(interfaceGlobals.invertValForList && !MP->fxPage ? -value : value);   // the ModFX Send bar of the DJ+ModFX page is no list
                 break;
             default: break;
         }
@@ -613,6 +625,7 @@ static void functLeft()
         return;
     }
 
+    FF_MP_TRK_OR_RETURN(trackUiArrow(0));
     FF_MP_PLUG_OR_RETURN(plugUiArrow(0));
     if (MP->isDelayScreen)
     {
@@ -634,7 +647,7 @@ static void functLeft()
     }
     else if (MP->isLimiterScreen)
     {
-        if (MP->selectedPlaceLimiter == 4)
+        if (MP->selectedPlaceLimiter == 4 && !MP->fxPage)   // the limiter pages skip the meter column, the DJ+ModFX page does not
             MP->selectedPlaceLimiter = 2;
         else if (MP->selectedPlaceLimiter > 0)
             MP->selectedPlaceLimiter--;
@@ -678,6 +691,7 @@ static void functRight()
         return;
     }
 
+    FF_MP_TRK_OR_RETURN(trackUiArrow(1));
     FF_MP_PLUG_OR_RETURN(plugUiArrow(1));
     if (MP->isDelayScreen)
     {
@@ -699,7 +713,7 @@ static void functRight()
     }
     else if (MP->isLimiterScreen)
     {
-        if (MP->selectedPlaceLimiter == 2)
+        if (MP->selectedPlaceLimiter == 2 && !MP->fxPage)   // the limiter pages skip the meter column, the DJ+ModFX page does not
             MP->selectedPlaceLimiter = 4;
         else if (MP->selectedPlaceLimiter < MP->frameData.placesCount - 1)
             MP->selectedPlaceLimiter++;
@@ -783,6 +797,7 @@ static void functUp()
         return;
     }
 
+    FF_MP_TRK_OR_RETURN(trackUiArrow(2));
     FF_MP_PLUG_OR_RETURN(plugUiArrow(2));
     if (MP->isDelayScreen)
     {
@@ -817,7 +832,8 @@ static void functUp()
             case 0: changeLimiterAttack(1); break;
             case 1: changeLimiterRelease(1); break;
             case 2: changeLimiterTreshold(1); break;
-            case 4: changeLimiterSidechain(-1); break;
+            case 3: FF_MP_MFX_PLACE3(1, false); break;
+            case 4: changeLimiterSidechain(MP->fxPage ? 1 : -1); break;   // a list steps the other way, the ModFX Send bar does not
             default: break;
         }
     }
@@ -888,6 +904,7 @@ static void functDown()
         return;
     }
 
+    FF_MP_TRK_OR_RETURN(trackUiArrow(3));
     FF_MP_PLUG_OR_RETURN(plugUiArrow(3));
     if (MP->isDelayScreen)
     {
@@ -922,7 +939,8 @@ static void functDown()
             case 0: changeLimiterAttack(-1); break;
             case 1: changeLimiterRelease(-1); break;
             case 2: changeLimiterTreshold(-1); break;
-            case 4: changeLimiterSidechain(1); break;
+            case 3: FF_MP_MFX_PLACE3(-1, false); break;
+            case 4: changeLimiterSidechain(MP->fxPage ? -1 : 1); break;
             default: break;
         }
     }
@@ -994,6 +1012,7 @@ static void functDelete()
         return;
     }
 
+    FF_MP_TRK_OR_RETURN(trackUiDelete());
     FF_MP_PLUG_OR_RETURN(plugUiDelete());
     if (MP->isDelayScreen)
     {
@@ -1028,6 +1047,7 @@ static void functDelete()
             case 0: setDefaultLimiterAttack(); break;
             case 1: setDefaultLimiterRelease(); break;
             case 2: setDefaultLimiterTreshold(); break;
+            case 3: FF_MP_MFX_PLACE3(0, true); break;
             case 4: setDefaultLimiterSidechain(); break;
             default: break;
         }
@@ -1172,6 +1192,7 @@ void cMasterParams::switchScreen()
     selectedPlace = 0;
 
     FF_MP_PLUG_OR_RETURN(switchToMaster()); // the Inserts page is the last stop of the cycle, the next press wraps to the first Master page
+    FF_MP_TRK_NEXT_OR_RETURN();             // the Track Settings overview comes before the Inserts page
 
     if (displayType == displayMode::masterValues)
     {
@@ -1189,7 +1210,7 @@ void cMasterParams::switchScreen()
             switchToEqualizerScreen();
         else
         {
-            FF_MP_PLUG_CYCLE_INSERTS_OR_RETURN(); // last stop: the Inserts page, built on top of the Master values screen
+            FF_MP_TRK_CYCLE_OR_RETURN(); // after Global Mixer: the Track Settings overview, then the Inserts page (last stop)
             switchToMaster();
         }
     }
@@ -1218,7 +1239,10 @@ void cMasterParams::returnToScreen()
         else if (isEqualizerScreenBeforeMasterPress)
             MP->switchToEqualizerScreen();
         else
+        {
             switchToMaster();
+            FF_MP_TRK_RETURN(); // the press started on the Track Settings overview
+        }
     }
     else if (displayTypeBeforeMasterPress == cMasterParams::displayMode::mixerDelayReverb)
     {
@@ -1360,8 +1384,13 @@ void cMasterParams::switchToLimiterScreen()
     ip->setButtonObj(interfaceButton0, buttonPress, functSelectLimiterAttack);
     ip->setButtonObj(interfaceButton1, buttonPress, functSelectLimiterRelease);
     ip->setButtonObj(interfaceButton2, buttonPress, functSelectLimiterThreshold);
+    if (fxPage)
+        ip->setButtonObj(interfaceButton3, buttonPress, functSelectMfxType);   // the ModFX Type column, the meter column elsewhere
     ip->setButtonObj(interfaceButton4, buttonPress, functSelectLimiterSidechain);
     ffMpDuckPageButton(ip);
+    ip->setButtonObj(interfaceButton6, buttonPress, functToggleMfxPage);   // DJ filter and ModFX, the third page
+    if (fxPage)
+        ip->setButtonObj(interfaceButton5, buttonPress, functMfxBack);     // ... and back from it to the limiter page
     ip->setButtonObj(interfaceButton7, buttonPress, functLimiterCancel);
 
     keyboardManager.deactivateKeyboard();
@@ -1550,6 +1579,7 @@ static void functSelectLimiterThreshold()
 
 static void functSelectLimiterSidechain()
 {
+    FF_MP_MFX_SELECT_OR_RETURN();
     FF_MP_DUCK_SIDECHAIN_OR_RETURN();
     if (MP->selectedPlaceLimiter == 4) // zmienianie pozycji listy przyciskiem pod ekranem
     {
@@ -1573,6 +1603,7 @@ static void functLimiterCancel()
 }
 
 #include "fMasterParams_duckpage.inc"
+#include "fMasterParams_mfx.inc"
 
 // equalizer
 static void functSelectEqualizerBand(uint8_t n, uint8_t state)
@@ -2227,6 +2258,8 @@ static void functSwitchModeMaster(uint8_t state)
     if (state == buttonPress)
     {
         MP->displayTypeBeforeMasterPress = MP->displayType;
+        FF_MP_TRK_SNAPSHOT();
+        FF_MP_TRK_SHIFT_PRESS();
         MP->isDelayScreenBeforeMasterPress = MP->isDelayScreen;
         MP->isReverbScreenBeforeMasterPress = MP->isReverbScreen;
         MP->isLimiterScreenBeforeMasterPress = MP->isLimiterScreen;
@@ -2253,6 +2286,7 @@ static void functSwitchModeMaster(uint8_t state)
         {
             if (MP->showMasterVolumeOnHold)
             {
+                FF_MP_TRK_SHIFT_RELEASE_OR_RETURN();
                 MP->switchScreen();
             }
             else
@@ -2307,6 +2341,7 @@ void changeVolume(int16_t value)
 void changeLimiterAttack(int16_t value)
 {
     FF_MP_DUCK_EDIT_OR_RETURN(0, value, false);
+    FF_MP_MFX_EDIT_OR_RETURN(0, value, false);
     value *= LIMITER_ATTACK_MAX / 1000;
 
     if (mtProject.values.limiterAttack + value < LIMITER_ATTACK_MIN)
@@ -2326,6 +2361,7 @@ void changeLimiterAttack(int16_t value)
 void changeLimiterRelease(int16_t value)
 {
     FF_MP_DUCK_EDIT_OR_RETURN(1, value, false);
+    FF_MP_MFX_EDIT_OR_RETURN(1, value, false);
     value *= (LIMITER_RELEASE_MAX / 1000);
 
     if (mtProject.values.limiterRelease + value < LIMITER_RELEASE_MIN)
@@ -2345,6 +2381,7 @@ void changeLimiterRelease(int16_t value)
 void changeLimiterTreshold(int16_t value)
 {
     FF_MP_DUCK_EDIT_OR_RETURN(2, value, false);
+    FF_MP_MFX_EDIT_OR_RETURN(2, value, false);
     int32_t val =
       value * LIMITER_THRESHOLD_MAX /
       100; // mnoznik jest na tyle duzy ze przy mocnym pokreceniu iloczyn przekracza 16bit
@@ -2373,6 +2410,7 @@ void changeLimiterTreshold(int16_t value)
 void changeLimiterSidechain(int16_t value)
 {
     FF_MP_DUCK_EDIT_OR_RETURN(4, value, false);
+    FF_MP_MFX_EDIT_OR_RETURN(4, value, false);
     if (mtProject.values.limiterSidechain + value < LIMITER_SIDECHAIN_MIN)
         mtProject.values.limiterSidechain = LIMITER_SIDECHAIN_MIN;
     else if (mtProject.values.limiterSidechain + value > LIMITER_SIDECHAIN_MAX)
@@ -2468,6 +2506,7 @@ void setDefaultSaturationType()
 void setDefaultLimiterAttack()
 {
     FF_MP_DUCK_EDIT_OR_RETURN(0, 0, true);
+    FF_MP_MFX_EDIT_OR_RETURN(0, 0, true);
     mtProject.values.limiterAttack = 100;
     engine.setLimiterAttack(mtProject.values.limiterAttack);
 
@@ -2478,6 +2517,7 @@ void setDefaultLimiterAttack()
 void setDefaultLimiterRelease()
 {
     FF_MP_DUCK_EDIT_OR_RETURN(1, 0, true);
+    FF_MP_MFX_EDIT_OR_RETURN(1, 0, true);
     mtProject.values.limiterRelease = 0.512;
 
     engine.setLimiterRelease(mtProject.values.limiterRelease);
@@ -2489,6 +2529,7 @@ void setDefaultLimiterRelease()
 void setDefaultLimiterTreshold()
 {
     FF_MP_DUCK_EDIT_OR_RETURN(2, 0, true);
+    FF_MP_MFX_EDIT_OR_RETURN(2, 0, true);
     mtProject.values.limiterThreshold = LIMITER_THRESHOLD_DEFAULT;
     engine.setLimiterThreshold(mtProject.values.limiterThreshold);
 
@@ -2500,6 +2541,7 @@ void setDefaultLimiterTreshold()
 void setDefaultLimiterSidechain()
 {
     FF_MP_DUCK_EDIT_OR_RETURN(4, 0, true);
+    FF_MP_MFX_EDIT_OR_RETURN(4, 0, true);
     mtProject.values.limiterSidechain = LIMITER_SIDECHAIN_DEFAULT;
     engine.setLimiterSidechain(mtProject.values.limiterSidechain);
 
@@ -3181,6 +3223,19 @@ void changeMixerOnMidiCC(uint8_t cc_idx, uint8_t cc_value)
 {
     constexpr uint8_t MIXER_CC_RANGE_MIN = 71;
     constexpr uint8_t MIXER_CC_RANGE_MAX = 82;
+    constexpr uint8_t DJF_CC_KNOB = 89; // m8g-djf: the DJ filter of the master bus, 64 = middle = off
+    constexpr uint8_t DJF_CC_RES = 90;
+
+    if (cc_idx == DJF_CC_KNOB)
+    {
+        djf::setKnob(djf::knobFromCc(cc_value));
+        return;
+    }
+    if (cc_idx == DJF_CC_RES)
+    {
+        djf::setRes(djf::resFromCc(cc_value));
+        return;
+    }
 
     if (cc_idx > MIXER_CC_RANGE_MAX)
         return;

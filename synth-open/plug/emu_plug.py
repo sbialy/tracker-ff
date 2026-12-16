@@ -50,7 +50,7 @@ def f32(x):
 
 
 def bench_input(blocks):
-    """The input of plug_bench.cpp, bit exact: every float operation rounded once, fmaf rounded once (the bench spells the
+    """The input of the removed plug_bench.cpp (last in 34a6a2d2), bit exact: every float operation rounded once, fmaf rounded once (the bench spells the
     fused ones with __builtin_fmaf so the firmware flags cannot change them)."""
     c02, c08, c005 = f32(Fraction(2, 10)), f32(Fraction(8, 10)), f32(Fraction(5, 100))
     lcg, base_l, base_r = 12345, [], []

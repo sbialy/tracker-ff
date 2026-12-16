@@ -61,7 +61,7 @@
 #define FF_IF_PARTS_PERFORMANCE_OR_RETURN(button)                                                               \
     if ((button) == interfaceButtonPerformance && parts::playing())                                             \
     {                                                                                                           \
-        mtPopups.show(0, "A Part is playing", "stop it to use Performance"); /* timed: an info popup would stay up */ \
+        mtPopups.showInfoNotice("A Part is playing", "stop it to use Performance"); \
         return;                                                                                                 \
     }
 #else

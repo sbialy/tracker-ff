@@ -23,9 +23,7 @@ extern "C"
 //							DEFINICJE
 // #########################################################################
 
-const uint8_t controlsCount = 65;
-const uint32_t controlsRamStartAddress = 150000;
-const uint32_t controlsRamAddressStep = 8192;
+const uint8_t controlsCount = 67;   // was 65: the Mini builds 66 controls before the Track Settings grid (synth-open/track_ui.cpp), which is the 67th
 
 const uint32_t imgRamAddress = 670000;
 const uint32_t imgSizeMax = 1000000 - imgRamAddress;
@@ -136,7 +134,7 @@ enum controlsStyle
     controlStyleNoTransparency = (1 << 15),
 
     controlStyleValueLeftRight_100_100 = (1 << 16),
-    controlStyleValueLeftRight_24_24 = (1 << 17),
+    controlStyleCenterTick = (1 << 17), // a 1 px line at the zero of a controlStyleValueLeftRight_100_100 bar
     controlStyleValue_0_100 = (1 << 18),
     controlStyleValueNumberOnly = (1 << 19),
     controlStyleCompareTwoValues = (1 << 20),
@@ -220,7 +218,9 @@ struct strControlProperties
 
 struct strFont
 {
-    uint8_t data[148];
+    // The start of the font's metric block. Only 148 bytes are metrics; see
+    // displayList::kFontMetricsSize for why more are kept.
+    uint8_t data[256];
     uint32_t size;
     int16_t handle;
     uint32_t address;

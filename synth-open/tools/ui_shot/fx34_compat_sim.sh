@@ -92,9 +92,11 @@ fresh() { rm -rf "$1"; mkdir -p "$1/Plugins/Master" "$1/Plugins/Synth"; }
 # ui_shot BIN SD "script": the stdout lines of the script
 ui() { ASAN_OPTIONS=detect_leaks=0 "$1" "$2" "$3" 2>"$WORK/err.txt" || { echo "ui_shot failed:"; tail -5 "$WORK/err.txt"; fails=$((fails+1)); }; }
 # The cap= token of the project.mtff header is the kMtffMax of the build that wrote it (32768 on the base, 40960 since Table lite):
-# it is a build constant, not project data, so the header line is compared with that token masked. Every other byte counts.
+# it is a build constant, not project data, so the header line is compared with that token masked. Every other byte counts, except the dead bytes of a
+# pattern file that clearPattern now zeroes (mtp_norm.py: FX value of a type 0 slot, header padding, tempoRezerwa, crc).
 tree_sums() { (cd "$1" && find . -type f -not -path './Plugins/*' | sort | while IFS= read -r f; do
     case "$f" in */project.mtff) printf '%s  %s\n' "$(sed -E '1s/ cap=[0-9]+$/ cap=N/' "$f" | shasum | cut -d' ' -f1)" "$f" ;;
+                 *.mtp) printf '%s  %s\n' "$(python3 -I "$HERE/mtp_norm.py" "$f" | shasum | cut -d' ' -f1)" "$f" ;;
                  *) shasum "$f" ;; esac; done); }
 hex_of() { od -An -tx1 "$1" | tr -d ' \n'; }
 

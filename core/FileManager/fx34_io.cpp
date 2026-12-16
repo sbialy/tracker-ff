@@ -3,6 +3,7 @@
 #include "fileManager.h"
 #include "fileTransfer.h"
 #include "fileManagerDefs.h"
+#include "fileReplace.h"
 #include "mtSequencer.h"
 #include "log.h"
 #include "tapeFx.h"
@@ -53,7 +54,7 @@ bool sidecarPath(const char* mtp, char* out, size_t cap, bool old = false)
 int readAll(const char* path, uint8_t* buf, size_t cap)
 {
     FileSystem* f = fs();
-    if (!f->exists(path))
+    if (!filereplace::recoverOn(f, path)) // a write cut between its two renames left the old file at <path>.bak
         return -1;
     const size_t size = f->getFileSize(path);
     if (size == 0 || size > cap)
@@ -66,19 +67,24 @@ int readAll(const char* path, uint8_t* buf, size_t cap)
     return n == int32_t(size) ? int(size) : -1;
 }
 
+// whole to <path>.tmp, then in place of the old file (fileReplace.h, finding 20): a power cut never leaves a cut sidecar
 bool writeAll(const char* path, const uint8_t* buf, size_t n)
 {
     FileSystem* f = fs();
-    if (f->exists(path))
-        f->remove(path);
-    auto [ok, h] = f->openFile(path, FileSystem::FileOpenMode::kWriteCreateNew);
+    const char* const tmp = filereplace::tmpOf(path);
+    if (tmp == nullptr)
+        return false;
+    if (f->exists(tmp))
+        f->remove(tmp);
+    auto [ok, h] = f->openFile(tmp, FileSystem::FileOpenMode::kWriteCreateNew);
     if (!ok)
         return false;
     const int32_t w = f->writeFile(buf, n, h);
     f->closeFile(h);
-    if (w != int32_t(n))
+    if (w != int32_t(n) || !filereplace::commitOn(f, tmp, path))
     {
-        f->remove(path);
+        if (f->exists(tmp))
+            f->remove(tmp);
         return false;
     }
     return true;
@@ -228,7 +234,7 @@ Guard before(const char* mtpPath)
     if (!fx34::enabled())
         return g;
     char* const sc = s_pathA;
-    if (!sidecarPath(mtpPath, sc, PATCH_SIZE) || !fs()->exists(sc))
+    if (!sidecarPath(mtpPath, sc, PATCH_SIZE) || !filereplace::recoverOn(fs(), sc))
         return g;
     g.sidecar = true;
     uint32_t bound, have;

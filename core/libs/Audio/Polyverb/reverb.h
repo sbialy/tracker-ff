@@ -338,6 +338,11 @@ class Reverb
     // write position and the LFO phase move as Process() would move them, so the next block with sound modulates as it would have.
     inline void SkipQuiet(size_t size)
     {
+#ifdef FW_STEREO_SENDS
+        // a side tail still pending: the lines are below 1 LSB, ring 3 to zero for the next side
+        if (side_tail_ != 0)
+            EndSideTail(kSideTail);
+#endif
         engine_.Skip(size / 2);
         lp_decay_0_ = 0;
         lp_decay_1_ = 0;
@@ -356,6 +361,11 @@ class Reverb
 
     inline void SetLP(float lp) { lp_ = lp; }
 
+    // gapfill-g12: read back for the send FX sim (inline, no code unless used)
+    inline float GetTime() const { return reverb_time_; }
+    inline float GetLP() const { return lp_; }
+    inline float GetInputGain() const { return input_gain_; }
+
     inline void SetPredelayLength(float length)
     {
         predelay_length_ = length * predelay_buffer_size_;
@@ -364,6 +374,9 @@ class Reverb
     inline void Reset()
     {
         engine_.Reset();
+#ifdef FW_STEREO_SENDS
+        side_tail_ = 0;
+#endif
 #ifdef FEATURE_SYNTH_OPEN
         quiet_samples_ = kQuietSamples;
 #endif
@@ -374,6 +387,23 @@ class Reverb
     }
 
     inline void SetActiveThreshold(float) {}
+
+#ifdef FW_STEREO_SENDS
+    // Review 2.1 R2-25: after the last side block the side lines run on a silent side (the caller passes a block of zeros to Process while
+    // this is true) for kSideTail ticks, so the side in flight in the predelay and the diffusers rings out instead of being cut. Then ring 3
+    // goes to zero once (6,272 B of SDRAM): the next side starts from clean lines, not from the old side's samples. kSideTail: the longest
+    // predelay (2500) and about 21 passes of the longest diffuser (264) at diffusion 0.625, the rest is below -85 dB
+    static constexpr uint32_t kSideTail = 8192;
+    inline bool SideTailPending() const { return side_tail_ != 0; }
+    // after Process: sideLive = the block had a side of its own (not the zeros of the tail)
+    inline void SideBlockDone(bool sideLive, size_t size)
+    {
+        if (sideLive)
+            side_tail_ = kSideTail;
+        else if (side_tail_ != 0)
+            EndSideTail(size / 2);
+    }
+#endif
 
   private:
     // The rings. E: the lines of Memory end at 7800 (ap1 0, ap2 76, ap3 184, ap4 345, dap1a 610, dap1b 1702,
@@ -420,6 +450,18 @@ class Reverb
 #ifdef FW_STEREO_SENDS
     float s1_, s2_, s3_, s4_, s5_; // halfband history of the side input
     float lp_decay_s_;             // its input low pass
+    uint32_t side_tail_ = 0;       // ticks the side lines still run on a silent side (SideTailPending)
+
+    __attribute__((noinline)) void EndSideTail(size_t ticks)
+    {
+        if (side_tail_ > ticks)
+        {
+            side_tail_ -= ticks;
+            return;
+        }
+        side_tail_ = 0;
+        engine_.ClearRing3();
+    }
 #endif
 
     void ClearRate()

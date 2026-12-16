@@ -88,6 +88,18 @@ int main(int argc, char** argv)
         snprintf(nm, sizeof nm, "tone %.2f Hz", f0);
         prepare(s, f0, nm, true);
     }
+    {   // a clipped full scale tone (review 2.1 finding 4): the difference of two frames spans -65535..65535, its square does not fit an int32, so the
+        // YIN difference and the cycle follower's match score must square in 64 bits (they wrapped negative and picked a wrong period)
+        const float f0 = 131.47f;
+        std::vector<int16_t> s(60000);
+        for (size_t i = 0; i < s.size(); i++)
+        {
+            float t = i / 44100.0f, ph = 2.0f * (float)M_PI * f0 * t;
+            float v = 32767.0f * 40.0f * (sinf(ph) + 0.3f * sinf(2 * ph + 0.3f));
+            s[i] = (int16_t)(v > 32767.0f ? 32767.0f : v < -32768.0f ? -32768.0f : v);   // all but a square wave, every half period jumps 65535
+        }
+        prepare(s, f0, "clipped full scale tone", true, 1.0f);
+    }
     {   // a note whose pitch falls 1.5 % (Carrie White falls 1.2 %): every output cycle must be P frames, so the period of the
         // output measured late in the row is P, and cycle c + 100 lines up with cycle c
         std::vector<int16_t> g(66000);

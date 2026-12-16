@@ -17,6 +17,8 @@ class mtEffectModular : public mtEffect
                          PtfxInitFunc initFunc,
                          PtfxSetParamFunc setParamFunc,
                          PtfxProcessBlockFunc processBlockFunc);
+    // drops the plug-in code pointers: nothing of the previous plug-in runs when a load failed
+    void unloadPlugin();
 
     virtual void setParameter(float& value, int idx) override;
     virtual bool startProcess() override;
@@ -31,8 +33,10 @@ class mtEffectModular : public mtEffect
     void setTargetLength(uint32_t len) { m_targetLength = len; }
     void setExtraSamples(uint32_t prependSamples, uint32_t appendSamples)
     {
-        m_prependSamples = prependSamples;
-        m_appendSamples  = appendSamples;
+        // a plug-in value is not trusted: the sum stays far below 2^32 and processSelection / startProcess compare it to the buffer
+        constexpr uint32_t kMaxExtra = 1u << 26;
+        m_prependSamples = prependSamples > kMaxExtra ? kMaxExtra : prependSamples;
+        m_appendSamples  = appendSamples > kMaxExtra ? kMaxExtra : appendSamples;
     }
     void setLoadedData(bool loaded) { processing.isLoadedData = loaded; }
 

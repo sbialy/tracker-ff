@@ -370,6 +370,7 @@ static bool rpnCC(uint8_t src, uint8_t channel, uint8_t number, uint8_t val)
 
 bool controlChange(uint8_t src, uint8_t channel, uint8_t number, uint8_t val)
 {
+    val &= 0x7F; // a data byte has 7 bits: a USB host that sends more must not scale CC 11 into a negative morph (review finding R2-30)
     if (number == 101 || number == 100 || number == 6 || number == 38)
     {
         return rpnCC(src, channel, number, val);

@@ -344,9 +344,14 @@ void checkConfig()
         }
     }
 
-    if (mtConfig.midi.programIn > 1)
+    if (mtConfig.midi.programIn > kProgramInPattern)
     {
         mtConfig.midi.programIn = 0;
+    }
+
+    if (mtConfig.midi.glideMode >= kMidiGlideModes)
+    {
+        mtConfig.midi.glideMode = kMidiGlideOff;
     }
 
     // VALUES CHECK  --------------------
@@ -545,6 +550,7 @@ void resetConfig()
         mtConfig.midi.trackNotesInChannel[i] = 0;
     }
     mtConfig.midi.programIn = 0;
+    mtConfig.midi.glideMode = kMidiGlideOff;
 
     // values ----------------------------------------
     mtConfig.values.padsLightBack = PADS_LIGHT_BACK_DEFAULT;

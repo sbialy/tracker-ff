@@ -73,14 +73,27 @@ inline void copyName(char* dst, const char* src, int len)
 
 namespace sc
 {
+// The writers below append to b (cap bytes) at n and return the new length. Text that does not fit is an overflow: the result is then
+// kOver past cap (cap + 1) and stays there through every later call, so one check of the final length (n > cap) catches a cut at any
+// point. Without that latch a text that hit cap exactly read as complete, cut mid line (poly-neon-review-210 finding 1).
+inline int over(int cap) { return cap + 1; }
 inline int putStr(char* b, int n, int cap, const char* s)
 {
     while (*s && n < cap) b[n++] = *s++;
-    return n;
+    return *s || n > cap ? over(cap) : n;
 }
 inline int putHex(char* b, int n, int cap, uint32_t v)
 {
-    for (int k = 7; k >= 0 && n < cap; k--) b[n++] = "0123456789abcdef"[(v >> (4 * k)) & 15u];
+    if (n + 8 > cap) return over(cap);
+    for (int k = 7; k >= 0; k--) b[n++] = "0123456789abcdef"[(v >> (4 * k)) & 15u];
+    return n;
+}
+// one byte as two hex digits
+inline int putByte(char* b, int n, int cap, uint8_t v)
+{
+    if (n + 2 > cap) return over(cap);
+    b[n++] = "0123456789abcdef"[v >> 4];
+    b[n++] = "0123456789abcdef"[v & 15];
     return n;
 }
 inline int putU(char* b, int n, int cap, uint32_t v)
@@ -92,28 +105,30 @@ inline int putU(char* b, int n, int cap, uint32_t v)
         t[k++] = char('0' + v % 10u);
         v /= 10u;
     } while (v);
-    while (k && n < cap) b[n++] = t[--k];
+    if (n + k > cap) return over(cap);
+    while (k) b[n++] = t[--k];
     return n;
 }
 // Fixed point, 6 decimals, trailing zeros dropped: 30, 0.35, -2.5. |v| is clamped to 1e9.
 inline int putF(char* b, int n, int cap, float f)
 {
     if (!(f == f)) f = 0.0f;
-    if (f < 0.0f && n < cap)
+    if (f < 0.0f)
     {
-        b[n++] = '-';
+        n = putStr(b, n, cap, "-");
         f = -f;
     }
     if (f > 1.0e9f) f = 1.0e9f;
     uint64_t q = uint64_t(double(f) * 1000000.0 + 0.5);
     n = putU(b, n, cap, uint32_t(q / 1000000u));
     uint32_t fr = uint32_t(q % 1000000u);
-    if (fr && n < cap)
+    if (fr)
     {
-        b[n++] = '.';
-        for (uint32_t d = 100000u; fr && d && n < cap; d /= 10u)
+        n = putStr(b, n, cap, ".");
+        for (uint32_t d = 100000u; fr && d && n <= cap; d /= 10u)
         {
-            b[n++] = char('0' + fr / d);
+            const char c[2] = {char('0' + fr / d), 0};
+            n = putStr(b, n, cap, c);
             fr %= d;
         }
     }

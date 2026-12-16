@@ -201,13 +201,23 @@ class cFileManager
     void clearInstrumentChanged(uint8_t instrument);
     void clearSampleChanged(uint8_t instrument);
 
+    // Astra 01: a slot whose sample did not fit in sample memory at load is shown empty, but its file is still the user's.
+    // Save keeps the project .pti of such a slot instead of removing it as deleted
+    void setInstrumentNoSpace(int idx, bool noSpace)
+    {
+        const uint64_t bit = 1ull << idx;
+        instrumentNoSpaceMask = noSpace ? (instrumentNoSpaceMask | bit) : (instrumentNoSpaceMask & ~bit);
+    }
+    bool isInstrumentNoSpace(int idx) const { return (instrumentNoSpaceMask >> idx) & 1u; }
+    void clearInstrumentNoSpaceAll() { instrumentNoSpaceMask = 0; }
+
     bool isProjectStructChanged();
     void setProjectStructChanged();
     void clearProjectChangedFlag();
 
     // getery
     bool projectExist(char* path, char* name);
-    uint8_t getBrowsedFilesList(char*** list, uint32_t** memoryList);
+    uint8_t getBrowsedFilesList(char*** list, uint32_t** memoryList, bool** stereoList = nullptr);
     uint8_t getProjectsList(char*** list);
     uint8_t getModsList(char*** list);
     uint8_t getFirmwaresList(char*** list);
@@ -225,6 +235,7 @@ class cFileManager
     //-------------------------------------------------
     // metody glowne
     bool createNewProjectInWorkspace();
+    void resetProjectInRam();
     bool openProjectFromWorkspace();
 
     bool openProject(char* path, char* name);
@@ -260,7 +271,7 @@ class cFileManager
     bool browseFirmwares();
     bool browseGames();
 
-    void createPatchesFolder();
+    void createPatchesFolder(const char* dir);   // the library folder of the card (Synth.cpp patchesFolder)
 
     const char* getProjectsDefaultPath();
     const char* getModsDefaultPath();
@@ -406,6 +417,7 @@ class cFileManager
     bool saveSampleDataToWorkspace(int idx);
 
     bool saveInstrumentStructToWorkspace(int idx);
+    bool writeInstrumentStructToPath(int idx, const char* path);
 
     void loadProjectValues();
 
@@ -444,7 +456,9 @@ class cFileManager
 
     uint32_t getWaveSizeAndHederIfValid(const char* fileName, strWavFileHeader& header);
     uint32_t getWaveSizeIfValid(const char* filename);
-    uint32_t getWaveSizeAfterConversion(const char* filename, bool countStereo);
+    uint32_t getWaveSizeAfterConversion(const char* filename,
+                                        bool countStereo,
+                                        bool* outIsStereo = nullptr);
 
     bool startNewInstrumentSampleLoad(int idx, char* samplePath, uint32_t& instrumentFileDataOffset);
     bool loadSampleData(int idx,
@@ -473,6 +487,8 @@ class cFileManager
 
   private:
     friend FileManagerOperation;
+    uint64_t instrumentNoSpaceMask = 0;
+    static_assert(kSampleInstrumentsCount <= 64, "one bit per sample slot");
     FileSystem* fileSystem = nullptr;
     Synth* synth;
 
@@ -554,6 +570,16 @@ class cFileManager
 
     void stopOperationWithError(uint8_t error);
 
+public:
+    // A save the card did not finish (fmSaveError, and the sample saves fmImportSampleFromSampleEditorError and fmSaveRecordedError), once
+    // per failed save: the popup title, nullptr when nothing new failed. The UI says so on every screen (Interface::commonThingsUpdate).
+    // Before, only the pattern and the project editor did and the others (sample editor, recorder) cleared the status in silence
+    const char* takeSaveError();
+    // a save that failed before it started (the card refused the file open): the not saved notice, no status or operation change
+    void reportSampleSaveError();
+
+private:
+
     bool createNewEmptyProjectInWorkspace();
 
     uint8_t organizeWorkspaceStep;
@@ -611,7 +637,7 @@ class cFileManager
 
     void moveMemory(uint8_t* memoryStart, uint8_t* memoryEnd, int32_t memoryOffset);
 
-    uint32_t getInstrumentSampleSizeIfValid(const char* filename);
+    uint32_t getInstrumentSampleSizeIfValid(const char* filename, bool* outIsStereo = nullptr);
 
     uint32_t currentInstrumentFileStructSize;
     uint8_t deleteEndSample;
@@ -666,6 +692,7 @@ class cFileManager
     uint8_t openCurrentPos = 0;
 
     static uint32_t currentFolderMemoryFileUsage[list_length_max];
+    static bool currentFolderMemoryFileStereo[list_length_max]; // that entry of the list takes two channels of RAM
 
     // export sound
     void exportSoundEnd();

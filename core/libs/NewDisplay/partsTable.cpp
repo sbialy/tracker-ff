@@ -1,6 +1,7 @@
 #ifdef FEATURE_PARTS
 // The Parts table (partsTableControl.h). Every word of the display list is written here and counted (w()), so the budget holds on the
 // chip as on the host model: glyphs are VERTEX2II words (x < 512) or CELL + VERTEX2F, no coprocessor text.
+#include "DisplayList.h"
 #include "FT812.h"
 #include "display.h"
 #include "displayControls.h"
@@ -97,10 +98,11 @@ cPartsTable::cPartsTable(strControlProperties* properties)
     text = properties->text;
 }
 
+// The words are display-list words. cDisplay::buildControl captures every control into an MCU display list (DisplayList.h), so they go
+// to the open capture: written to the chip's command FIFO they would miss the control's list and the grid would stay blank.
 void cPartsTable::w(uint32_t word)
 {
-    display.getDisplayDriver()->WriteData32(word);
-    display.getDisplayDriver()->IncCMDOffset(4);
+    displayList::put(word);
     words++;
 }
 
@@ -295,13 +297,23 @@ void cPartsTable::update()
             snprintf(t2, sizeof(t2), "F1-F%d = tracks %d-%d", cnt, first + 1, last + 1);
             glyphs(cellX(h0), rowY(kRows) + 2, kFontCell, t2, 0);
         }
-        const int r = d->sel - d->top, c = d->cursor & 15;
-        if (!d->field && r >= 0 && r < n && src(d->sel)[c] && start(d->sel)[c])
-        {   // the cursor cell starts late in its source pattern
-            char t[28];
-            snprintf(t, sizeof(t), "Track %d: from step %d", c + 1, start(d->sel)[c] + 1);
+        int c = d->cursor & 15;
+        for (int k = 0; d->held && k < 16; k++)   // tracks held: the first of them (its transpose is what Shift + Up / Down edits)
+            if (d->held & (1u << k))
+            {
+                c = k;
+                break;
+            }
+        const int r = d->sel - d->top;
+        if (!d->field && r >= 0 && r < n && src(d->sel)[c] && (start(d->sel)[c] || tspOf(d->sel)[c]))
+        {   // the cursor cell starts late in its source pattern and / or plays transposed (m8g-tsp)
+            char t[40];
+            const int st = start(d->sel)[c], tp = tspOf(d->sel)[c];
+            int k = snprintf(t, sizeof(t), "Track %d:", c + 1);
+            if (st) k += snprintf(t + k, sizeof(t) - size_t(k), " from step %d", st + 1);
+            if (tp) snprintf(t + k, sizeof(t) - size_t(k), "%s%+d", st ? ", " : " ", tp);
             w((4UL << 24) | kOrange);
-            glyphs(300, rowY(kRows) + 2, kFontCell, t, 0);
+            glyphs(colOfT(d->hidden, d->cursor & 15) < 8 ? 250 : 40, rowY(kRows) + 2, kFontCell, t, 0);   // the other half: the F-row label (tracks 9-16) is on the right
         }
     }
     if (d->count > kRows)

@@ -333,8 +333,12 @@ void NewList::drawScrollBar()
     int scrollBarY = posY + 8;
     int scrollBarH = height - 14;
 
+    // data->start is the selected row (0 .. length - 1), so the thumb reaches the bottom when the last row is selected.
+    // 2 px stay above the thumb, the travel is shortened by them so the end is flush with the track.
     int scrollH = (scrollBarH * data->linesCount) / data->length;
-    int scrollY = scrollBarY + 2 + (scrollBarH - scrollH) * (data->start / (float)(data->length));
+    int scrollY = scrollBarY + 2;
+    if (data->length > 1)
+        scrollY += (scrollBarH - scrollH - 2) * (data->start / (float)(data->length - 1));
 
     if (style & controlStyleRoundedBorder)
     {

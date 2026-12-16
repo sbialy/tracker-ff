@@ -5,12 +5,13 @@
 # facts verdict.py judges. Expected: base FAIL (no restart, the ring replays loud for ever), branch PASS (silent, one restart, then halted).
 # env: DEVTOOLS (poly-devtools checkout, default ~/prj/poly-devtools/.wt/main), SD_IMG (FAT32 card image, default the speed-audio card), PH (virtual
 # seconds per phase, default 1.0), TOOLCHAIN (arm-none-eabi- prefix of the 12.3 toolchain). Takes 4 to 8 minutes of wall time, run it under
+# Off StoreCI (review 2.1 round 8): set TOOLCHAIN to an internal 12.3 prefix (the default is agt/ on StoreCI) and SD_IMG to an internal card image, NM is exported from TOOLCHAIN for mkresc_imx.sh
 # heavy-slot.sh run test. Then: python3 -I verdict.py <outdir>
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 A=$1; W=$2; mkdir -p $W
 H=${DEVTOOLS:-$HOME/prj/poly-devtools/.wt/main}/tools/renode-gate/speed
-TC=${TOOLCHAIN:-$HOME/prj/poly/agt/12.3.rel1/bin/arm-none-eabi-}; NM=${TC}nm; OD=${TC}objdump
+TC=${TOOLCHAIN:-$HOME/prj/poly/agt/12.3.rel1/bin/arm-none-eabi-}; export NM=${TC}nm; OD=${TC}objdump   # NM is exported: mkresc_imx.sh (poly-devtools renode-gate) defaults it to agt/ on StoreCI, a run without it hangs there
 RENODE=$(ls $HOME/.cache/poly-renode/1.17.1/Renode.app/Contents/MacOS/renode 2>/dev/null || ls $HOME/.cache/poly-renode/1.17.1/renode_*/renode | head -1)
 UPD=$($NM -C $A | awk '$3=="TrackerImpl::update()"||$3=="TrackerImpl::update"{print $1; exit}')
 [ -n "$UPD" ] || UPD=$($NM -C $A | awk '/ T TrackerImpl::update/{print $1; exit}')

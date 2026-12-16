@@ -1,4 +1,5 @@
 #include "convertOldFileVersionVolume.h"
+#include "config.h" // AUDIO_COLD_OS: project load conversions. The two instrument volume ones and convertVolume (inlined into them) are reachable from the sequencer ISR and keep -O2
 
 #include "math.h"
 #include "mtStructs.h"
@@ -30,7 +31,7 @@ constexpr float OLD_MIXER_VOLUME_VALUE_100_IN_DB_1300 = NEW_MIX_VOLUME_VALUE_100
 constexpr float NEW_MIXER_VOLUME_VALUE_1_IN_DB_1302 = -18.0f;
 constexpr float NEW_MIXER_VOLUME_VALUE_100_IN_DB_1302 = 3.0f;
 
-uint8_t ConvertOldFileVersionVolume::convertMixerVolumeVersion1117to1118(uint8_t oldValue)
+AUDIO_COLD_OS uint8_t ConvertOldFileVersionVolume::convertMixerVolumeVersion1117to1118(uint8_t oldValue)
 {
     return convertVolume(oldValue,
                          OLD_VOLUME_VALUE_1_IN_DB_1117,
@@ -46,7 +47,7 @@ uint8_t ConvertOldFileVersionVolume::convertInstrumentVolumeVersion1117to1118(ui
                          NEW_INSTRUMENT_VOLUME_VALUE_1_IN_DB_1118,
                          NEW_INSTRUMENT_VOLUME_VALUE_100_IN_DB_1118);
 }
-uint16_t ConvertOldFileVersionVolume::convertLimiterThresholdVersion110to112(uint16_t oldValue)
+AUDIO_COLD_OS uint16_t ConvertOldFileVersionVolume::convertLimiterThresholdVersion110to112(uint16_t oldValue)
 {
     return convertLinearVolume(oldValue,
                                MAX_SIGNED_16BIT,
@@ -54,7 +55,7 @@ uint16_t ConvertOldFileVersionVolume::convertLimiterThresholdVersion110to112(uin
                                NEW_LIMITER_THRESHOLD_VALUE_100_IN_DB_112);
 }
 
-uint8_t ConvertOldFileVersionVolume::convertMixerVolumeVersion1300to1302(uint8_t oldValue)
+AUDIO_COLD_OS uint8_t ConvertOldFileVersionVolume::convertMixerVolumeVersion1300to1302(uint8_t oldValue)
 {
     return convertVolume(oldValue,
                          OLD_MIXER_VOLUME_VALUE_1_IN_DB_1300,
@@ -91,7 +92,7 @@ uint8_t ConvertOldFileVersionVolume::convertVolume(uint8_t oldValue0To100Range,
     return (uint8_t)result;
 }
 
-uint16_t ConvertOldFileVersionVolume::convertLinearVolume(uint16_t linearValue,
+AUDIO_COLD_OS uint16_t ConvertOldFileVersionVolume::convertLinearVolume(uint16_t linearValue,
                                                           uint16_t linear0dbLevel,
                                                           float newMinInDb,
                                                           float newMaxInDb)

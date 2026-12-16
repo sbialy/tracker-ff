@@ -59,6 +59,8 @@ class cDisplayControl
     bool highPrioRefresh;
 
     uint8_t refresh;
+    // Index of the buffer in cDisplay that holds this control's display list.
+    int8_t fragment = -1;
 
     uint32_t style;
     const char* text;
@@ -77,6 +79,13 @@ class cDisplayControl
     static DisplayDriver* displayDriver;
 
     void string2Bitmaps(int16_t x, int16_t y, const char* string, int8_t length, bool constWidth);
+
+    // Text in 4 B of display list a glyph (8 B past x 511, nothing for a space), where CMD_TEXT makes the coprocessor write 12 B (handle, cell
+    // and vertex): the 8,172 B frame of cDisplay::step3 holds three times the text. drawGlyphs runs inside a BEGIN(BITMAPS) (a text box
+    // draws all its lines in one), drawTextLine is the whole CMD_TEXT replacement for one line (left aligned, OPT_CENTERY at most, else it
+    // is CMD_TEXT). length 0 = up to the terminator, as in API_CMD_TEXT
+    void drawGlyphs(int16_t x, int16_t y, const char* text, int32_t length);
+    void drawTextLine(int16_t x, int16_t y, const char* text, int32_t length, uint16_t options);
 
     bool isStyleSet(controlsStyle style) { return (this->style & style); }
 };

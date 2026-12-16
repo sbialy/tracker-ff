@@ -120,7 +120,7 @@ class cConfigEditor : public ModuleBase
                             uint8_t min,
                             uint8_t max,
                             uint8_t interval,
-                            uint8_t dev,
+                            int8_t dev,
                             const char* zeroText = nullptr);
     void hideConfigList();
 

@@ -53,6 +53,23 @@ struct BankEntry
     char file[kBankFileLen];          // name in /Plugins/Synth
 };
 
+// The name to open for bank entry e (review 2.1 R2-19): the scan lists .plg names up to 39 characters (plug_index.h isPlugName), the bank
+// keeps kBankFileLen - 1, so a longer name was listed but never loaded on the original (kBankNoFile). libFile: the full name of the library
+// entry of the same file (uid and crc), nullptr when the library has none, then the bank's own name
+inline const char* bankFile(const BankEntry& e, const char* libFile)
+{
+    return libFile && libFile[0] ? libFile : e.file;
+}
+
+// The zero padding after a staged image of len bank bytes (review 2.1 R2-27): false when the file's header says more image than the bank
+// holds (the header is outside the CRC, a damaged one with the same uid and crc field would have cleared past the stage)
+inline bool bankPad(uint32_t len, uint32_t imageSize, uint32_t& pad)
+{
+    if (imageSize > len) return false;
+    pad = len - imageSize;
+    return true;
+}
+
 struct Bank
 {
     int n;

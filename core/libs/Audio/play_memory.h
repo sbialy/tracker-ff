@@ -197,7 +197,9 @@ class AudioPlayMemory : public AudioStream
     void envelopeReleaseNoteOn(float milliseconds);
     void envelopeSetLoop(uint8_t state);
     void envelopeSetPassFlag(uint8_t state);
+    void envelopeCurveBlock(uint8_t var);   // volshapes: bend the Saw / Rev Saw ramp of the Amp LFO for the next block (1 Exp up, 2 Exp down), flash
     void envelopeSetIsRandom(bool value);
+    bool envelopeIsRandom() const { return envelope.isRandom; }
     // Random amp LFO of a linked stereo pair: both chains draw from the same seed so L and R hold the same value (0 = own draw, as before)
     void envelopeSetPairSeed(uint32_t seed);
     AUDIO_CORE_FLASH void envelopeSetWavetable(uint8_t mode, uint8_t shape, uint8_t bend, uint8_t sust);
@@ -209,6 +211,7 @@ class AudioPlayMemory : public AudioStream
     uint8_t envelopeGetEndReleaseKill();
     void envelopeClearEndReleaseKill();
     uint8_t envelopeGetState();
+    uint8_t envelopeKeyHeld() const { return envelope.pressedFlag; }   // the key of the note is held (G10 ADSR free slot gate, read once per block)
 
     void envelopeSyncTrackerSeq(uint32_t val, float seqSpeed);
     void envelopeSetSyncStartStep(uint16_t n);
@@ -261,6 +264,10 @@ class AudioPlayMemory : public AudioStream
     audio_block_t* updateBeatSlice();
     audio_block_t* updateGranular();
     audio_block_t* updateWavetable();
+    // Slice and Beat Slice with Play Thru set to Loop
+    void setSliceLoop(uint8_t instrIdx, uint16_t endSlice);
+    audio_block_t* updateSliceLoop();
+    void rebaseSliceLoop();
 
     // singleShot
     audio_block_t* updateSingleShotNormal();
@@ -320,6 +327,9 @@ class AudioPlayMemory : public AudioStream
     int channel;
     int8_t voiceIndex = -1;
     bool currentIsStreamed = false;
+    // Play Thru Loop: 1 this slice note loops the whole sample (set at each slice note-on), 2 and its stream is to start again from the sample's
+    // first frame at the start of the next block. In the padding after currentIsStreamed: no member moves
+    uint8_t sliceLoop = 0;
     uint32_t currentPreCacheFrames = 0;
     const int16_t* currentSliceCacheAddress = nullptr;
     uint32_t currentSliceCacheFrames = 0;
@@ -429,7 +439,10 @@ class AudioPlayMemory : public AudioStream
     } constrainsInSamples;
 
     int32_t interpolationDif;
-    int16_t nextSample;
+    // The pitch unit of the note: an Oscillator note's cycleScale (playLoopForward), 1 for every other note. The note table steps the pitch setters add
+    // (Tune, Finetune, Glide, Slide, Tape) and the glide limits of the kernels are multiplied by it, so they move an Oscillator note in its own units.
+    // In the slot of an int16_t nextSample nothing used and its padding: the class keeps its layout (the player arrays sit in SRAM_DTC on the Plus and the Mini)
+    float pitchScale = 1.0f;
     uint32_t interpolationCondition;
     int16_t currentSampelValue;
 
@@ -468,16 +481,28 @@ class AudioPlayMemory : public AudioStream
     uint8_t oscScan = 0;                         // 1: this voice runs updateOscillator (an Oscillator note, forward, in RAM)
     uint8_t scanFade = 0;                        // crossfade samples left, counting down from 64
     int32_t scanOff = 0;                         // frames between the cycle's loop start and the window being played
+    // Osc retrig Keep: 1 while this voice's last note was an Oscillator one that left its playhead (iPitchCounter, fPitchCounter, loopBackwardFlag)
+    // in its own cycle, so the next Oscillator note can resume the cycle phase. 0 after any other mode played, and until the first Oscillator note
+    uint8_t oscLive = 0;
+    // 1 while the pitch units of the Oscillator note on this voice count the L - 1 positions of the reverse kernel's ring as the cycle (playLoopForward,
+    // syncOscRing): the pitch moves by (L - 1) / L when a Reverse step FX turns the note over
+    uint8_t oscRingScaled = 0;
+    void syncOscRing();
     int32_t scanTarget() const;
     // The loop of a window in frames from `next`: [ls, le), le the first frame after it. xfStart is where the seam crossfade begins (le when off)
     struct ScanWin
     {
         int32_t ls, le, xfStart, xfShift;
     };
-    ScanWin scanWin = {0, 0, 0, 0};    // the window being played
-    ScanWin scanOldWin = {0, 0, 0, 0}; // the window the crossfade leaves
-    int32_t scanOldIp = 0;             // its read position
+    struct ScanOld
+    {
+        int32_t ls, le, xfShift;
+    };
+    // scanWin and scanOld sit at the end of the class: the members after this block keep their offsets, and the class size stays a multiple of 8
+    // (the stride of the player arrays stays one immediate in the SRAM_ITC loops of mtAudioEngine on the Plus and the Mini)
     void scanBounds(int32_t off, ScanWin& w) const;
+    int32_t scanMove(ScanWin& win, int32_t ip);
+    int32_t scanReadOld(const int16_t* in, int32_t ip, const ScanWin& win, uint32_t interp, int32_t frac) const;
     audio_block_t* updateOscillator();
 
     //********
@@ -585,6 +610,12 @@ class AudioPlayMemory : public AudioStream
     AudioPlayMemory* samplePointsSource = nullptr;
     //******************************************************************ENVELOPE PRIVATE BLOCK
     // END****************************************************************************//
+
+    //********** Oscillator Scan windows (play_memory_loop_forward.cpp), last in the class: the hot members of the other kernels keep the short offsets
+    ScanWin scanWin = {0, 0, 0, 0}; // the window being played
+    // the window the crossfade leaves, with its own loop end (a Loop Start or End change between two moves). No xfStart: scanReadOld derives it
+    // from le and xfShift (scanBounds), so the class keeps its size
+    ScanOld scanOld = {0, 0, 0};
 };
 
 extern const uint16_t GRANULAR_TAB_SIZE;

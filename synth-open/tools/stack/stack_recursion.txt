@@ -7,14 +7,12 @@
 # and prints the structural worst case on every run as an open finding. `stack_margin.py --strict-recursion` gates on structural.
 # assumed < structural is a WAIVER: it needs a reason and the follow-up that removes it, and it is the owner's decision.
 
-# SdCard::delete_node (platforms/mk66/3rdparty/SD/SD.cpp:337, recursive call :371, frame 112 B, callee chain 888 B).
-# structural 127: the only bound in the code is the path buffer. removeDirWithFiles (SD.cpp:306-316) copies the path into char buff[256] and
-# calls delete_node(buff, 255, ...), which appends '/' + the entry name and fails with FRESULT 100 before it recurses when i + j >= 255
-# (SD.cpp:354-357). Each nested level adds at least 2 characters ('/x'), so from a 1 character start path the 254 character limit
-# allows 127 nested instances. The firmware has no depth cap of its own (FileBrowser::openFolder has none, the user can delete any
-# folder of the card with functDeleteProject_Confirm, fProjEdit.cpp:1346 > cFileManager::deleteProjectOrFolder). A tree that deep can only come
-# from a PC, the firmware itself creates 3 levels (Workspace/{instruments,patterns,samples}, Projects/<name>/...).
-# assumed 8: WAIVER. 127 levels of 112 B is 14.2 KB, more than the whole 8.5 KB stack room, so the honest bound can never pass. 8 is the
-# deepest tree that still leaves the 512 B floor on the weakest row (9 passes by 2 B). It stays until delete_node has a depth cap
-# (follow-up: depth parameter, cap 8, return an error past it, firmware change, its own round), then structural = assumed = 8.
-recur ^SdCard::delete_node\( structural=127 assumed=8
+# SdCard::delete_node (platforms/mk66/3rdparty/SD/SD.cpp:337, recursive call :378, frame 88 B in the 12.3 release image, 8 levels = +616 B).
+# structural 8: the depth parameter (first call 1) recurses only while depth < kMaxDepth = 8 and fails with FRESULT 101 past it, before it
+# opens the deeper folder (SD.cpp:378, the same in platforms/imx/sdmmc/sd/SD.cpp). The 255 byte path buffer is a second bound: the name copy
+# fails with FRESULT 100 and the loop stops before it nests or unlinks (SD.cpp:369-373, it used to nest into the cut path anyway).
+# Both are tested on both copies of the function by sd_delete_depth_test (run_tests.sh). The firmware makes 3 levels itself
+# (Workspace/{instruments,patterns,samples}, Projects/<name>/...), a deeper tree comes from a PC and is emptied as far as 8 levels and kept.
+# Release image 2.1.0 (review 2.1 1212): main loop static 2632 B, weakest static margin +862 B (ALCO) at the 512 B floor, so the
+# margin holds 3 more levels (11), and --strict-recursion passes. Before the cap: 127 levels of 88 B, main loop 13088 B, margin -9594 B.
+recur ^SdCard::delete_node\( structural=8 assumed=8

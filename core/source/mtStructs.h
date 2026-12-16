@@ -76,7 +76,11 @@ const uint32_t TOTAL_EXTERNAL_MEMORY = (64 * 1024 * 1024); // 64 MB
 // User decision 2026-11-20 (P12 round 2): a further 176 KiB of standing headroom for the remaining IMX feature rounds (Patch FX bank,
 // Morph and the later P12 rows), so this constant is not touched every round.
 // Total IMX cut 512 KiB: 96 mtff + 144 inserts + 96 synth slots + 176 headroom.
-const uint32_t SAMPLE_MEMORY_SIZE = ((60 * 1024 - 96 - 96 - 144 - 96 - 176) * 1024); // ~60 MB minus 64 KB for pattern buffers, 32 KB for the 1.4.0 SDRAM growth, 96 KB for project.mtff (projectSidecar.cpp: two 40 KiB kMtffMax buffers and the shared paths, 82,692 B of SDRAM), 144 KB for the master insert host, 96 KB for the synth plugin code slots and 176 KB of headroom for the IMX feature rounds
+// User decision 2026-12-02 (M8 gap merge into 2.1.0): the pool goes from 62.29 MB (60,832 KiB) to 60.00 MB (58,592 KiB = 59,998,208 B), a further
+// 2,240 KiB. The M8 gap features overflowed EXTERNAL_RAM by about 9.7 KB on Plus and Mini, the rest stays as SDRAM headroom.
+// Round poly-psyn-host-210 (2.1.0, hub default the user can flip): a further 512 KiB pay for the CE .psyn engine arena
+// (core/synth/engines/PsynSynthVoice.cpp s_arenaMem, psynimx::kArenaBytes): 59,998,208 -> 59,473,920 B of sample memory (-0.87 %).
+const uint32_t SAMPLE_MEMORY_SIZE = ((60 * 1024 - 96 - 96 - 144 - 96 - 176 - 2240 - 512) * 1024); // ~60 MB minus 64 KB for pattern buffers, 32 KB for the 1.4.0 SDRAM growth, 96 KB for project.mtff (projectSidecar.cpp: two 40 KiB kMtffMax buffers and the shared paths, 82,692 B of SDRAM), 144 KB for the master insert host, 96 KB for the synth plugin code slots and 176 KB of headroom for the IMX feature rounds
 #endif
 
 #if defined(PLATFORM_IMX) && (defined(FEATURE_EXT_IMX) || defined(UISHOT_EXT_IMX))
@@ -148,13 +152,13 @@ const uint8_t SYNTH_INSTRUMENTS_START_IDX = MIDI_INSTRUMENTS_START_IDX + kMidiIn
 const uint8_t PATTERN_INDEX_MIN = 1;
 const uint8_t PATTERN_INDEX_MAX = 255;
 
-const uint8_t FX_MAX = 56; // list positions, kept above the last FX of the list (features-140: Morph, Chance FX, Tape, rel140-snapfx: Snap, rel141-tables: TBL, nna-fx: NNA)
+const uint8_t FX_MAX = 72; // (gapfill-g12: 64 -> 72 for the send effect FX 64..71) (m8g: FX_COUNT + 2) list positions, kept above the last FX of the list (features-140: Morph, Chance FX, Tape, rel140-snapfx: Snap, rel141-tables: TBL, nna-fx: NNA)
 #ifdef FEATURE_SYNTH_OPEN
-const uint8_t FX_COUNT = 54; // + "NNA", + "Patch" (FX_TYPE_PATCH_CHANGE) and "Morph" (FX_TYPE_PATCH_MORPH), SYNTH_OPEN only, + "Strum" (FX_TYPE_STRUM), + "Chance FX" (FX_TYPE_COND), + "Tape" (Stop and Start), + "Snap", + "Table"
+const uint8_t FX_COUNT = 71; // + 8 send effect FX (gapfill-g12), + "EQ bank" (gapfill-g6), + "ModFX send", "ModFX type" (m8g-modfx), + "DJ Filter" (m8g-djf), + "Hop", "Remix", "Trig next" (m8g-flow), + "Groove" (m8g-groove), + "Transpose" (m8g-tsp), + "NNA", + "Patch" (FX_TYPE_PATCH_CHANGE) and "Morph" (FX_TYPE_PATCH_MORPH), SYNTH_OPEN only, + "Strum" (FX_TYPE_STRUM), + "Chance FX" (FX_TYPE_COND), + "Tape" (Stop and Start), + "Snap", + "Table"
 #elif defined(FEATURE_SYNTH_PATCHFX)
-const uint8_t FX_COUNT = 54; // + "NNA", Tracker+ and Mini (IMX port P12): + "Patch" (FX_TYPE_PATCH_CHANGE) and "Morph" (FX_TYPE_PATCH_MORPH), + "Strum", + "Chance FX", + "Tape", + "Snap", + "Table" (Table lite, ff_config.h FEATURE_TABLES)
+const uint8_t FX_COUNT = 71; // + 8 send effect FX (gapfill-g12), + "EQ bank" (gapfill-g6), + "ModFX send", "ModFX type" (m8g-modfx), + "DJ Filter" (m8g-djf), + "Hop", "Remix", "Trig next" (m8g-flow), + "Groove" (m8g-groove), + "Transpose" (m8g-tsp), + "NNA", Tracker+ and Mini (IMX port P12): + "Patch" (FX_TYPE_PATCH_CHANGE) and "Morph" (FX_TYPE_PATCH_MORPH), + "Strum", + "Chance FX", + "Tape", + "Snap", + "Table" (Table lite, ff_config.h FEATURE_TABLES)
 #else
-const uint8_t FX_COUNT = 52; // + "NNA", + "Strum" (FX_TYPE_STRUM), + "Chance FX" (FX_TYPE_COND), + "Tape" (Stop and Start), + "Snap", + "Table"
+const uint8_t FX_COUNT = 69; // + 8 send effect FX (gapfill-g12), + "EQ bank" (gapfill-g6), + "ModFX send", "ModFX type" (m8g-modfx), + "DJ Filter" (m8g-djf), + "Hop", "Remix", "Trig next" (m8g-flow), + "Groove" (m8g-groove), + "Transpose" (m8g-tsp), + "NNA", + "Strum" (FX_TYPE_STRUM), + "Chance FX" (FX_TYPE_COND), + "Tape" (Stop and Start), + "Snap", + "Table"
 #endif
 const uint8_t FX_COUNT_HIDDEN_FXes = 1; // ile fxów na końcu listy jest ukrytych
 
@@ -201,6 +205,27 @@ const int8_t PANNING_MIN = 0;
 const uint8_t PANNING_MAX = 100;
 const uint8_t GLIDE_MIN = 0;
 const uint16_t GLIDE_MAX = 15000;
+// Config > MIDI > MIDI Glide: what a Glide FX (G, any value above 0) does on a MIDI (M01-M16) or synth note. Sample notes keep their own glide.
+// Legato: the new note-on goes out before the old note-off (MIDI and synth), Bend: a pitch bend ramp from the old pitch to the new one (MIDI)
+enum midiGlideMode : uint8_t
+{
+    kMidiGlideOff = 0,
+    kMidiGlideLegato = 1,
+    kMidiGlideBend = 2,
+    kMidiGlideModes = 3,
+};
+
+// Config > MIDI > Program in (mtConfig.midi.programIn): what an incoming MIDI Program Change does
+enum : uint8_t
+{
+    kProgramInOff = 0,
+    kProgramInSynthSlot = 1, // a bank slot of a synth part (the Patch FX slot), the behaviour before Pattern was added
+    kProgramInPattern = 2,   // Pattern 1..128 (CE 1.1 a10c1e509)
+    kProgramInModes = 3,
+};
+const uint8_t kMidiGlideBendRangeDefault = 2; // semitones, the usual power-up range of a synth's pitch wheel
+const uint8_t kMidiGlideBendRangeMax = 24;
+
 const uint8_t SEND_MIN = 0;
 const uint8_t SEND_MAX = 100;
 
@@ -431,14 +456,32 @@ enum instrumentPlayMode
     // Single cycle oscillator on a plain sample: loops forward over the loop region, the Start point is ignored (the cycle starts at its
     // loop start) and the pitch is normalised to the loop length (C5 sounds 523.25 Hz whatever the length of the cycle)
     playModeOscillator,
+    // The Oscillator read backwards over the cycle (from Loop End) and as a pingpong over it. Appended like the two before: an older
+    // firmware plays a note of them as silence (the dispatch default) and shows a garbage mode label.
+    playModeOscillatorRev,
+    playModeOscillatorPingpong,
     playModeCount
 };
+
+// The three single cycle oscillator modes: Start ignored, the pitch normalised to the loop length, never streamed
+inline bool isOscillatorMode(uint8_t playMode)
+{
+    return playMode == playModeOscillator || playMode == playModeOscillatorRev || playMode == playModeOscillatorPingpong;
+}
 
 // 1-Shot and 1-Shot Rev share the point layout (start, end, no loop points)
 inline bool isSingleShotMode(uint8_t playMode)
 {
     return playMode == playModeSingleShot || playMode == playModeSingleShotRev;
 }
+
+// strInstrument::slicePlayThru, for Slice and Beat Slice
+enum slicePlayThruMode
+{
+    slicePlayThruOff = 0,  // a slice stops at the next slice
+    slicePlayThruOn = 1,   // a slice plays on to the sample's end
+    slicePlayThruLoop = 2, // a slice plays on, then the whole sample loops until note-off
+};
 
 enum mtSampleType
 {
@@ -633,14 +676,6 @@ enum SaturationType
     kSaturate,
     kOverdrive,
     kOverdrive2,
-#ifdef FEATURE_FF_DIRT
-    // Live Dirt master insert (synth-open/ff_dirt.h), the mixers run hard clip under these
-    kDirtSoft,
-    kDirtHard,
-    kDirtFold,
-    kDirtAsym,
-    kDirtCrush,
-#endif
 #ifdef FEATURE_SAT_SOFTKNEE
     // Soft Knee (synth-open/sat_softknee.h): value 10 in every build, after the five Dirt values 5..9 of FF builds, so no
     // project of any build reads it as something else. Stock firmware loads it as Hard Clip (fProjEdit.cpp). Without
@@ -699,14 +734,45 @@ struct strInstrument
     // The engine reads it as a window count of kScanSteps with the base position 0, so a stale wavetableCurrentWindow or windowNumber of an
     // instrument that was a Wavetable once changes nothing. No stored field: an Oscillator instrument without modulation plays as before.
     static constexpr uint32_t kScanSteps = 16384;
-    bool isScan() const { return playMode == playModeOscillator; }
+    bool isScan() const { return isOscillatorMode(playMode); }
+    // Osc retrig (the Oscillator modes only): 0 = Restart (default, a note starts the cycle at its start as always), 1 = Keep (a note starts
+    // where the cycle of the voice's last Oscillator note was, so fast notes make no phase jump). Bit 23 of wavetableCurrentWindow: a
+    // wavetable position never reaches bit 19, the Repitch Steps start at bit 24, and wtBasePos() reads 0 for an Oscillator mode. A mode that
+    // is not an Oscillator one reads Restart and the mode pickers clear the bit when they leave the Oscillator modes (setOscKeep(false))
+    static constexpr uint32_t kOscKeepBit = 1u << 23;
+    bool oscKeep() const { return isOscillatorMode(playMode) && (wavetableCurrentWindow & kOscKeepBit) != 0; }
+    void setOscKeep(bool keep)
+    {
+        wavetableCurrentWindow = keep ? (wavetableCurrentWindow | kOscKeepBit) : (wavetableCurrentWindow & ~kOscKeepBit);
+    }
     uint32_t wtWindowCount() const { return isScan() ? kScanSteps : sample.wavetableWindowNumber; }
     uint32_t wtBasePos() const { return isScan() ? 0u : wavetableCurrentWindow; }
-    uint8_t repitchSteps() const { return takesRepitch() ? (uint8_t)(wavetableCurrentWindow >> 24) : 0; }
+    // Repitch BPM (G14, the M8 REP.BPM, BPM.REV and BPM.PP as a Repitch option): bit 22 set = the top byte is the BPM of the sample (0..255),
+    // the part Start..End loops at the speed tempo / BPM (at most 8x, BPM 0 plays at 8x), the note is ignored. The direction comes from the
+    // play mode: 1-Shot and Loop Forward loop forward, 1-Shot Rev and Loop Backward backwards, Pingpong and Pingpong Rev out and back. Bit 22
+    // is clear in every instrument saved before (a wavetable position never reaches bit 19), an older firmware reads the byte as Steps
+    static constexpr uint32_t kRepitchBpmBit = 1u << 22;
+    bool repitchBpmOn() const { return takesRepitch() && (wavetableCurrentWindow & kRepitchBpmBit) != 0; }
+    uint8_t repitchSteps() const { return repitchBpmOn() ? 0 : (takesRepitch() ? (uint8_t)(wavetableCurrentWindow >> 24) : 0); }
     void setRepitchSteps(uint8_t steps)
     {
-        wavetableCurrentWindow = (wavetableCurrentWindow & kRepitchWindowMask) | ((uint32_t)steps << 24);
+        wavetableCurrentWindow = (wavetableCurrentWindow & kRepitchWindowMask & ~kRepitchBpmBit) | ((uint32_t)steps << 24);
     }
+    // The Repitch row as one value: 0 = Off, 1..255 = Steps, -1..-256 = BPM 0..255 (left of Off: further left = a higher BPM)
+    int16_t repitchValue() const
+    {
+        if (!takesRepitch())
+            return 0;
+        const int16_t byte = (int16_t)(wavetableCurrentWindow >> 24);
+        return (wavetableCurrentWindow & kRepitchBpmBit) ? (int16_t)(-1 - byte) : byte;
+    }
+    void setRepitchValue(int16_t v)
+    {
+        setRepitchSteps((uint8_t)(v < 0 ? -1 - v : v));
+        if (v < 0)
+            wavetableCurrentWindow |= kRepitchBpmBit;
+    }
+    bool isRepitched() const { return repitchValue() != 0; }
     //    uint16_t wavetableSync;
     //    uint16_t wavetablePWM;
     //    uint16_t wavetableFlip;
@@ -738,7 +804,8 @@ struct strInstrument
     int16_t panning; // = 50;
 
     uint8_t delaySend;
-    uint8_t slicePlayThru; // 0 = stop at next slice (default), 1 = play through to sample end
+    uint8_t slicePlayThru; // 0 = stop at next slice (default), 1 = play through to sample end,
+                           // 2 = play through, then loop the whole sample until note-off
 
     uint16_t slices[MAX_SLICE_NUMBER];
     uint8_t sliceNumber;
@@ -878,7 +945,7 @@ inline bool isPlayModeStreamable(uint8_t playMode)
         return false;
     }
     // A cycle is a few hundred frames: a long sample set to Oscillator is promoted to RAM like a Wavetable one
-    if (playMode == playModeOscillator)
+    if (isOscillatorMode(playMode))
     {
         return false;
     }
@@ -894,7 +961,7 @@ inline bool isPlayModeStreamable(uint8_t playMode)
 // A Repitch instrument follows the tempo while it sounds, which a stream that prefetches by the pitch of the note-on cannot do: RAM only
 inline bool isInstrumentStreamable(const strInstrument& instrument)
 {
-    return isPlayModeStreamable(instrument.playMode) && instrument.repitchSteps() == 0;
+    return isPlayModeStreamable(instrument.playMode) && !instrument.isRepitched();
 }
 
 struct WaveformPeakPoint
@@ -1203,7 +1270,8 @@ struct strMtConfig
         uint8_t middleC;
         uint8_t slaveClockComp;
         uint8_t trackNotesInChannel[kSampleTracks]; // per-track MIDI in: 0 = off, 1..16 = channel
-        uint8_t programIn;                          // SYNTH_OPEN: 1 = a MIDI Program Change picks a synth bank slot (0 off). Size-prefixed storage: an old config loads it as 0
+        uint8_t programIn;                          // SYNTH_OPEN: 1 = a MIDI Program Change picks a synth bank slot, 2 = it picks Pattern 1..128 (kProgramIn*, 0 off). Size-prefixed storage: an old config loads it as 0
+        uint8_t glideMode;                          // MIDI Glide (kMidiGlide*): what a Glide FX step does on a MIDI or synth note. Size-prefixed storage: an old config loads it as 0 (Off)
     } midi;
 
     struct strGlobalValues

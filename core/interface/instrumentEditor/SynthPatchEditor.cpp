@@ -213,6 +213,43 @@ static bool newValueList(char*& text, char**& names, int length, int stringLen)
 }
 #endif
 
+// The section and parameter lists of the editor: allocated once when the editor opens, kept until cleanPatchEditorResources. Every
+// size is fixed (the parameter list is the longer one, the macro list uses its head), so a list refresh allocates nothing and
+// cannot fail. On the MK66 operator new is malloc and returns null on a full heap, so the nothrow results are tested as in
+// newValueList. false: nothing is allocated and the editor does not open (showSynthPatchEditorScreen).
+static bool newPatchEditorLists(cInstrumentEditor& e)
+{
+    if (e.sectionParamsIds != nullptr)
+    {
+        return true; // the editor is shown again (keyboard, Init popup): the lists are there
+    }
+
+    constexpr int kSections = cInstrumentEditor::kMaxSynthSectionStringsCount;
+    constexpr int kParams = cInstrumentEditor::kMaxSynthParamStringsCount;
+    constexpr int kLen = cInstrumentEditor::kMaxSynthListStringLen;
+
+    e.sectionNamesBufor = new (std::nothrow) char[kSections * kLen];
+    e.sectionNamesGridBuff = new (std::nothrow) char[kSections * kLen];
+    e.sectionNamesList = new (std::nothrow) char*[kSections];
+    e.sectionIds = new (std::nothrow) int[kSections];
+    e.paramListTextBuff = new (std::nothrow) char[kParams * kLen * 2];
+    e.paramListNames = new (std::nothrow) char*[kParams];
+    e.paramListValues = new (std::nothrow) char*[kParams];
+    e.sectionParamsIds = new (std::nothrow) int[kParams];
+
+    if (e.sectionNamesBufor != nullptr && e.sectionNamesGridBuff != nullptr && e.sectionNamesList != nullptr &&
+        e.sectionIds != nullptr && e.paramListTextBuff != nullptr && e.paramListNames != nullptr && e.paramListValues != nullptr &&
+        e.sectionParamsIds != nullptr)
+    {
+        // no parameter yet (the first section can be a macro, which never fills this one)
+        std::fill_n(e.sectionParamsIds, kParams, -1);
+        return true;
+    }
+
+    e.cleanPatchEditorResources();
+    return false;
+}
+
 void cInstrumentEditor::cleanPatchEditorResources()
 {
     // The section grid and the parameter list are only hidden when the editor is left,
@@ -436,13 +473,11 @@ static void functSynthPatchEditLeft()
     }
     else if (IE->selectedPlace[mtInstEditModeSynthPatchEdit] == 1)
     {
-#ifdef TRACKER_MINI
         IE->gridChangeSelection(-1);
         IE->selectedPlace[mtInstEditModeSynthPatchEdit] = 0;
         display.setControlHide(IE->frameControl);
         display.refreshControl(IE->frameControl);
         display.synchronizeRefresh();
-#endif
     }
 }
 
@@ -584,8 +619,10 @@ static void functSynthMacroNameKeyboardActionButtons(uint8_t button)
 static void functSynthPatchKeyboardCancel()
 {
     IE->keyboardManager.deactivateKeyboard();
-    IE->showSynthPatchEditorScreen();
-    IE->setSynthPatchEditorScreenFunct();
+    if (IE->showSynthPatchEditorScreen())
+    {
+        IE->setSynthPatchEditorScreenFunct();
+    }
     IE->lightUpPadBoard();
 }
 
@@ -846,8 +883,10 @@ static void functSynthInitCancel()
 {
     IE->ip->unblockAllInputs();
     mtPopups.hideInfoPopup();
-    IE->showSynthPatchEditorScreen();
-    IE->setSynthPatchEditorScreenFunct();
+    if (IE->showSynthPatchEditorScreen())
+    {
+        IE->setSynthPatchEditorScreenFunct();
+    }
 }
 
 static void functSynthBack()
@@ -1204,6 +1243,12 @@ void cInstrumentEditor::changeSynthPatchParamValue(int16_t value)
                 float paramValue = patch.getParamValueEditMapped(paramIdx).value_or(0) * precision;
 
                 paramValue = clamp<float>(paramValue + (value * 2), 0, precision);
+                if (!param.isEnum && polysynth::open::waveFileShape(param.displayName.c_str(), true, float(param.minValue), float(param.maxValue)))
+                {
+                    // a wave file parameter stops at the last file of the list (value k is entry k - 1, past the count the label reads Missing): clamp, not wrap
+                    const float top = float(polysynth::open::waveListCount()) / range * precision;
+                    paramValue = std::min(paramValue, top);
+                }
 
                 DISABLE_AUDIO_INTERRUPTS();
                 patch.setParamValueEditMapped(
@@ -1330,9 +1375,21 @@ void cInstrumentEditor::setSection(int sectionIdx)
 // ------------------------------       GUI     ---------------------------------------------
 // ------------------------------------------------------------------------------------------
 
-void cInstrumentEditor::showSynthPatchEditorScreen()
+bool cInstrumentEditor::showSynthPatchEditorScreen()
 {
     assert(mtProject.values.lastUsedInstrument >= SYNTH_INSTRUMENTS_START_IDX);
+
+    if (!newPatchEditorLists(*this))
+    {
+        // A full heap (MK66): the editor does not open, the Synth page it is entered from stays, with the reason. The caller
+        // must not set the editor's keys.
+        mode = mtInstEditModeSynth;
+        lightUpPadBoard();
+        showSynthParamsScreen();
+        setSynthParamsScreenFunct();
+        mtPopups.show(0, "Not enough memory");
+        return false;
+    }
 
     showTitleBar();
 
@@ -1504,6 +1561,7 @@ void cInstrumentEditor::showSynthPatchEditorScreen()
     ffSpeViewShow(this); // the cycle view of a plugin engine
 
     display.synchronizeRefresh();
+    return true;
 }
 
 void cInstrumentEditor::showSaveAsKeyboard()
@@ -1567,33 +1625,11 @@ void cInstrumentEditor::showSynthPatchSection(bool refreshList)
         auto& patch = getSynth()->getPatch(syntPartIdx);
         const auto& metadata = patch.getMetadata();
 
-        if (sectionNamesBufor != nullptr)
-        {
-            delete[] sectionNamesBufor;
-        }
-
-        if (sectionNamesGridBuff != nullptr)
-        {
-            delete[] sectionNamesGridBuff;
-        }
-
-        if (sectionNamesList != nullptr)
-        {
-            delete[] sectionNamesList;
-        }
-
-        if (sectionIds != nullptr)
-        {
-            delete[] sectionIds;
-        }
-
         int idx = 0;
 
-        // A section without a name leaves its entries of these two unwritten.
-        sectionNamesBufor = new char[kMaxSynthSectionStringsCount * kMaxSynthListStringLen]{};
-        sectionNamesGridBuff = new char[kMaxSynthSectionStringsCount * kMaxSynthListStringLen];
-        sectionNamesList = new char*[kMaxSynthSectionStringsCount]{};
-        sectionIds = new int[kMaxSynthSectionStringsCount];
+        // The lists are the ones of newPatchEditorLists. A section without a name leaves its entries of these two unwritten.
+        memset(sectionNamesBufor, 0, kMaxSynthSectionStringsCount * kMaxSynthListStringLen);
+        memset(sectionNamesList, 0, kMaxSynthSectionStringsCount * sizeof(char*));
 
         const char* shortName = nullptr;
         int number = 0;
@@ -1825,31 +1861,7 @@ void cInstrumentEditor::showSynthPatchSectionParam(bool refreshList)
 
     if (refreshList)
     {
-        if (paramListTextBuff != nullptr)
-        {
-            delete[] paramListTextBuff;
-        }
-
-        if (paramListNames != nullptr)
-        {
-            delete[] paramListNames;
-        }
-
-        if (paramListValues != nullptr)
-        {
-            delete[] paramListValues;
-        }
-
-        if (sectionParamsIds != nullptr)
-        {
-            delete[] sectionParamsIds;
-        }
-
-        paramListTextBuff = new char[kMaxSynthParamStringsCount * kMaxSynthListStringLen * 2];
-        paramListNames = new char*[kMaxSynthParamStringsCount];
-        paramListValues = new char*[kMaxSynthParamStringsCount];
-        sectionParamsIds = new int[kMaxSynthParamStringsCount];
-        // A section without parameters must not show or edit one.
+        // The lists are the ones of newPatchEditorLists. A section without parameters must not show or edit one.
         std::fill_n(sectionParamsIds, kMaxSynthParamStringsCount, -1);
 
         int syntPartIdx = mtProject.values.lastUsedInstrument - SYNTH_INSTRUMENTS_START_IDX;
@@ -1931,26 +1943,8 @@ void cInstrumentEditor::showSynthPatchMacroParam(bool refreshList)
 
     if (refreshList)
     {
-        if (paramListTextBuff != nullptr)
-        {
-            delete[] paramListTextBuff;
-        }
-
-        if (paramListNames != nullptr)
-        {
-            delete[] paramListNames;
-        }
-
-        if (paramListValues != nullptr)
-        {
-            delete[] paramListValues;
-        }
-
         constexpr int kMacroParamsLinesCount = 2 + kMaxMacroParamMods * 2;
-
-        paramListTextBuff = new char[kMacroParamsLinesCount * kMaxSynthListStringLen * 2];
-        paramListNames = new char*[kMacroParamsLinesCount];
-        paramListValues = new char*[kMacroParamsLinesCount];
+        static_assert(kMacroParamsLinesCount <= kMaxSynthParamStringsCount, "the macro lines use the head of newPatchEditorLists");
 
         for (int lineIdx = 0; lineIdx < kMacroParamsLinesCount; lineIdx++)
         {

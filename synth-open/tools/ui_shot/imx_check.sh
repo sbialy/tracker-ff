@@ -33,6 +33,12 @@ bridge_env "$ROOT" || exit 2
 case "$WHICH" in plus) PRODS="PLUS";; mini) PRODS="MINI";; both) PRODS="PLUS MINI";; *) echo "usage: imx_check.sh [plus|mini|both]" >&2; exit 2;; esac
 mkdir -p "$OUTD"
 fails=0
+# the result cache of steps 3 and 4 (imx_gcc_pass.py, content keyed, shared by the worktrees of a checkout like the other RT_CACHE caches, IMX_GCC_CACHE=off or RT_CACHE=off turns it off)
+GCC_CACHE="${IMX_GCC_CACHE:-}"
+if [ -z "$GCC_CACHE" ]; then
+    GCC_CACHE="${RT_CACHE:-$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd)/build/test-cache}/imx-gcc"
+    [ "${RT_CACHE:-}" != off ] || GCC_CACHE=off
+fi
 STEPS=" ${IMX_CHECK_STEPS:-1 2 3 4} "
 step() { case "$STEPS" in *" $1 "*) return 0;; *) return 1;; esac; }
 ok()  { printf 'ok    %s\n' "$1"; }
@@ -106,20 +112,7 @@ PY
     # UartMidiImpl.cpp (the MIDI library marks sendPolyPressure deprecated)
     sed -i.bak 's# -fsyntax-only # -fsyntax-only -Werror -Wno-error=array-bounds -Wno-error=deprecated-declarations #' "$OUTD/gcc-$p.cmds"
     n=$(grep -c . "$OUTD/gcc-$p.cmds")
-    if python3 -I - "$ROOT/core" "$OUTD/gcc-$p.cmds" "$JOBS" >"$OUTD/gcc-$p.log" 2>&1 <<'PY'
-import subprocess,sys
-from concurrent.futures import ThreadPoolExecutor
-core,cmds,jobs=sys.argv[1],sys.argv[2],int(sys.argv[3])
-def run(c):
-    r=subprocess.run(c,shell=True,cwd=core,capture_output=True,text=True)
-    return r.returncode,r.stderr+r.stdout
-rc=0
-with ThreadPoolExecutor(jobs) as ex:
-    for code,out in ex.map(run,[l for l in open(cmds).read().split("\n") if l.strip()]):
-        if out.strip(): print(out)
-        rc|=code!=0
-sys.exit(1 if rc else 0)
-PY
+    if python3 -I "$HERE/imx_gcc_pass.py" "$ROOT/core" "$OUTD/gcc-$p.cmds" "$JOBS" "$GCC_CACHE" >"$OUTD/gcc-$p.log" 2>&1
     then ok "gcc -fsyntax-only -Werror $P ($n core files, $(${TOOLCHAIN}gcc -dumpversion), the real flags of make $p)"
     else grep -E 'error' "$OUTD/gcc-$p.log" | head -20; bad "gcc -fsyntax-only $P (log $OUTD/gcc-$p.log)"; fi
 done; fi
@@ -143,20 +136,7 @@ for l in open(n, errors="replace"):
 open(out,"w").write("\n".join(cmds)+"\n")
 PY
     n=$(grep -c . "$OUTD/asm-$p.cmds")
-    if python3 -I - "$ROOT/core" "$OUTD/asm-$p.cmds" "$JOBS" >"$OUTD/asm-$p.log" 2>&1 <<'PY'
-import subprocess,sys
-from concurrent.futures import ThreadPoolExecutor
-core,cmds,jobs=sys.argv[1],sys.argv[2],int(sys.argv[3])
-def run(c):
-    r=subprocess.run(c,shell=True,cwd=core,capture_output=True,text=True)
-    return r.returncode,r.stderr+r.stdout
-rc=0
-with ThreadPoolExecutor(jobs) as ex:
-    for code,out in ex.map(run,[l for l in open(cmds).read().split("\n") if l.strip()]):
-        if out.strip(): print(out)
-        rc|=code!=0
-sys.exit(1 if rc else 0)
-PY
+    if python3 -I "$HERE/imx_gcc_pass.py" "$ROOT/core" "$OUTD/asm-$p.cmds" "$JOBS" "$GCC_CACHE" >"$OUTD/asm-$p.log" 2>&1
     then ok "gcc assembler pass $P ($n core files assembled, no NOLOAD section gets a non-zero initial value)"
     else grep -E 'rror' "$OUTD/asm-$p.log" | head -20; bad "gcc assembler pass $P (log $OUTD/asm-$p.log)"; fi
 done; fi

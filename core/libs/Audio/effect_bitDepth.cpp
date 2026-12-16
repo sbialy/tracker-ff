@@ -7,7 +7,14 @@ AUDIO_CORE_RAM void AudioBitDepth::update(void)
     in = receiveWritable(0);
 
     if (!in)
+    {
+        if (eqLive)
+        {
+            trackeq::g_state[eqSlot] = {};
+            eqLive = false;
+        }
         return;
+    }
 
     if (bitDepth != 16)
     {
@@ -17,6 +24,19 @@ AUDIO_CORE_RAM void AudioBitDepth::update(void)
         {
             input_data[i] &= bitCrusherMask;
         }
+    }
+
+    // Per track EQ after the crusher, before the filter: dry and both sends carry it. A flat track (no coefficients) costs this one test
+    const trackeq::Coefs* eq = eqVoice >= 0 ? trackeq::coefsFor(eqVoice) : nullptr;
+    if (eq)
+    {
+        trackeq::process(*eq, trackeq::g_state[eqSlot], in->data, AUDIO_BLOCK_SAMPLES);
+        eqLive = true;
+    }
+    else if (eqLive)
+    {
+        trackeq::g_state[eqSlot] = {};
+        eqLive = false;
     }
 
     transmit(in);

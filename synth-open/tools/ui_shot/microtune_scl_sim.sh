@@ -28,6 +28,7 @@ if [ -z "${BIN:-}" ]; then
     [ -n "${UI_SHOT_BIN:-}" ] || make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" ${SAN:+SAN=$SAN} >"$WORK/make.log" 2>&1 || { tail -30 "$WORK/make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "microtune_scl_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 [ -n "$EVID" ] && mkdir -p "$EVID"
 TUN="$ROOT/releases/tunings"
 fails=0; checks=0
@@ -36,7 +37,7 @@ near() { awk -v a="$1" -v b="$2" -v tol="${3:-0.004}" 'BEGIN {d = a - b; if (d <
 cents() { awk -v p="$1" -v q="$2" 'BEGIN {printf "%d", 1000 * 1200 * log(p / q) / log(2) + 0.5}'; }   # 1e-3 cent of the ratio p/q
 
 # the Project Settings > Tuning page, as microtune_sim.sh M9 drives it: row 12 is Scale file
-GO="wait 500; tap File; wait 800; tap F7; wait 800; tap Down 20; tap Up; tap F8; wait 300;"
+GO="wait 500; tap File; wait 800; tap F7; wait 800; tap Down 30; tap Up 1; tap F8; wait 300;"
 ed() { local r=$1 d=$2 t="tap Up 20; tap Down $1; tap F8; wait 200;"
     if [ "${LISTKEYS:-enc}" = tap ]; then   # the Mini has no encoder in its lists: the list moves by Down and Up
         while [ "$d" -gt 0 ]; do t="$t tap Down; wait 50;"; d=$((d-1)); done
@@ -186,12 +187,17 @@ check "L7 tune.cents not ascending: no Scala tuning" "$([ "$(state "$sd" | cut -
 
 # ---- L8: a looping sample held across a tuning change
 sd=$(newsd l8 "$TUN/just-major-5limit.scl")
-"$BIN" "$sd" "$GO tap Back; wait 300; sampletone 0; instr 0; playmode 0 1; audio 1; audiostat tap 0; audiostat 1; midion 60 100 900; tap File; wait 800; tap F7; wait 800; tap Down 20; tap Up; tap F8; wait 300; $(ed 12 1) wait 900; midioff 60; wait 100; audiostat 0; audiostat tapdump" 2>>"$WORK/l8.err" | grep '^blk' > "$WORK/l8.blk"
+"$BIN" "$sd" "$GO tap Back; wait 300; sampletone 0; instr 0; playmode 0 1; audio 1; audiostat tap 0; audiostat 1; midion 60 100 900; tap File; wait 800; tap F7; wait 800; tap Down 30; tap Up 1; tap F8; wait 300; $(ed 12 1) wait 900; midioff 60; wait 100; audiostat 0; audiostat tapdump" 2>>"$WORK/l8.err" | grep '^blk' > "$WORK/l8.blk"
 awk '$4 > 500 {n++; z[n] = $6} END {a = 0; ac = 0; b = 0; bc = 0; for (i = 20; i <= int(n / 4); i++) {a += z[i]; ac++} for (i = int(n * 3 / 4); i <= n - 10; i++) {b += z[i]; bc++} printf "%d %.4f %.4f", n, ac ? a / ac : 0, bc ? b / bc : 0}' "$WORK/l8.blk" > "$WORK/l8.res"
 read -r nb za zb < "$WORK/l8.res"
 check "L8 the held loop sounded through the change ($nb voiced blocks, zero crossings per block $za before, $zb after)" "$([ "$nb" -gt 300 ] && near "$za" "$zb" 0.06 && echo ok || echo "blocks $nb before $za after $zb")"
 # the next note takes the new tuning: key 64 now is the just third
 [ -s "$WORK/l8.blk" ] || true
+# ---- L9: the row list before any scan (the page never opened): entry 0 is EDO, not what the SDRAM held (review finding R2-33)
+sd=$(newsd l9)
+"$BIN" "$sd" "wait 500; tune scale list" >"$WORK/l9.out" 2>>"$WORK/l9.err" || true
+l9=$(grep '^tune scale list' "$WORK/l9.out" | tail -1)
+check "L9 the Scale file list read before any scan starts with the EDO entry ($l9)" "$([ "$l9" = "tune scale list entries 1 first EDO (no file)" ] && echo ok || echo "got: $l9")"
 # ---- no sanitizer report
 errs=$(cat "$WORK"/*.err 2>/dev/null | grep -c "ERROR: AddressSanitizer\|runtime error" | tr -d ' ')
 check "no sanitizer report in any run" "$([ "$errs" = 0 ] && echo ok || echo "$errs reports")"

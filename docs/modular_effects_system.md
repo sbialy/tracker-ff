@@ -32,6 +32,7 @@ This guide covers everything needed to use, author, compile, and understand cust
    - [Platform Resource & Memory Allocation](#92-platform-resource--memory-allocation)
    - [Cortex-M7 L1 Cache Coherency & FatFs Loading (`PLATFORM_IMX`)](#93-cortex-m7-l1-cache-coherency--fatfs-loading-platform_imx)
    - [Sample Editor Buffer Lifecycle](#94-sample-editor-buffer-lifecycle)
+10. [CE 1.1 Parameters, Host Functions and the Differences per Unit](#10-ce-11-parameters-host-functions-and-the-differences-per-unit)
 
 ---
 
@@ -53,10 +54,12 @@ SD Card Root/
     ├── add_silence.ptfx
     ├── analog_kick_gen.ptfx
     ├── chiptune_gen.ptfx
+    ├── delete_selection.ptfx
     ├── haas.ptfx
     ├── multimode_filter.ptfx
     ├── stereo_delay.ptfx
-    └── stereo_to_mono.ptfx
+    ├── stereo_to_mono.ptfx
+    └── voice_character.ptfx
 ```
 
 ---
@@ -70,11 +73,13 @@ All reference plugins in [`editor-fx-sdk/effects/`](../editor-fx-sdk/effects) ca
 | [`add_silence.c`](../editor-fx-sdk/effects/add_silence.c) | `Add Silence` | `EFFECT \| STEREO` | `0 B` | `Where` (List: `Beginning\|End`), `Length` (`10–5000 ms`, default `2500 ms`). Prepends or appends silence via `host->set_extra_samples()`. |
 | [`analog_kick_gen.c`](../editor-fx-sdk/effects/analog_kick_gen.c) | `Analog Kick Gen` | `GENERATOR` | `0 B` | `TopFreq` (`60–250 Hz`), `SubFreq` (`30–80 Hz`), `Decay` (`100–900 ms`), `Click` (`0.0–1.0`). Synthesizes analog-style kick drums onto any slot. |
 | [`chiptune_gen.c`](../editor-fx-sdk/effects/chiptune_gen.c) | `Chiptune Voice Gen` | `GENERATOR` | `0 B` | `Voice` (List: `Kick\|Snare\|HiHat\|Pulse12\|Pulse25\|Pulse50\|Triangle\|NESNoise`), `Note` (`24–84 st`), `Arp` (List), `Speed` (`10–60 Hz`), `Decay` (`30–1500 ms`), `Sweep` (`-24..+24 st`), `Crush` (List), `Length` (List: `DecayLen\|SingleCyc`). |
+| [`delete_selection.c`](../editor-fx-sdk/effects/delete_selection.c) | `Delete` | `EFFECT \| STEREO` | `0 B` | No parameters. Removes the selection from the sample and closes the gap by ending the run with a shorter length (asdf123xyz). |
 | [`haas.c`](../editor-fx-sdk/effects/haas.c) | `Haas Effect` | `EFFECT \| STEREO \| IMX_ONLY` | `8,820 B` | `Delay` (`1–100 ms`, default `10 ms`), `Chan` (List: `Left\|Right`). Psychoacoustic stereo Haas widener delaying L or R channel with appended tail fade-out. |
 | [`multimode_filter.c`](../editor-fx-sdk/effects/multimode_filter.c) | `Multi-Mode Filter` | `EFFECT \| STEREO` | `0 B` | `Mode` (List: `LPF 24dB\|LPF 12dB\|BPF 12dB\|HPF 12dB\|Notch\|Peak`), `Cutoff` (`40–16000 Hz`), `Reso` (`0–95 %`), `Drive` (List: `Clean\|SoftSat\|WarmTube\|HardClip\|Foldback`). Zero-delay feedback Cytomic SVF filter. |
 | [`stereo_delay.c`](../editor-fx-sdk/effects/stereo_delay.c) | `Stereo Delay` | `EFFECT \| STEREO` | `176,404 B` | `Time` (`10–1000 ms`), `Fdbk` (`0–95 %`), `Mix` (`0–100 %`), `Tail` (List: `Ring Out\|Cut Off`). Stereo delay line with optional tail ring-out. |
 | [`stereo_to_mono.c`](../editor-fx-sdk/effects/stereo_to_mono.c) | `Stereo to Mono` | `STEREO \| CONVERT_TO_MONO` | `0 B` | `Source` (List: `Merge L+R\|Left Only\|Right Only\|Side L-R`), `Gain` (`-12.0 to +6.0 dB`). Converts a stereo sample on Tracker+ / Mini into a true mono sample, reclaiming 50% sample RAM. |
 | [`transient_shaper.c`](../editor-fx-sdk/effects/transient_shaper.c) | `Transient Shaper` | `EFFECT \| STEREO` | `0 B` | `Attack` (`-12..+12 dB`), `Sustain` (`-12..+12 dB`). Dual-envelope transient detector, boosts or cuts the attack and the sustain separately. |
+| [`voice_character.c`](../editor-fx-sdk/effects/voice_character.c) | `Voice Character` | `EFFECT \| STEREO` | `0 B` | `Voice` (List: `Robot\|Angel\|Monster\|Whisper\|Talkbox`), `Key` (List: `C..B`), `Chord` (List: `Major\|Minor\|Sus4\|Open`), `Size`, `Clarity`, `Motion` (`-100..+100 %`), `Thick` (`0–100 %`, default `35 %`), `Mix` (`0–100 %`). Vocoder style voice characters driven by the sample itself (asdf123xyz). |
 
 ---
 
@@ -501,3 +506,42 @@ In [`core/effector/mtEffect.cpp`](../core/effector/mtEffect.cpp):
 - Each channel has two buffer halves inside `externalRamEffectsBuff`: `confirmedBuffer` and `processedBuffer`.
 - When an effect is **Previewed** (`processSelection()`), audio is read from `confirmed[ch]` and written to `processed[ch]`.
 - When an effect is **Applied** (`mtEffect::apply()`), the `confirmed[ch]` and `processed[ch]` descriptors are **swapped** in-place and `processing.isLoadedData` is set to `true`. This allows seamless chaining of built-in effects, generators, and `.ptfx` plugins within the same Sample Editor session before saving back to `mtProject.sampleMemory`.
+
+---
+
+## 10. CE 1.1 Parameters, Host Functions and the Differences per Unit
+
+Effects built for the CE 1.1 firmware (Convolution Reverb, Speech Generator, Sample Cross-Mod and the reference plugin) run on all three units from one shared card. This section lists what the host adds and where the units differ.
+
+### 10.1 Parameter types
+
+| Type | `display_type` | Meaning |
+|------|----------------|---------|
+| File | `'w'` | the user picks a file, the extension filter is in `unit[0..5]` (".wav" if empty). The decoded WAV is the secondary sample of the effect |
+| Save file | `'s'` | reserved for an effect that writes a file. Accepted by the loader, the picker says it is not supported |
+| Text | `'t'` | a text of up to `unit[2]` characters (0 = 64). `unit[0..1]` is the offset of the default text in the code payload |
+
+Any other type fails the load with "Unknown effect parameter type". The value of a File, Save file or Text parameter is 0 (nothing chosen) or 1 (chosen), the path or the text is read with `get_selected_file_path(i)` and `get_text_param(i)`.
+
+### 10.2 Host functions after `set_extra_samples`
+
+`read_file(path, buffer, max_bytes)` and `write_file(path, buffer, num_bytes)` (absolute card paths, no `..`, return the byte count or -1), `get_secondary_sample(&frames, &channels)` (16 bit interleaved samples of the chosen WAV, nullptr when none), `get_selected_file_path(i)` and `get_text_param(i)` (same string). An effect that predates them never reads past `set_extra_samples`, one that needs them checks the pointer. A plug-in with a File parameter gets 384 KB of working RAM and the secondary sample sits at +512 KB (232 KB of audio), every other effect keeps 640 KB.
+
+### 10.3 What fails and how
+
+A file that is not a `.ptfx`, has an unknown parameter type, more than 12 parameters, a damaged or cut code section, needs more code or RAM than the unit has, or is flagged for the Tracker+ and Mini on the original, is not listed on the original and fails the load with a message on the Tracker+ and Mini. It never leaves a half loaded effect running. A WAV that is not PCM or float, is cut inside its data or is longer than 232 KB leaves the effect without a sample and shows "Invalid WAV file" (Tracker+ and Mini).
+
+### 10.4 Differences between the units
+
+| | Original Tracker | Tracker+ and Tracker Mini |
+|---|---|---|
+| Effect list | every .ptfx of the effects folder, up to 128 | the built in rows and one loaded effect (the one picked with Load Effect...) |
+| Load Effect picker | none | yes, flat sorted list of one folder |
+| File parameter | shows Select..., a tap says "Needs a Tracker+ or Mini", the effect runs without a file | picker, WAV decode of 8, 16, 24 and 32 bit PCM and 32 bit float |
+| Text parameter | read only, shows the default text | text keyboard, up to 64 characters |
+| Save file parameter | none | "not supported" |
+| Presets page | none | Load Preset, Save Preset, Reset Params as the last page of a loaded effect |
+| `read_file` and `write_file` | answer -1 | work (absolute path, no `..`) |
+| Effects flagged Tracker+ and Mini only | not listed | listed |
+
+The file picker and the keyboard are in `core/interface/sampleEditor/fSampleEditPicker.cpp` and `core/effector/ptfx_picker.cpp`, built for the Tracker+ and the Mini only. The request they take (`PtfxPickRequest` in `ptfx_picker.h`: mode, extension, start folder, context key, confirm and cancel callbacks) is all the sample editor knows of a file browser.

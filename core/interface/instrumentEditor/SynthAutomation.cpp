@@ -6,6 +6,7 @@
 // Tracker+ and Mini (no open synth stack): the same page on the stock synth parts with the same destinations (every eligible engine param,
 // M1..M6, the part's Pan, Gain, Reverb and Delay send). The slots of the open patch live in core/AudioEngine/partAuto.h and its .patch file
 // (field 64, as here), the run drives the stock patch through its public API (core/synth/Synth_auto_imx.inc).
+#include "instrMods.h"
 #include "instrumentEditor/instrumentEditor.h"
 #if GUI_SYNTH_AUTO
 
@@ -33,7 +34,7 @@ using polysynth::open::ModKind;
 using polysynth::open::ModSlot;
 using polysynth::open::ModType;
 
-extern const char* const lfoShapeLabels[lfoShapeCount];
+extern const char* const lfoShapeLabels[instrmods::kShapeAll];
 extern const char* const lfoSpeedLabels[ENVELOPE_SPEED_OTHER_COUNT];
 
 static cInstrumentEditor* IE = &instrumentEditor;

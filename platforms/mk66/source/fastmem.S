@@ -1,4 +1,4 @@
-@ Word-wise memcpy and memset for the TRIM=1 image (linked in only by platforms/mk66/makefile with TRIM=1).
+@ Word-wise memcpy and memset for the SYNTH_OPEN image (linked in only by platforms/mk66/makefile with SYNTH_OPEN=1).
 @
 @ Why: newlib-nano (-specs=nano.specs) replaces memcpy / memset with plain byte loops (ldrb + strb, about 6 cycles per
 @ byte), the stock link uses newlib's word-wise ones. The audio interrupt calls them every block: AudioStream::receiveWritable

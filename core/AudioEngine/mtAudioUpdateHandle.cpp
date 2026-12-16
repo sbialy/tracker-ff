@@ -1,3 +1,4 @@
+#include "instrMods.h"
 #include "ampLogarythmicValues.h"
 #include "mtAudioEngine.h"
 #include "mtSequencer.h"
@@ -43,6 +44,8 @@ AUDIO_CORE_RAM void playerEngine::update()
         handleUpdateEnvelope(i, envelopeCondition[i]);
     }
     //***********************
+    if (fm != nullptr && fm->active)
+        freeModsBlock();   // G10 free slots (cold): before the refresh handlers, which then see the new sums
     //**************HANDLE UPDATE REFRESH PARAMS
     if (refreshRegister)
     {
@@ -256,7 +259,7 @@ inline void playerEngine::handleUpdateRefreshFinetune()
         }
 
         int32_t localFinetuneMod =
-          currentEnvelopeModification[envFinetune] * MAX_INSTRUMENT_FINETUNE;
+          (currentEnvelopeModification[envFinetune] + trackMod[instrmods::kFine]) * MAX_INSTRUMENT_FINETUNE;
 
         int16_t localFinetune = 0;
 
@@ -343,7 +346,7 @@ inline void playerEngine::handleUpdateRefreshPanning()
             currentEnvelopeModification[envPan] = 0;
         }
 
-        int32_t localPanningMod = currentEnvelopeModification[envPan] * PANNING_MAX;
+        int32_t localPanningMod = (currentEnvelopeModification[envPan] + trackMod[instrmods::kPan]) * PANNING_MAX;
 
         int16_t localPanning = 0;
 
@@ -399,12 +402,13 @@ inline void playerEngine::handleUpdateRefreshCutoff()
             localCutoff = mtProject.instrument[currentInstrument_idx].cutOff;
         }
 
-        if (localCutoff + currentEnvelopeModification[envCutoff] < 0.0f)
+        const float cutoffMod = currentEnvelopeModification[envCutoff] + trackMod[instrmods::kCut];
+        if (localCutoff + cutoffMod < 0.0f)
             localCutoff = 0.0f;
-        else if (localCutoff + currentEnvelopeModification[envCutoff] > 1.0f)
+        else if (localCutoff + cutoffMod > 1.0f)
             localCutoff = 1.0f;
         else
-            localCutoff += currentEnvelopeModification[envCutoff];
+            localCutoff += cutoffMod;
 
         modCutoff(localCutoff);
     }
@@ -440,6 +444,9 @@ void playerEngine::handleUpdateRefreshDelay()
             localDelaySend = clamp<int>(
               (int)localDelaySend + (int)performanceMod.delaySend, (int)SEND_MIN, (int)SEND_MAX);
         }
+
+        if (fm != nullptr && (fm->touched & (1u << instrmods::kDDelay)))
+            localDelaySend = uint8_t(clamp<int>((int)localDelaySend + int(fm->sum[instrmods::kDDelay - 1] * SEND_MAX), (int)SEND_MIN, (int)SEND_MAX));
 
         if (((muteState == MUTE_DISABLE) && (onlyDelayMuteState == MUTE_DISABLE)) ||
             ((engine.forceDelaySend == 1) && !mtProject.values.trackMute[nChannel]))
@@ -478,6 +485,9 @@ void playerEngine::handleUpdateRefreshReverb()
             localReverbSend = clamp<int>(
               (int)localReverbSend + (int)performanceMod.reverbSend, (int)SEND_MIN, (int)SEND_MAX);
         }
+
+        if (fm != nullptr && (fm->touched & (1u << instrmods::kDReverb)))
+            localReverbSend = uint8_t(clamp<int>((int)localReverbSend + int(fm->sum[instrmods::kDReverb - 1] * SEND_MAX), (int)SEND_MIN, (int)SEND_MAX));
 
         if (((muteState == 0) && (onlyReverbMuteState == 0)) ||
             ((engine.forceReverbSend == 1) && !mtProject.values.trackMute[nChannel]))
@@ -562,7 +572,7 @@ inline void playerEngine::handleUpdateRefreshWtPos()
         }
 
         int32_t localWtPosisionMod =
-          currentEnvelopeModification[envWtPos] *
+          (currentEnvelopeModification[envWtPos] + trackMod[instrmods::kPos]) *
           mtProject.instrument[currentInstrument_idx].wtWindowCount();
         uint32_t localWtPos = 0;
 
@@ -620,7 +630,7 @@ inline void playerEngine::handleUpdateRefreshGranPos()
             currentEnvelopeModification[envGranPos] = 0;
         }
 
-        int32_t localGranPosisionMod = currentEnvelopeModification[envGranPos] * MAX_16BIT;
+        int32_t localGranPosisionMod = (currentEnvelopeModification[envGranPos] + trackMod[instrmods::kPos]) * MAX_16BIT;
 
         uint16_t localGranPosition = 0;
         if (trackControlParameter[(int)controlType::performanceMode]
@@ -741,8 +751,7 @@ inline void playerEngine::handleUpdateRefreshAmpLFO()
                 {
                     setSyncParamsLFO(envAmp);
                 }
-                bool isRandom = (curAmpLoop == 1) &&
-                  (mtProject.instrument[currentInstrument_idx].lfo[envAmp].shape == lfoShapeRandom);
+                bool isRandom = (curAmpLoop == 1) && ampLfoIsRandom(currentInstrument_idx);
 
                 const uint32_t ampPairSeed = (isRandom && pairFollower != nullptr) ? (timer->micros() | 1u) : 0u;
                 for (int channel = 0; channel < (int)playMemPtr.size(); channel++)
@@ -797,6 +806,7 @@ inline void playerEngine::handleUpdateRefreshCutoffLFO()
                       (mtProject.instrument[currentInstrument_idx].lfo[envCutoff].shape ==
                        lfoShapeRandom);
                     envelopePtr[envCutoff]->setIsRandom(isRandom);
+                    envelopePtr[envCutoff]->setLfoVariant(instrmods::var(instrmods::store(), currentInstrument_idx, envCutoff));
                 }
                 else
                 {
@@ -851,6 +861,7 @@ inline void playerEngine::handleUpdateRefreshWtPosLFO()
                       (mtProject.instrument[currentInstrument_idx].lfo[envWtPos].shape ==
                        lfoShapeRandom);
                     envelopePtr[envWtPos]->setIsRandom(isRandom);
+                    envelopePtr[envWtPos]->setLfoVariant(instrmods::var(instrmods::store(), currentInstrument_idx, envWtPos));
                 }
                 else
                 {
@@ -907,6 +918,7 @@ inline void playerEngine::handleUpdateRefreshGranPosLFO()
                       (mtProject.instrument[currentInstrument_idx].lfo[envGranPos].shape ==
                        lfoShapeRandom);
                     envelopePtr[envGranPos]->setIsRandom(isRandom);
+                    envelopePtr[envGranPos]->setLfoVariant(instrmods::var(instrmods::store(), currentInstrument_idx, envGranPos));
                 }
                 else
                 {
@@ -950,6 +962,7 @@ inline void playerEngine::handleUpdateRefreshPanningLFO()
                 bool isRandom = (curPanLoop == 1) &&
                   (mtProject.instrument[currentInstrument_idx].lfo[envPan].shape == lfoShapeRandom);
                 envelopePtr[envPan]->setIsRandom(isRandom);
+                envelopePtr[envPan]->setLfoVariant(instrmods::var(instrmods::store(), currentInstrument_idx, envPan));
             }
             else
             {
@@ -993,6 +1006,7 @@ inline void playerEngine::handleUpdateRefreshFinetuneLFO()
                   (mtProject.instrument[currentInstrument_idx].lfo[envFinetune].shape ==
                    lfoShapeRandom);
                 envelopePtr[envFinetune]->setIsRandom(isRandom);
+                envelopePtr[envFinetune]->setLfoVariant(instrmods::var(instrmods::store(), currentInstrument_idx, envFinetune));
             }
             else
             {
@@ -1001,5 +1015,102 @@ inline void playerEngine::handleUpdateRefreshFinetuneLFO()
                 envelopePtr[envFinetune]->setIsRandom(false);
             }
         }
+    }
+}
+
+//********************************** G10 free routing modulators (instrMods.h free slots)
+// Cold: flash on the Tracker+ and Mini (AUDIO_CORE_RAM_COLD), a hot set member on the Tracker (the tag marks it, no placement). The hot path calls
+// freeModsBlock only while fm->active (an instrument with a slot on) and freeNoteOn once per note. The note off is seen in freeModsBlock (the amp
+// envelope's key flag), so noteOff itself has no hook.
+namespace
+{
+constexpr uint16_t kTrackDests = (1u << instrmods::kDCut) | (1u << instrmods::kDPan) | (1u << instrmods::kDFine) | (1u << instrmods::kDPos);
+}
+AUDIO_CORE_RAM_COLD __attribute__((noinline)) void playerEngine::freeNoteOn(uint8_t instr_idx, int8_t note, int8_t velocity)
+{
+    if (fm == nullptr)
+        return;
+    instrmods::Voice& v = *fm;
+    const bool was = v.active;
+    const instrmods::Slot* c = instr_idx < instrmods::kInstr ? instrmods::store().slot[instr_idx] : nullptr;
+    // the Volume LFO of the note with a bent shape (Exp up, Exp down, Drunk): driven from freeModsBlock like a slot
+    uint8_t ampVar = 0;
+    if (instr_idx < instrmods::kInstr && mtProject.instrument[instr_idx].envelope[envAmp].enable && mtProject.instrument[instr_idx].envelope[envAmp].loop == 1)
+        ampVar = instrmods::var(instrmods::store(), instr_idx, envAmp);
+    uint16_t* const trigs = instrmods::trigCounts();
+    if (was || ampVar != 0 || (c != nullptr && instrmods::anyOn(c)))   // else the old path: no slot now, none before
+    {
+        for (int k = 0; k < instrmods::kDest; k++) v.base[k] = trackMod[k];
+        instrmods::noteOn(c, v, note, velocity, trigs);   // a Trig env arms on the counts before this note: its own track fires it on the next block
+        v.ampVar = ampVar;
+        v.ampAcc = 0.0f;
+        if (ampVar != 0)
+            v.active = 1;
+        if (!v.active)
+        {   // the slots went off: every destination they moved gets its plain value back (trackMod already holds the plain tracking)
+            const uint16_t t = v.touched;
+            for (int d = 0; d < instrmods::kSums; d++) v.sum[d] = 0.0f;
+            v.touched = 0;
+            uint32_t bits = 0;
+            if (t & (1u << instrmods::kDVol)) bits |= VOLUME_MASK;
+            if (t & (1u << instrmods::kDRes)) bits |= RESONANCE_MASK;
+            if (t & ((1u << instrmods::kDLoopSt) | (1u << instrmods::kDLength))) bits |= LP1_MASK | LP2_MASK;
+            if (t & (1u << instrmods::kDDelay)) bits |= DELAY_SEND_MASK;
+            if (t & (1u << instrmods::kDReverb)) bits |= REVERB_SEND_MASK;
+            if (t & kTrackDests) bits |= CUTOFF_MASK | PANNING_MASK | FINETUNE_MASK | WT_POS_SEND_MASK | GRANULAR_POS_SEND_MASK;
+            if (bits) setRefreshBit(bits);
+        }
+    }
+    if (nChannel < instrmods::kTrigTracks) trigs[nChannel]++;   // G11: every note on of the track is a Trig env trigger for the Trig env slots
+}
+AUDIO_CORE_RAM_COLD __attribute__((noinline)) void playerEngine::freeModsBlock()
+{
+    using namespace instrmods;
+    Voice& v = *fm;
+    if (currentInstrument_idx >= kInstr)
+        return;
+    const Slot* c = store().slot[currentInstrument_idx];
+    if (v.ampVar)
+        ampShapeBlock();
+    if (v.gate && !playMemPtr[0]->envelopeKeyHeld())
+        instrmods::noteOff(c, v);   // the key went up (any note off kind clears the amp envelope's key flag): ADSR slots release from here
+    trigCheck(c, v, trigCounts());   // G11 Trig env slots fire on their source track's note ons
+    step(c, v);
+    const uint16_t t = v.touched;
+    const float* s = v.sum;
+    // cutoff, pan, finetune, position: on top of the round 1 tracking, through the handlers and their clamps
+    if (t & kTrackDests)
+    {
+        trackMod[kCut] = v.base[kCut] + s[kDCut - 1];
+        trackMod[kPan] = v.base[kPan] + s[kDPan - 1];
+        trackMod[kFine] = v.base[kFine] + s[kDFine - 1];
+        trackMod[kPos] = v.base[kPos] + s[kDPos - 1];
+        refreshRegister |= CUTOFF_MASK | PANNING_MASK | FINETUNE_MASK | WT_POS_SEND_MASK | GRANULAR_POS_SEND_MASK;
+    }
+    if (t & (1u << kDDelay)) refreshRegister |= DELAY_SEND_MASK;
+    if (t & (1u << kDReverb)) refreshRegister |= REVERB_SEND_MASK;
+    // volume, resonance and the loop points: applied here from the same base the handlers use, their refresh bits are served by this
+    const strInstrument& in = mtProject.instrument[currentInstrument_idx];
+    if (t & (1u << kDVol))
+    {
+        float gain = ampLogValues[getMostSignificantVolume()] * getMostSignificantAmount();
+        if (tableVol != 100) gain *= float(tableVol) * 0.01f;
+        modVolume(gain * volMul(s[kDVol - 1]));
+        refreshRegister &= ~VOLUME_MASK;
+    }
+    if (t & (1u << kDRes))
+    {
+        float r = in.resonance + s[kDRes - 1] * (RESONANCE_MAX - RESONANCE_MIN);
+        modResonance(r < RESONANCE_MIN ? RESONANCE_MIN : (r > RESONANCE_MAX ? RESONANCE_MAX : r));
+        refreshRegister &= ~RESONANCE_MASK;
+    }
+    if (t & ((1u << kDLoopSt) | (1u << kDLength)))
+    {   // LOOP ST moves Loop Start, LENGTH moves Loop End (the loop modes, play_memory ignores both in the others), inside Start..End
+        const uint16_t lp1 = movePoint(in.loopPoint1, s[kDLoopSt - 1], int(in.startPoint), int(in.loopPoint2) - 1);
+        const uint16_t lp2 = movePoint(in.loopPoint2, s[kDLength - 1], int(lp1) + 1, int(in.endPoint));
+        modLP1(lp1);
+        modLP2(lp2);
+        modLP1(lp1);   // a Loop Start past the Loop End of the last block is refused before the new Loop End is set
+        refreshRegister &= ~(LP1_MASK | LP2_MASK);
     }
 }

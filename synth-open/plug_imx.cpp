@@ -4,6 +4,7 @@
 
 #include "plug_imx.h"
 #include "strum_depth.h"
+#include "note_vel.h"
 #include "cr_section_macros.h"
 
 #include <math.h>
@@ -54,6 +55,7 @@ uint32_t hostCycles()
 // needs the FatFs wave list of plug_synth.cpp, so every other id answers NULL, which a plugin reads as "not offered" (plug_abi.h).
 const void* hostQuery(uint32_t id)
 {
+    if (id == PLUG_EXT_NOTE) return &notevel::g_note;   // the real velocity of the note being started (ABI 1.6, note_vel.h, set by PlugSynthVoice.cpp)
     return id == PLUG_EXT_STRUM ? &strumramp::g_depth : nullptr;
 }
 
@@ -160,13 +162,13 @@ const CacheOps& simOps()
 }
 #endif
 
-Err load(const uint8_t* file, uint32_t len, uint32_t kind, int part, uint32_t& entryAddr)
+Err load(const uint8_t* file, uint32_t len, uint32_t kind, int part, uint32_t& entryAddr, Span* span)
 {
     entryAddr = 0;
     uint8_t* slot = part < 0 ? insertSlot() : synthSlot(part);
     if (!slot || (part >= 0 && kind != PLUG_KIND_SYNTH)) return kAbi;
     const uint32_t slotLen = part < 0 ? kImxInsertSlotBytes : kImxSynthSlotBytes;
-    return loadImage(file, len, kind, slot, slotLen, slotAddr(slot), entryAddr, s_ops);
+    return loadImage(file, len, kind, slot, slotLen, slotAddr(slot), entryAddr, s_ops, span);
 }
 
 void syncCode(const void* p, uint32_t n)

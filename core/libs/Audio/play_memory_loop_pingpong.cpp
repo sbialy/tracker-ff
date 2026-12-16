@@ -146,14 +146,14 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopPingPongNormal()
                         if (pitchSmoothingControlCounter <= constrainsInSamples.pitchSmoothing)
                         {
                             pitchControl += pitchSmoothingControl;
-                            if (pitchControl > notes[keyLimit - 1])
+                            if (pitchControl > notes[keyLimit - 1] * pitchScale)
                             {
-                                pitchControl = notes[keyLimit - 1];
+                                pitchControl = notes[keyLimit - 1] * pitchScale;
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
-                            else if (pitchControl < notes[MIN_NOTE])
+                            else if (pitchControl < notes[MIN_NOTE] * pitchScale)
                             {
-                                pitchControl = notes[MIN_NOTE];
+                                pitchControl = notes[MIN_NOTE] * pitchScale;
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
                             castPitchControl = (int32_t)pitchControl;
@@ -377,14 +377,14 @@ AUDIO_CORE_RAM audio_block_t* AudioPlayMemory::updateLoopPingPongReverse()
                         if (pitchSmoothingControlCounter <= constrainsInSamples.pitchSmoothing)
                         {
                             pitchControl += pitchSmoothingControl;
-                            if (pitchControl > notes[keyLimit - 1])
+                            if (pitchControl > notes[keyLimit - 1] * pitchScale)
                             {
-                                pitchControl = notes[keyLimit - 1];
+                                pitchControl = notes[keyLimit - 1] * pitchScale;
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
-                            else if (pitchControl < notes[MIN_NOTE])
+                            else if (pitchControl < notes[MIN_NOTE] * pitchScale)
                             {
-                                pitchControl = notes[MIN_NOTE];
+                                pitchControl = notes[MIN_NOTE] * pitchScale;
                                 pitchSmoothingControlCounter = constrainsInSamples.pitchSmoothing;
                             }
                             castPitchControl = (int32_t)-pitchControl;

@@ -213,12 +213,23 @@ extern "C" int32_t ext_imx_command(const char* line, char* out, uint32_t cap)
     return callCommand(line, out, cap);
 }
 
+// A clean reboot (the console's reboot, a firmware hand over) or the power off inside the first kMarkerMs of the module: not a crash, the next boot
+// would skip the module. Faults never get here (the MK66 twin is ext_clean_shutdown in ext_module.cpp).
+extern "C" void ext_imx_clean_shutdown(void)
+{
+    if (!s_markerSet || !s_fs) return;
+    CardFs card{s_fs};
+    card.remove(ext::kMarker);
+    s_markerSet = false;
+}
+
 // The power off (mtSleep::powerOff, before PlatformImpl::setPowerMode(false)): the module is never called again. On the MK66
 // ext_power_down also puts the stock fault and SysTick vectors back (the SDRAM goes unpowered under them). The IMX loader installs no
 // vector of the module (no RAM vector table / VTOR yet), and turnPowerOff cuts the supply, so dropping the hooks and the pending
 // load is the whole teardown here.
 extern "C" void ext_imx_power_down(void)
 {
+    ext_imx_clean_shutdown();
     s_down = true;
     s_pending = false;
 #if !defined(UI_SHOT_HOST)

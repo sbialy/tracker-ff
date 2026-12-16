@@ -124,7 +124,7 @@ usb_status_t USB_DeviceMidiCallback(class_handle_t handle, uint32_t event, void*
                     }
                     else if (type1 == 0x09 && type2 == 0x09)
                     {
-                        if ((frame >> 24) > 0)
+                        if (((frame >> 24) & 0x7F) > 0)
                         {
                             midiMessageQueue[queueTop].type = kNoteOn;
                         }
@@ -173,8 +173,9 @@ usb_status_t USB_DeviceMidiCallback(class_handle_t handle, uint32_t event, void*
                 }
 
                 midiMessageQueue[queueTop].channel = channel;
-                midiMessageQueue[queueTop].data1 = (frame >> 16);
-                midiMessageQueue[queueTop].data2 = (frame >> 24);
+                /* data bytes have 7 bits: a host that sends more is cut down here, for every reader of the queue (review finding R2-30) */
+                midiMessageQueue[queueTop].data1 = (frame >> 16) & 0x7F;
+                midiMessageQueue[queueTop].data2 = (frame >> 24) & 0x7F;
 
                 if (!skipMessage)
                 {

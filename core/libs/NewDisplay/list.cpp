@@ -111,6 +111,7 @@ void cList::setData(void* data)
     if (data == nullptr)
         return;
     list = (strList*)data;
+    listAnimationStep = 0;
 
     if (list->start < 0)
     {
@@ -338,12 +339,7 @@ void cList::update()
                     textLen = list->lineTextLenMax;
                 }
 
-                API_CMD_TEXT(x_pos - xOfs,
-                             y_pos + (i * h_row),
-                             font->handle,
-                             textStyle | OPT_CENTERY,
-                             text,
-                             textLen);
+                drawTextLine(x_pos - xOfs, y_pos + (i * h_row), text, textLen, textStyle | OPT_CENTERY);
 
                 if (scrollActive)
                 {
@@ -528,12 +524,7 @@ void cList::update()
                         API_COLOR(colors[4]);
                     }
 
-                    API_CMD_TEXT(x_pos,
-                                 y_pos + (i * h_row),
-                                 font->handle,
-                                 textStyle | OPT_CENTERY,
-                                 *(list->data + rowIdx),
-                                 list->lineTextLenMax);
+                    drawTextLine(x_pos, y_pos + (i * h_row), *(list->data + rowIdx), list->lineTextLenMax, textStyle | OPT_CENTERY);
 
                     //					if(list->icon.useSpecialIcons)
                     //					{
@@ -577,12 +568,7 @@ void cList::update()
                         API_COLOR(colors[4]);
                     }
 
-                    API_CMD_TEXT(x_pos,
-                                 y_pos + (i * h_row),
-                                 font->handle,
-                                 textStyle | OPT_CENTERY,
-                                 *(list->data + rowIdx),
-                                 list->lineTextLenMax);
+                    drawTextLine(x_pos, y_pos + (i * h_row), *(list->data + rowIdx), list->lineTextLenMax, textStyle | OPT_CENTERY);
 
                     //					if(list->icon.useSpecialIcons)
                     //					{
@@ -622,12 +608,7 @@ void cList::update()
                     API_COLOR(colors[4]);
                 }
 
-                API_CMD_TEXT(x_pos,
-                             y_pos + (i * h_row),
-                             font->handle,
-                             textStyle | OPT_CENTERY,
-                             *(list->data + rowIdx),
-                             list->lineTextLenMax);
+                drawTextLine(x_pos, y_pos + (i * h_row), *(list->data + rowIdx), list->lineTextLenMax, textStyle | OPT_CENTERY);
 
                 if (list->icon.useSpecialIcons)
                 {

@@ -26,6 +26,7 @@ class PlatformImpl final : public Platform
   public:
     virtual void setPowerMode(bool mode) override;
     virtual void resetMCU() override;
+    void resetMCURaw(); // resetMCU without any card access (emergency restarts, faults, the wake)
     virtual void setPowerOffGuard(bool armed) override;
     virtual void kickPowerOffGuard() override;
     virtual void setRestartOnPowerOff(bool on) override;

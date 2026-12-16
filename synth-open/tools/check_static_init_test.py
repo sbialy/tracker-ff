@@ -42,6 +42,54 @@ Disassembly of section .text:
 """
 
 
+# LTO shape of _sub_I_65535_0.0: the SDRAM address of a buffer goes into an SRAM object, r2 keeps it, then a tail jump (b.w) goes
+# through a one-instruction clone into a constructor that only writes through r0. {reader} is the constructor body: "ignore" never reads
+# r2 (clean, 0 hits), "read" loads through r2 (the SDRAM address reaches a real access through the tail jump, 1 hit).
+TABLE_TAIL = """
+Contents of section .text:
+ 1000 01200000                             . ..
+"""
+NM_TAIL = NM.replace("00001008 T __init_array_end", "00001004 T __init_array_end")
+DIS_TAIL = """
+Disassembly of section .text:
+
+00002000 <_sub_I_tail>:
+    2000:	4b02      	ldr	r3, [pc, #8]	{c} (200c <_sub_I_tail+0xc>)
+    2002:	4a03      	ldr	r2, [pc, #12]	{c} (2010 <_sub_I_tail+0x10>)
+    2004:	619a      	str	r2, [r3, #24]
+    2006:	4618      	mov	r0, r3
+    2008:	f000 b81a 	b.w	2040 <_ZN13elapsedMillisC2Ev.clone>
+    200c:	20010a50 	.word	0x20010a50
+    2010:	{lit:08x} 	.word	0x{lit:08x}
+
+00002040 <_ZN13elapsedMillisC2Ev.clone>:
+    2040:	f000 b806 	b.w	2050 <_ZN13elapsedMillisC2Ev>
+
+00002050 <_ZN13elapsedMillisC2Ev>:
+{reader}
+"""
+READER = {
+    "ignore": "    2050:\t2300      \tmovs\tr3, #0\n    2052:\t6003      \tstr\tr3, [r0, #0]\n    2054:\t4770      \tbx\tlr",
+    "virt": "    2050:\t6803      \tldr\tr3, [r0, #0]\n    2052:\t681b      \tldr\tr3, [r3, #0]\n    2054:\t4798      \tblx\tr3\n    2056:\t4770      \tbx\tlr",
+    "read": "    2050:\t6813      \tldr\tr3, [r2, #0]\n    2052:\t6003      \tstr\tr3, [r0, #0]\n    2054:\t4770      \tbx\tlr",
+}
+
+
+def check_tail(comment, reader, name="_ZN13elapsedMillisC2Ev"):
+    def run(tool, *args):
+        if tool.endswith("nm"):
+            return NM_TAIL
+        if "-s" in args:
+            return TABLE_TAIL
+        return DIS_TAIL.format(c=comment, lit=0x70001000, reader=READER[reader]).replace("_ZN13elapsedMillisC2Ev>", name + ">")
+
+    csi.run = run
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = csi.main(["img.axf"])
+    return rc, out.getvalue().count("ERROR: static init touches the SDRAM")
+
+
 def check(comment, addr, imx):
     def run(tool, *args):
         if tool.endswith("nm"):
@@ -66,5 +114,13 @@ for comment in (";", "@"):
         if hits != want or rc != (1 if want else 0):
             bad += 1
             print("FAIL comment %r addr 0x%08X imx %s: %d hits rc %d, want %d" % (comment, addr, imx, hits, rc, want))
+for comment in (";", "@"):
+    # a virtual call in a no-argument callee (the elapsedMillis case) is clean, the same body in a function that takes an argument is not
+    for reader, name, want in (("ignore", "_ZN13elapsedMillisC2Ev", 0), ("read", "_ZN3Foo3barEPvS0_", 1), ("virt", "_ZN13elapsedMillisC2Ev.isra.0", 0),
+                               ("virt", "_ZN3Foo3barEPv", 1)):
+        rc, hits = check_tail(comment, reader, name)
+        if hits != want or rc != (1 if want else 0):
+            bad += 1
+            print("FAIL tail jump %r reader %s name %s: %d hits rc %d, want %d" % (comment, reader, name, hits, rc, want))
 print("check_static_init_test: %s" % ("PASS" if not bad else "FAIL (%d)" % bad))
 sys.exit(1 if bad else 0)

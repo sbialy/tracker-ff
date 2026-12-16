@@ -4,7 +4,7 @@
 //  - the image (mtSequencer_capture.cpp): the ring in SDRAM and the tap that writes one event (pads from Sequencer::handleNoteOn in the
 //    main loop, MIDI from mtMidi.cpp inside the audio callback), and the three forwarders (indicator tick, commit, clear)
 //  - the take logic (mtSequencer_captureMod.cpp): the take and gap rule, the indicator state, the commit. In the release image it is the
-//    Capture tenant of the card module /Plugins/Ext/extras.plg (ext_abi.h EXT_SUB_CAPTURE), elsewhere it is linked in.
+//    Capture tenant of the card module /Plugins/Ext/extras-abi<major>.plg (ext_abi.h EXT_SUB_CAPTURE), elsewhere it is linked in.
 // There is no idle timeout (Move has none either): a take ends only when a note starts after kCaptureGapSec with no note held, and the old
 // take stays capturable until that note.
 #include <stdint.h>

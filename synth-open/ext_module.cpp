@@ -30,6 +30,13 @@
 
 extern "C" {
 ext_hooks_t ext_hooks;
+#ifndef UI_SHOT_HOST
+// The image services of the extras ABI: one word per entry of synth-open/modit/ext_svc.def, in that order, the address of an image function or object
+// the tenants use. The extras file refers to them by index (ext_loader.h relocate), so it holds no address of this build. The words are
+// written by the assembler from the symbol names, a regular object file reference: the linker keeps and never renames them.
+extern const uint32_t ext_svc_table[];
+extern const uint32_t ext_svc_end[];
+#endif
 volatile uint32_t ext_site[2];
 #ifndef UI_SHOT_HOST
 extern uint32_t _etext, _sdata, _edata;   // mk66fx1m0.ld
@@ -46,6 +53,17 @@ void usb_serial_flush_output(void);
 extern volatile uint8_t usb_configuration;
 #endif
 }
+
+#ifndef UI_SHOT_HOST
+// The 12.3 libstdc++ has __throw_bad_array_new_length (the tenants are built with it), the 10.3 one of the CI gate does not: that one entry is weak, a 0
+// word in a 10.3 image (nothing loads an extras file built by another toolchain into it).
+#define EXT_SVC(name) ".word " name "\n"
+asm(".weak _ZSt28__throw_bad_array_new_lengthv\n");
+asm(".section .rodata.ext_svc,\"a\"\n.balign 4\n.global ext_svc_table\n.type ext_svc_table, %object\next_svc_table:\n"
+#include "modit/ext_svc.def"
+    ".global ext_svc_end\next_svc_end:\n.previous\n");
+#undef EXT_SVC
+#endif
 
 namespace
 {
@@ -137,7 +155,7 @@ const char* imageDiag(ext::Status st)
 // The last sector of the image must not be a short one (the unit's bootloader once left a short last sector unprogrammed,
 // pack_ext.py refuses to bind a module to one and check_ptf.py warns). FF_TAIL_PAD is the pad in bytes of 0xA5 / 0x5A in rodata
 // that moves the end of the .data load image to a sector line or at least 0x800 B into its sector. The build sizes it from the
-// linked image (make original: synth-open/tools/tail_pad.py, relinks once when the unpadded end is short), 0 to 2,064 B. A build
+// linked image (make original: synth-open/tools/tail_pad.py, relinks once when the unpadded end is short and once more with the pad trimmed by the surplus), 0 to 2,064 B. A build
 // that does not pass it gets none, check_ptf.py then tells whether the tail is short.
 #ifndef FF_TAIL_PAD
 #define FF_TAIL_PAD 0
@@ -190,8 +208,9 @@ void (*s_stockVectors[5])(void);
 bool s_entered;
 constexpr int kVectors = 16 + 100;   // _VectorsRam / _VectorsFlash: 16 system vectors + NVIC_NUM_INTERRUPTS (MK66)
 
-// mem: the slot or region the module was loaded into (its run address)
-bool enter(const plug_file_header& h, uint8_t* mem)
+// mem: the slot or region the module was loaded into (its run address). needModit: the extras bundle, whose entry must give the MOD/IT hook:
+// one that does not is refused before any of its hooks is merged (review 2.1 R2-29, the check used to run after mergeHooks)
+bool enter(const plug_file_header& h, uint8_t* mem, bool needModit = false)
 {
     asm volatile("" ::"r"(&keepForModule));
     *reinterpret_cast<volatile uint32_t*>(0x4000D000) = 0;   // system MPU: let the core fetch from SDRAM (plug::load does the same)
@@ -201,7 +220,7 @@ bool enter(const plug_file_header& h, uint8_t* mem)
     memset(&hk, 0, sizeof(hk));
     hk.struct_size = sizeof(hk);
     const ext_entry_fn entry = reinterpret_cast<ext_entry_fn>((uintptr_t(mem) + h.entry_offset) | 1u);
-    const bool ok = entry(&hk, EXT_ABI_VERSION, 1) == 0;
+    const bool ok = entry(&hk, EXT_ABI_VERSION, 1) == 0 && (!needModit || hk.modit != nullptr);
     asm volatile("cpsid i" ::: "memory");
     if (ok)
     {
@@ -271,6 +290,9 @@ bool enterModit(const plug_file_header&, uint8_t*)
 #ifdef FEATURE_SELFTEST_MODULE
     hk.selftest = &selftestDispatch;
 #endif
+#ifdef FEATURE_TEXT_MODULE
+    hk.texts = &textsOp;
+#endif
     ext::mergeHooks(ext_hooks, hk);
     return true;
 }
@@ -281,7 +303,7 @@ constexpr uintptr_t kModitHostRun = UISHOT_MODIT_RUN;   // the run address a hos
 namespace
 {
 ext::Status s_status = ext::Status::kOff;
-// The image id, once per power cycle for every module (the console's boot and the first extras.plg use share it)
+// The image id, once per power cycle (the console module's boot: the extras bundle is bound to the extras ABI and never computes it)
 bool s_idKnown;
 uint32_t s_id;
 uint32_t cachedImageCrc()
@@ -343,10 +365,19 @@ extern "C" void ext_boot(void* platformPtr, int develop)
     s_bootMs = now();
 }
 
-// MOD import, IT import and IT export (extras.plg, ext_loader.h extrasLoad): /Plugins/Ext/extras.plg into the release region on the first use,
-// never at boot. 0 when the hook is set (loaded now, or before), else the lines of the popup of the click. The image id is shared with the
-// console module's boot (cachedImageCrc), a refused file is read again on the next use. The console module's slot is never touched, so this
-// works with the console loaded, pending or absent.
+// The release modules (extras-abi<major>.plg, ext_loader.h extrasLoad): the file of this ABI major (any build) is loaded into the release region on
+// the first use, never at boot. 0 when the hook is set (loaded now, or before), else the lines of the popup of the click. A refused file is read again
+// on the next use. The console module's slot is never touched, so this
+// works with the console loaded, pending or absent. A caller that passes no lines (the theme, the texts and the Capture tick: nothing of their
+// own to say) leaves the failure to ext_extras_notice, which says it once per power cycle.
+namespace
+{
+char s_extrasPath[ext::kExtrasPathBytes];   // the file this image loads, set by the first load attempt
+char s_copyLine[40];
+bool s_noticeDue, s_noticeDone;
+ext::ModitState s_noticeState = ext::ModitState::kReady;
+}
+
 extern "C" int ext_modit_check(const char** line1, const char** line2)
 {
     ext::ModitState st = ext::ModitState::kReady;
@@ -358,23 +389,57 @@ extern "C" int ext_modit_check(const char** line1, const char** line2)
         {
             CardFs card{s_fs};
 #ifndef UI_SHOT_HOST
-            const ext::Slot slot{s_extRel, EXT_REL_BYTES, uintptr_t(s_extRel)};
-#define MODIT_ENTER enter
+            ext::Slot slot{s_extRel, EXT_REL_BYTES, uintptr_t(s_extRel)};
+            slot.svc = ext_svc_table;   // the image services the file's relocation list points into (synth-open/modit/ext_svc.def)
+            slot.svcCount = uint32_t(ext_svc_end - ext_svc_table);
+#define MODIT_ENTER(h, mem) enter(h, mem, true)
 #else
             const ext::Slot slot{s_extRel, EXT_REL_BYTES, kModitHostRun};
 #define MODIT_ENTER enterModit
 #endif
-            st = ext::extrasLoad(card, slot, cachedImageCrc,
-                                 [](const plug_file_header& h) { return MODIT_ENTER(h, s_extRel) && ext_hooks.modit != nullptr; }, &s_relTable);
+            st = ext::extrasLoad(card, slot, [](const plug_file_header& h) { return MODIT_ENTER(h, s_extRel) && ext_hooks.modit != nullptr; },
+                                 &s_relTable, s_extrasPath);
 #undef MODIT_ENTER
         }
     }
     if (st != ext::ModitState::kReady)
     {
+        ext::copyLine(s_copyLine, s_extrasPath);
+        if (line1 || line2)
+            s_noticeDone = true;   // the caller shows its own popup: no second one for the same failure
+        else if (!s_noticeDone)
+        {
+            s_noticeDue = true;
+            s_noticeState = st;
+        }
         if (line1) *line1 = ext::moditLine1(st);
-        if (line2) *line2 = ext::moditLine2(st);
+        if (line2) *line2 = ext::moditLine2(st, s_copyLine);
     }
     return int(st);
+}
+
+// The one notice of a silent failure: 1 once per power cycle, with the two popup lines, after a load that nobody showed a popup for
+// (the theme at start, the texts, the Capture tick). The main loop polls it (Interface::commonThingsUpdate). The tenants fall back as before.
+extern "C" int ext_extras_notice(const char** line1, const char** line2)
+{
+    if (!s_noticeDue || s_noticeDone) return 0;
+    s_noticeDone = true;
+    s_noticeDue = false;
+    if (line1) *line1 = s_noticeState == ext::ModitState::kMissing ? "Extras file missing" : ext::moditLine1(s_noticeState);
+    if (line2) *line2 = ext::moditLine2(s_noticeState, s_copyLine);
+    return 1;
+}
+
+// The text tenant (extras.plg, core/source/extrasTexts.cpp): 1 when ext_hooks.texts is set. The file is loaded on the first ask once the card is
+// known, a missing or refused file is tried once per power cycle (an ask can come every frame: the FX description of the popup)
+extern "C" int ext_texts_load(void)
+{
+    static bool s_tried;
+    if (ext_hooks.texts) return 1;
+    if (!s_fs || s_tried) return 0;
+    s_tried = true;
+    ext_modit_check(nullptr, nullptr);
+    return ext_hooks.texts ? 1 : 0;
 }
 
 static void ext_load()
@@ -466,9 +531,19 @@ extern "C" void ext_update(void)
     if (ext_hooks.update)
         ext_hooks.update();
 #ifndef UI_SHOT_HOST
-    else if (s_develop)
+    else if (ext::recoveryOwnsSlot(s_develop, s_status))   // review 2.1 finding 23: never into the bytes of a loaded console module
         recoveryPoll();
 #endif
+}
+
+// A clean reboot (the console's reboot, Platform::resetMCU) or the power off inside the first kMarkerMs of the module: the module is not
+// the crash, the next boot would skip it ("crashed the last boot", crash.txt). Faults and emergency restarts never get here.
+extern "C" void ext_clean_shutdown(void)
+{
+    if (!s_markerSet) return;
+    CardFs card{s_fs};
+    card.remove(ext::kMarker);
+    s_markerSet = false;
 }
 
 // The end of a power off (PlatformImpl::setPowerMode(false), interrupts off) unpowers the SDRAM and the module's code with it, and

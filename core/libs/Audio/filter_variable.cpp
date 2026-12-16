@@ -25,6 +25,7 @@
  */
 
 #include "filter_variable.h"
+#include "drive_shape.h"
 #include "utility/dspinst.h"
 #include <cmath>
 #include <cr_section_macros.h>
@@ -65,6 +66,20 @@ AUDIO_CORE_FLASH void AudioFilterStateVariable::initCutoffLookup()
     }
 
     isCutoffInitialize = true;
+}
+
+// Sin, Fold and Wrap: the gained input of the Clip curve (x), shaped from 3x. One block, mode fixed for the block
+AUDIO_CORE_RAM void AudioFilterStateVariable::update_drive_shaped(const int16_t* in, int16_t* out)
+{
+    const int16_t* end = in + AUDIO_BLOCK_SAMPLES;
+    const int32_t gain = overdriveGain;
+    const uint8_t mode = driveMode;
+
+    do
+    {
+        const int32_t v = 3 * (*in++ * gain / kOverdriveGainMult);
+        *out++ = mode == driveshape::kSin ? driveshape::sine(v) : (mode == driveshape::kFold ? driveshape::fold(v) : driveshape::wrap(v));
+    } while (in < end);
 }
 
 AUDIO_CORE_RAM void AudioFilterStateVariable::update_overdrive(const int16_t* in, int16_t* out)
@@ -193,9 +208,18 @@ AUDIO_CORE_RAM void AudioFilterStateVariable::update_fixed(const int16_t* in, in
 // block of zeros does the same, sample after sample.
 AUDIO_CORE_RAM bool AudioFilterStateVariable::isSettledOnSilence() const
 {
-    if (lastupdate_fmult != setting_fmult || lastupdate_damp != setting_damp)
+    if (lastupdate_fmult != setting_fmult || lastupdate_damp != setting_damp || state_inputprev != 0)
     {
         return false;
+    }
+    // sub-LSB tail (upstream CE 1.1 02387867): both states below one output LSB give an output that rounds to 0 or +-1 LSB at most for the
+    // rest of the tail, the filter sleeps and the caller clears them. Not bit identical to running the tail out (up to 3 LSB on the way)
+    constexpr int32_t kSubLsbStateLimit = 1 << kInputShift;
+    constexpr int32_t kSubLsbPassLimit = 1 << (kInputShift + 1);
+    if (state_lowpass > -kSubLsbStateLimit && state_lowpass < kSubLsbStateLimit && state_bandpass > -kSubLsbStateLimit &&
+        state_bandpass < kSubLsbStateLimit)
+    {
+        return true;
     }
     const int32_t fmult = setting_fmult;
     const int32_t damp = setting_damp;
@@ -229,8 +253,7 @@ AUDIO_CORE_RAM bool AudioFilterStateVariable::isSettledOnSilence() const
     {
         passSum = 0;
     }
-    return state_inputprev == 0 && lowpass == state_lowpass && bandpass == state_bandpass &&
-           signed_saturate_rshift(passSum, 16, kInputShift + 1) == 0;
+    return lowpass == state_lowpass && bandpass == state_bandpass && passSum > -kSubLsbPassLimit && passSum < kSubLsbPassLimit;
 }
 #endif
 
@@ -268,8 +291,13 @@ AUDIO_CORE_RAM void AudioFilterStateVariable::update(void)
             if (isSettledOnSilence())
             {
                 // the fixed point arithmetic has a dead band (MULT of a small state rounds to 0): the state froze below the output
-                // resolution, every further sample of silence gives the same state and a zero output
+                // resolution, every further sample of silence gives the same state and a zero output. Or the states are below one LSB:
+                // cleared, so the next sound starts from a clean filter
+                state_lowpass = 0;
+                state_bandpass = 0;
                 state_outputprev = 0;
+                lastupdate_fmult = setting_fmult;
+                lastupdate_damp = setting_damp;
                 return;
             }
         }
@@ -304,7 +332,10 @@ AUDIO_CORE_RAM void AudioFilterStateVariable::update(void)
 
     if (overdriveGain != 0)
     {
-        update_overdrive(input_block->data, out_block->data);
+        if (driveMode != driveshape::kClip)
+            update_drive_shaped(input_block->data, out_block->data);
+        else
+            update_overdrive(input_block->data, out_block->data);
         filter_block = out_block;
     }
     else

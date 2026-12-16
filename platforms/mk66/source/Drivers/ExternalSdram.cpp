@@ -15,7 +15,8 @@ enum ResultType
     kRandomError,
 };
 
-void ExternalSDRAM::init()
+// noinline: the Renode boot gate (poly-devtools tools/renode-gate/hooks.py) hooks this symbol as its "SDRAM is up" marker, LTO would inline it into its caller
+__attribute__((noinline)) void ExternalSDRAM::init()
 {
     constexpr int kWaitForClockMs = 10;
 

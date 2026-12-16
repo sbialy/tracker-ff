@@ -379,6 +379,7 @@ void cFileManager::completeLoadedInstrumentStruct(int idx, bool success, uint32_
 
     mtProject.instrument[idx].isActive = 1;
     mtProject.instrument[idx].sample.length = samplesCount;
+    setInstrumentNoSpace(idx, false);
 
     if (!mtProject.sampleMemory[idx].isStreamed && mtProject.sampleMemory[idx].ramFrames == 0)
     {
@@ -531,8 +532,15 @@ uint32_t cFileManager::getWaveSizeIfValid(const char* filename)
     return getWaveSizeAndHederIfValid(filename, sampleHeader);
 }
 
-uint32_t cFileManager::getWaveSizeAfterConversion(const char* filename, bool countStereo)
+uint32_t cFileManager::getWaveSizeAfterConversion(const char* filename,
+                                                  bool countStereo,
+                                                  bool* outIsStereo)
 {
+    if (outIsStereo != nullptr)
+    {
+        *outIsStereo = false;
+    }
+
     strWavFileHeader sampleHeader = {};
 
     uint32_t wavDataSize = getWaveSizeAndHederIfValid(filename, sampleHeader);
@@ -556,11 +564,22 @@ uint32_t cFileManager::getWaveSizeAfterConversion(const char* filename, bool cou
     uint64_t samplesCount =
       (uint64_t)totalSamplesCountPerChannel * targetSampleRate / sampleHeader.sampleRate;
 
-    return samplesCount * ((countStereo && sampleHeader.numChannels >= 2) ? 4 : 2);
+    bool isStereo = (countStereo && sampleHeader.numChannels >= 2);
+    if (outIsStereo != nullptr)
+    {
+        *outIsStereo = isStereo;
+    }
+
+    return (uint32_t)(samplesCount * (isStereo ? 4 : 2));
 }
 
-uint32_t cFileManager::getInstrumentSampleSizeIfValid(const char* filename)
+uint32_t cFileManager::getInstrumentSampleSizeIfValid(const char* filename, bool* outIsStereo)
 {
+    if (outIsStereo != nullptr)
+    {
+        *outIsStereo = false;
+    }
+
     uint8_t wav_len = strlen(filename);
     if (wav_len < 5)
         return 0;
@@ -601,5 +620,12 @@ uint32_t cFileManager::getInstrumentSampleSizeIfValid(const char* filename)
         return 0;
     }
 
-    return fileSize - validation.dataOffset;
+    uint32_t dataSize = fileSize - validation.dataOffset;
+    if (outIsStereo != nullptr)
+    {
+        uint32_t sampleLen = instrumentFile.instrumentDataAndHeader.instrument.sample.length;
+        *outIsStereo = stereoSampleMode && sampleLen > 0 && dataSize == sampleLen * 4;
+    }
+
+    return dataSize;
 }

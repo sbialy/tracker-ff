@@ -27,8 +27,15 @@
 #     release (pad or MIDI note off) ends a Loop table once its voice is silent (a synth part runs through its release first)
 #  14 a project open (console open, File screen) binds the tables like the boot load, also for a project folder of another name and path
 #  15 the FX picker (a held Fx, Vol or F8 key lists every FX a row takes: arrows, encoder, pads, steps from None, Delete, the release sets it)
-#  12 the Table page (instrument editor, Params pressed three times): screens byte equal to goldens/tables/, edits through the encoder,
+#  16 full tables (m8g-tables): 3 FX per row (the 2nd and 3rd act on their own slots), HOP inside a table (x times to a row, for ever, nested
+#     counters), tbl2 in project.mtff (loads, plays, written back byte identical, an old file has no tbl2 line)
+#  12 the Table page (instrument editor, Params pressed four times: Parameters, Automation, Modulators, Table): screens byte equal to goldens/tables/, edits through the encoder,
 #     copy, paste and clear of rows and of a whole table ("table dump"), the synth part's page, the edits reach project.mtff
+#  17 Delay and Reverb Send in a row FX: a later 0 ends a send set earlier in another column (the more significant slot used to hold it)
+#  20 retrigger and randomise (gapfill-g8): RET 03 gives 3 onsets in a tic 12 row and ends with another FX in its column, RET does not restart
+#     the table, RET single and ramp, ARP 37 on C plays C D# G, RNL with a fixed seed repeats, RND re-sends the column's FX at random
+#  19 TIC modes (gapfill-g2): 00 per trigger (3 notes step through an arpeggio, a 4th wraps), FE note map (row n for note C+n), FD velocity
+#     layers (4 velocities, 4 rows), FC octave map, the map modes never advance, FF tempo free (row period equal at 60 and 240 BPM), Tic names
 #   9 no sanitizer report (run last)
 # TABLES_UPDATE=1 writes the goldens, TABLES_PNG_DIR=DIR copies every screenshot.
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED (n failing)". SAN=address,undefined: the sanitizer build.
@@ -45,6 +52,7 @@ if [ -z "${BIN:-}" ]; then
     make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" ${SAN:+SAN=$SAN} >"$WORK/make.log" 2>&1 || { tail -30 "$WORK/make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "tables_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 [ -n "$EVID" ] && mkdir -p "$EVID"
 KEEP="${EVID:-$WORK}"
 
@@ -89,6 +97,63 @@ row() {
 ratio() { awk -v a="$1" -v b="$2" 'BEGIN {printf "%.4f", (b > 0) ? a / b : 0}'; }
 inr() { awk -v x="$1" -v lo="$2" -v hi="$3" 'BEGIN {exit !(x >= lo && x <= hi)}'; }
 [ -n "$EVID" ] && : > "$EVID/table.txt"
+
+# 21 the user guide recipes T1-T6 (ref/tables-user-guide.md), sample instrument 0 so the law is the same on every flavour. Rendered WAVs, taps and
+# the analysis (tables_recipes.py) stay under $KEEP. TABLES_FLAVOUR=og|plus|mini (default: from the binary path, ui-shot-plus / ui-shot-mini)
+# gates the expectations per flavour. TABLES_ONLY=recipes runs just this section (the IMX sims: the Table page goldens are OG screens).
+# Every FX value is set explicitly, no recipe relies on the start value of a new cell.
+FLAVOUR="${TABLES_FLAVOUR:-}"
+if [ -z "$FLAVOUR" ]; then case "${PLAT:-}$BIN" in PLUS*) FLAVOUR=plus;; MINI*) FLAVOUR=mini;; esac; fi   # PLAT: microtune_p3_imx_sim.sh (run_tests tables_sim_plus / _mini)
+if [ -z "$FLAVOUR" ]; then case "$BIN" in *-mini/*|*-mini) FLAVOUR=mini;; *-plus/*|*-plus) FLAVOUR=plus;; *) FLAVOUR=og;; esac; fi
+recipes_section() {
+    echo "### 21 user guide recipes T1-T6 (flavour $FLAVOUR)"
+    local RS="sampletone 0; instr 0;" RL="sampletonehz 0 441 1000; instr 0;" RN="setstep 0 0 60 0 0 0 0 0;" RP="rc_"
+    # rcplay NAME SETUP SRC(tap0|tapamp0|lr) MS: raw blocks to $KEEP/rc_NAME.blk / .lr
+    rcplay() {
+        local sd="$WORK/rc_$1" stat dump ext=blk; rm -rf "$sd"
+        case "$3" in tap0) stat="audiostat tap 0; audiostat 1;"; dump="audiostat tapdump";; tapamp0) stat="audiostat tapamp 0; audiostat 1;"; dump="audiostat tapdump";;
+            lr) stat="audiostat 1;"; dump="audiostat lrdump"; ext=lr;; esac
+        ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tempo 120; $2 audio 1; $stat tap Play; wait $4; tap Play; audiostat 0; $dump" \
+            2>"$WORK/rc_$1.err" >"$WORK/rc_$1.raw"
+        grep -E '^(blk|lr) ' "$WORK/rc_$1.raw" >"$KEEP/rc_$1.$ext"
+    }
+    # rcwav NAME SETUP MS: the audio callback renders to $KEEP/rc_NAME.wav
+    rcwav() {
+        local sd="$WORK/rcw_$1"; rm -rf "$sd"
+        ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tempo 120; $2 audio 1; wav $KEEP/rc_$1.wav; tap Play; wait $3; tap Play; wav off" \
+            2>"$WORK/rcw_$1.err" >/dev/null
+    }
+    rows() { local i=0 s="" n; for n in "$@"; do s="$s table row 1 $i $n 255 0 0;"; i=$((i+1)); done; echo "$s"; }
+    rcwav w1 "$RL table 1 24 1 4; $(rows 0 4 7 12) table bind 0 1; $RN" 1200
+    rcplay t1 "$RS table 1 24 1 4; $(rows 0 4 7 12) table bind 0 1; $RN" tap0 1200
+    rcplay t2 "$RS table 1 24 0 8; $(i=0; for v in 100 70 50 35 25 15 8 0; do printf 'table row 1 %d -128 %d 0 0; ' $i $v; i=$((i+1)); done) table bind 0 1; $RN" tapamp0 2200
+    rcplay t2b "$RS table 1 6 1 2; table row 1 0 -128 100 0 0; table row 1 1 -128 30 0 0; table bind 0 1; $RN" tapamp0 600
+    rcplay t3 "$RL table 1 48 1 4; table row 1 0 -128 255 31 0; table row 1 1 -128 255 31 50; table row 1 2 -128 255 31 100; table row 1 3 -128 255 31 50; table bind 0 1; $RN" lr 1300
+    rcplay t3b "$RL table 1 48 0 5; table row 1 0 -128 255 31 0; table row 1 1 -128 255 31 25; table row 1 2 -128 255 31 50; table row 1 3 -128 255 31 75; table row 1 4 -128 255 31 100; table bind 0 1; $RN" lr 1100
+    rcplay t3c "$RL table 1 48 0 1; table row 1 0 -128 255 31 0; table bind 0 1; $RN setstep 0 2 -1 0 53 0 0 0;" lr 1000
+    rcplay t3d "$RL $RN" lr 500
+    rcwav w4 "$RL table 1 4 0 8; $(rows 12 7 4 2 0 -2 -5 -12) table bind 0 1; $RN" 500
+    rcwav w4b "$RL table 1 8 0 8; $(rows 12 7 4 2 0 -2 -5 -12) table bind 0 1; $RN" 700
+    rcwav w5 "$RL table 1 24 1 4; $(rows 0 4 7 12) table fx 1 3 0 240 1; table bind 0 1; $RN" 1500
+    rcwav w5b "$RL table 1 24 1 4; $(rows 0 4 7 12) table fx 1 3 0 240 33; table bind 0 1; $RN" 1700
+    rcwav w6 "$RL table 1 24 1 1; table row 1 0 -128 255 244 12; table bind 0 1; $RN" 800
+    rcwav w6b "$RL table 1 24 1 1; table row 1 0 -128 255 244 55; table bind 0 1; $RN" 800
+    local st name det n=0
+    while IFS='|' read -r st name det; do
+        n=$((n+1)); [ -n "$EVID" ] && printf '[%s] %s: %s\n' "$FLAVOUR" "$name" "$det" >> "$EVID/table.txt"
+        if [ "$st" = ok ]; then check "recipe $name" ok; else check "recipe $name" "$det"; fi
+    done < <(python3 -I "$HERE/tables_recipes.py" "$KEEP" rc_ 2>"$WORK/rc_an.err" || echo "FAIL|analysis|$(tail -3 "$WORK/rc_an.err" | tr '\n' ' ')")
+    check "recipes analysed (13 or more checks, got $n)" "$([ "$n" -ge 13 ] && echo ok || echo "$n")"
+}
+tables_finish() {
+    echo "### 9 sanitizer"
+    local errs; errs=$(cat "$WORK"/*.err 2>/dev/null | grep -c "ERROR: AddressSanitizer\|runtime error" | tr -d ' ')
+    check "no sanitizer report in any run" "$([ "$errs" = 0 ] && echo ok || echo "$errs reports")"
+    echo
+    if [ "$fails" -eq 0 ]; then echo "$checks checks"; echo "RESULT: GREEN"; exit 0; fi
+    echo "$checks checks"; echo "RESULT: RED ($fails failing)"; exit 1
+}
+[ "${TABLES_ONLY:-}" = recipes ] && { recipes_section; tables_finish; }
 
 S="sampletone 0; instr 0;"
 # table N tic loop len, then its rows: table row N R NOTE VOL FXTYPE FXVAL (NOTE -128 / VOL 255 empty)
@@ -184,7 +249,7 @@ check "an autosave writes the table lines back unchanged" "$([ "$(grep -cE '^(tb
 
 echo "### 10 an Off step: Loop runs on, Once ends on its own"
 OFFST="setstep 0 0 60 0 0 0 0 0; setstep 0 1 -4 0 0 0 0 0;"
-runst() { ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$WORK/$1" "wait 500; tempo 120; $2" 2>"$WORK/$1.err" | grep -E '^table(run|dump|bind)'; }
+runst() { ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$WORK/$1" "wait 500; tempo 120; $2" 2>"$WORK/$1.err" | grep -E '^table(run|dump|bind|more)'; }
 o=$(runst offloop "$S $T1 table bind 0 1; $OFFST audio 1; tap Play; wait 400; table run; wait 100; table run; tap Play; wait 100; table run")
 l1=$(echo "$o" | sed -n 1p | awk '{print $4}'); l2=$(echo "$o" | sed -n 2p | awk '{print $4}'); l3=$(echo "$o" | sed -n 3p | awk '{print $3}')
 check "Loop table: after the Off step (step 2) the runner still plays table 1" "$([ "${l1%%/*}" = 0:1 ] && [ "$(echo "$o" | sed -n 1p | awk '{print $3}')" = 0001 ] && echo ok || echo "$o")"
@@ -236,7 +301,7 @@ golden() {
     if [ -n "${TABLES_UPDATE:-}" ]; then mkdir -p "$GOLD"; cp "$SH/$1.png" "$GOLD/$1.png"; check "golden $1 written" ok; return; fi
     check "golden $1: byte equal to goldens/tables/$1.png" "$(cmp -s "$SH/$1.png" "$GOLD/$1.png" && echo ok || echo "differs (TABLES_UPDATE=1 rewrites it)")"
 }
-PAGE="instr 0; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400;"
+PAGE="instr 0; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400;"   # Parameters, Automation, Modulators (G11), Table
 sd="$WORK/page"; rm -rf "$sd"
 o=$(runst page "$PAGE shot $SH/page-empty.png; enc 3; wait 100; shot $SH/page-bound.png; tap F2; enc 12; tap F3; enc -12; tap F4; enc -1; \
 tap Down; enc 12; tap Down; enc -5; tap Right; enc -40; tap Down; tap Right; enc 2; tap Right; enc 20; tap Up; tap Up; tap Left; tap Left; wait 100; shot $SH/page-edit.png; \
@@ -247,10 +312,10 @@ tap F1; tap F5; enc 1; tap F6; table dump 4; tap F7; table dump 4; wait 100; sho
 echo "$o" > "$KEEP/page.out"
 d1=$(echo "$o" | grep '^tabledump 3' | sed -n 1p); d2=$(echo "$o" | grep '^tabledump 3' | sed -n 2p); d3=$(echo "$o" | grep '^tabledump 3' | sed -n 3p)
 check "F1 + encoder binds table 3 to instrument 1" "$(echo "$o" | grep -q '^tablebind 0 3$' && echo ok || echo "$o")"
-# rows: 0 N+12, 1 N-5 V60, 2 FX Panning(2nd) 20, tic 24, Once, len 4
+# rows: 0 N+12, 1 N-5 V60, 2 FX Panning(2nd) 70 (a new Pan starts at the centre 50, the encoder adds 20), tic 24, Once, len 4
 R0=0cff0000; R1=fb3c0000
 check "encoder edits: Tic 24, Once, Len 4, row 1 +12, row 2 -5 at 60 %, row 3 an FX at 20" \
-    "$(echo "$d1" | grep -qE "^tabledump 3 24 0 4 $R0 $R1 80ff[0-9a-f]{2}14 80ff0000" && echo ok || echo "$d1")"
+    "$(echo "$d1" | grep -qE "^tabledump 3 24 0 4 $R0 $R1 80ff[0-9a-f]{2}46 80ff0000" && echo ok || echo "$d1")"
 check "copy rows 1-2 (Shift+Down), paste at row 10" "$(echo "$d2" | awk -v a=$R0 -v b=$R1 '{exit !($15 == a && $16 == b && $6 == a && $7 == b)}' && echo ok || echo "$d2")"
 check "clear rows 10-11 (Shift+Up selection, F7), rows 1-2 stay" "$(echo "$d3" | awk -v a=$R0 -v b=$R1 '{exit !($15 == "80ff0000" && $16 == "80ff0000" && $6 == a && $7 == b)}' && echo ok || echo "$d3")"
 d4=$(echo "$o" | grep '^tabledump 4' | sed -n 1p); d5=$(echo "$o" | grep '^tabledump 4' | sed -n 2p)
@@ -296,7 +361,7 @@ for n in page-empty page-bound page-edit page-select page-paste page-cleared pag
 check "Params on the synth Table page goes back to Synth Parameters 1/4" "$([ -s "$SH/page-synth-back.png" ] && ! cmp -s "$SH/page-synth.png" "$SH/page-synth-back.png" && echo ok || echo "no change")"
 # The page always opens with the cursor on the Table field (user decision 2026-11-21), whatever field the last visit left it on: after F2 the cursor
 # stands on Tic, and the first encoder move after the return changes the bound table (Table 3 to 6) and leaves Tic alone
-o=$(runst pagecur "$PAGE enc 3; wait 150; table dump bind 0; table dump 3; tap F2; wait 150; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; enc 3; wait 150; table dump bind 0; table dump 3; table dump 6")
+o=$(runst pagecur "$PAGE enc 3; wait 150; table dump bind 0; table dump 3; tap F2; wait 150; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; enc 3; wait 150; table dump bind 0; table dump 3; table dump 6")
 check "Table page shown again: the cursor is back on the Table field (the first encoder move changes the bound table 3 to 6), Tic is not edited" \
     "$([ "$(echo "$o" | grep '^tablebind' | sed -n 2p)" = "tablebind 0 6" ] && echo "$o" | grep '^tabledump 3' | sed -n 2p | grep -q '^tabledump 3 12 1 16 ' && echo ok || echo "$o")"
 
@@ -322,6 +387,27 @@ sed -i.bak 's/^mt [0-9a-f]* /mt 00000001 /' "$sd/TblTest/P1/project.mtff" && rm 
 o=$("$BIN" "$sd" "wait 500; poke fmopen /TblTest P1; wait 8000; table dump 1; table dump bind 0" 2>>"$WORK/openstale.err" | grep '^table')
 check "open of a project.mtff with another stamp: the table rows load, the binding stays parked" "$(echo "$o" | grep -q '^tabledump 1 24 1 4 00ff' && echo "$o" | grep -q '^tablebind 0 0$' && echo ok || echo "$o")"
 
+echo "### 14b a live table's send FX and a project open (Neon 4 of poly-neon-review-210)"
+# A pad starts the bound table with the sequencer stopped: row 0 holds a Reverb freeze (XRZ, FX 68, value 1). Nothing but Stop used to give the
+# project's reverb back, and a stopped sequencer has no Stop to run. The release of the pad ends the table and with it the freeze
+LIVEFX="$S $T1 table row 1 0 0 255 68 1; table bind 0 1; audio 1;"
+sendm() { grep '^sendfx' "$WORK/$1.poke.out" | sed -n "${2}p" | sed -n 's/^sendfx m\([0-9]*\) .*/\1/p'; }   # the mask of the send FX that hold a step value, line N of the poke output
+rm -rf "$WORK/livefx" "$WORK/livefx.poke" "$WORK/livefx.poke.out"
+UISHOT_POKE="$WORK/livefx.poke" ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$WORK/livefx" "wait 500; tempo 120; $LIVEFX padon 0 50; wait 150; poke sendfx; padoff 0 50; wait 400; poke sendfx; wait 100" >/dev/null 2>"$WORK/livefx.err"
+check "live table: the pad holds a Reverb freeze (XRZ set, mask 16)" "$([ "$(sendm livefx 1)" = 16 ] && echo ok || cat "$WORK/livefx.poke.out")"
+check "live table: its end (pad release, sequencer stopped) lets the freeze go (mask 0)" "$([ "$(sendm livefx 2)" = 0 ] && echo ok || cat "$WORK/livefx.poke.out")"
+# a table started by a step while the sequencer plays is not touched by the end of an idle one: Stop still ends it (control)
+rm -rf "$WORK/livefx2" "$WORK/livefx2.poke" "$WORK/livefx2.poke.out"
+UISHOT_POKE="$WORK/livefx2.poke" ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$WORK/livefx2" "wait 500; tempo 120; $LIVEFX padon 0 50; wait 150; tap Play; wait 150; poke sendfx; tap Play; wait 200; poke sendfx" >/dev/null 2>"$WORK/livefx2.err"
+check "live table kept while the sequencer plays: still held (mask 16)" "$([ "$(sendm livefx2 1)" = 16 ] && echo ok || cat "$WORK/livefx2.poke.out")"
+check "live table: Stop of the sequencer lets it go (control, mask 0)" "$([ "$(sendm livefx2 2)" = 0 ] && echo ok || cat "$WORK/livefx2.poke.out")"
+# a project open with the pad still held: the new project starts with no send FX of the old one and no table of it running
+sd="$WORK/openlive"; rm -rf "$sd" "$WORK/openlive.poke" "$WORK/openlive.poke.out"; mkdir -p "$sd/Plugins/Master" "$sd/Plugins/Synth" "$sd/TblTest"; cp -R "$WORK/opensrc/$OP/Tp" "$sd/TblTest/P1"
+UISHOT_POKE="$WORK/openlive.poke" ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tempo 120; $LIVEFX padon 0 50; wait 150; poke sendfx; poke fmopen /TblTest P1; wait 8000; poke sendfx; table run" 2>"$WORK/openlive.err" >"$WORK/openlive.out"
+check "open while a live table holds a Reverb freeze: it is held before the open (mask 16)" "$([ "$(sendm openlive 1)" = 16 ] && echo ok || cat "$WORK/openlive.poke.out")"
+check "open while a live table holds a Reverb freeze: the new project starts with no send FX moved (mask 0)" "$([ "$(sendm openlive 2)" = 0 ] && echo ok || cat "$WORK/openlive.poke.out")"
+check "open while a live table runs: no table of the old project keeps running" "$(grep '^tablerun' "$WORK/openlive.out" | tail -1 | grep -q 'mask 0000 ' && echo ok || cat "$WORK/openlive.out")"
+
 fresh() { rm -rf "$WORK/$1"; echo "$WORK/$1"; }
 echo "### 15 the FX picker (a held Fx key shows every FX of a row at once)"
 # The ids the encoder gave before the picker (the pattern editor's list order, the FX a row takes), in that order: Volume Panning Micro-tune
@@ -331,20 +417,21 @@ OLDFX="12 1f 22 13 07 1a 16 19 17 18 23 24 21 26 1b 1d 1c 1e 20 27 28 29 2a 2b 2
 FXROW="$PAGE enc 3; wait 100; tap Down; tap Right; tap Right;"      # table 3 bound, the cursor on row 1, the FX cell
 rowtype() { echo "$1" | grep '^tabledump 3' | tail -1 | awk '{print substr($6, 5, 2)}'; }
 # the encoder: 33 clicks from None, one FX each, no id twice, the same set as before, the last click stays on the last FX
-cmd="wait 500; $FXROW"; for i in $(seq 1 34); do cmd="$cmd enc 1; table dump 3;"; done
+cmd="wait 500; $FXROW"; for i in $(seq 1 52); do cmd="$cmd enc 1; table dump 3;"; done
 sweep=$("$BIN" "$(fresh pksweep)" "$cmd" 2>"$WORK/pksweep.err" | grep '^tabledump 3' | awk '{printf "%s ", substr($6, 5, 2)}')
 n=$(echo $sweep | wc -w | tr -d ' ')
-check "encoder: 34 clicks from None, the last three stay on the last FX" \
-    "$([ "$n" = 34 ] && [ "$(echo $sweep | cut -d' ' -f32)" = "$(echo $sweep | cut -d' ' -f34)" ] && echo ok || echo "$sweep")"
-check "encoder: the picker order holds the same 32 FX as the row FX list (no id twice, none missing)" \
-    "$([ "$(echo $sweep | tr ' ' '\n' | head -32 | sort | tr '\n' ' ')" = "$(echo $OLDFX | tr ' ' '\n' | sort | tr '\n' ' ')" ] && echo ok || echo "$sweep")"
+NEWFX="f1 f2 35 30 f3 f4 f5 f6 3f 40 41 42 43 44 45 46 47"   # rows A (gapfill-g1): Kil, Del, TBL, Chance FX, g8: Ret, Arp, Rnd, Rnl, g6: EQ bank (step FX 63), gapfill-tblpick: XDT XDF XRS XRD XRZ VMX VDE VRE (64..71). Hop (f0) is never in rowFxAllowed
+check "encoder: 52 clicks from None, the 31st is Hop (f0), the 40th is Chance FX (30), the 41st Rnl (f6), the 42nd EQ bank (3f), the 43rd XDT (40), the 50th VRE (47), the last two stay on it" \
+    "$([ "$n" = 52 ] && [ "$(echo $sweep | cut -d' ' -f31)" = f0 ] && [ "$(echo $sweep | cut -d' ' -f40)" = 30 ] && [ "$(echo $sweep | cut -d' ' -f41)" = f6 ] && [ "$(echo $sweep | cut -d' ' -f42)" = 3f ] && [ "$(echo $sweep | cut -d' ' -f43)" = 40 ] && [ "$(echo $sweep | cut -d' ' -f50)" = 47 ] && [ "$(echo $sweep | cut -d' ' -f50)" = "$(echo $sweep | cut -d' ' -f52)" ] && echo ok || echo "$sweep")"
+check "encoder: the picker order holds the 32 row FX of before plus Hop, Kil, Del, TBL, Chance FX, Ret, Arp, Rnd, Rnl, EQ bank and the 8 send effect FX (no id twice, none missing)" \
+    "$([ "$(echo $sweep | tr ' ' '\n' | head -50 | sort | tr '\n' ' ')" = "$(echo $OLDFX f0 $NEWFX | tr ' ' '\n' | sort | tr '\n' ' ')" ] && echo ok || echo "$sweep")"
 cmd="wait 300;"; for i in $(seq 1 255); do cmd="$cmd table fxok $i;"; done
 okset=$("$BIN" "$(fresh pkok)" "$cmd" 2>"$WORK/pkok.err" | awk '/^tablefxok/ && $3 == 1 {printf "%02x\n", $2}' | sort | tr '\n' ' ')
-check "tables::rowFxAllowed takes exactly the FX of the picker (every id 1..255 asked)" \
-    "$([ "$okset" = "$(echo $OLDFX | tr ' ' '\n' | sort | tr '\n' ' ')" ] && echo ok || echo "allowed: $okset")"
+check "tables::rowFxAllowed and the runner FX take exactly the FX of the picker but Hop (every id 1..255 asked)" \
+    "$([ "$okset" = "$(echo $OLDFX $NEWFX | tr ' ' '\n' | sort | tr '\n' ' ')" ] && echo ok || echo "allowed: $okset")"
 # steps from an empty FX cell to an FX: encoder clicks before and after, key presses with the picker (arrows, or hold + one pad)
 [ -n "$EVID" ] && printf '%-12s %-3s %14s %14s %12s %10s\n' FX id "enc before" "enc after" "picker arrows" "picker pad" > "$EVID/steps.txt"
-for c in "Volume|12|1|1|Down|1|1" "Panning|1f|2|2|Down 2|2|2" "Delay Send|1e|18|9|Right|1|9" "Reverb Send|20|19|10|Right;Down|2|10" "Low-pass|1b|15|11|Right;Down 2|3|11" "CC A|08|27|27|Right 3|3|27"; do
+for c in "Volume|12|1|1|Down|1|1" "Panning|1f|2|2|Down 2|2|2" "Delay Send|1e|18|11|Right|1|11" "Reverb Send|20|19|12|Right;Down|2|12" "Low-pass|1b|15|13|Right;Down 2|3|13" "CC A|08|27|33|Right 3|3|33" "XDT|40|43|44|Right 4|4|44" "XRD|43|46|47|Right 4;Down 3|7|47"; do
     IFS='|' read -r nm id before after arrows presses pad <<<"$c"
     keys=""; IFS=';' read -ra parts <<<"$arrows"; for q in "${parts[@]}"; do keys="$keys tap $q;"; done
     o=$("$BIN" "$(fresh pkarr)" "wait 500; $FXROW hold Fx; wait 60;$keys unhold Fx; wait 100; table dump 3" 2>"$WORK/pkarr.err" | grep '^table'); got=$(rowtype "$o")
@@ -367,13 +454,369 @@ o=$("$BIN" "$(fresh pkoff)" "wait 500; $PAGE hold Fx; wait 60; tap Down; unhold 
 check "no table on the instrument: the held Fx key opens nothing" "$(echo "$o" | grep -q '^tablebind 0 0$' && echo "$o" | grep -q '^tabledump 3 12 1 16 80ff0000' && echo ok || echo "$o")"
 # screens: the picker open on an empty FX cell, moved, set, and the cells with the long names
 runst pkshot "$FXROW tap Down; tap Down; hold Fx; wait 100; shot $SH/page-pick.png; tap Right; tap Down; wait 100; shot $SH/page-pick-sel.png; unhold Fx; wait 100; shot $SH/page-pick-set.png" >/dev/null
-runst pkname "$PAGE enc 3; wait 100; table row 3 0 -128 255 32 5; table row 3 1 -128 255 30 5; table row 3 2 -128 255 26 5; table row 3 3 -128 255 8 5; table row 3 4 -128 255 45 5; table row 3 5 -128 255 44 5; table row 3 6 -128 255 31 5; table row 3 7 -128 255 18 64; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; shot $SH/page-fxnames.png" >/dev/null
-for n in page-pick page-pick-sel page-pick-set page-fxnames; do golden "$n"; done
+runst pkname "$PAGE enc 3; wait 100; table row 3 0 -128 255 32 5; table row 3 1 -128 255 30 5; table row 3 2 -128 255 26 5; table row 3 3 -128 255 8 5; table row 3 4 -128 255 45 5; table row 3 5 -128 255 44 5; table row 3 6 -128 255 31 5; table row 3 7 -128 255 18 64; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; shot $SH/page-fxnames.png" >/dev/null
+# tables-ux (2026-12-15): a new Pan starts at the centre (50 = 0x32), the other FX at their smallest value
+o=$("$BIN" "$(fresh pkpan)" "wait 500; $FXROW enc 2; table dump 3" 2>"$WORK/pkpan.err" | grep '^table')
+check "a new Pan FX starts at 50 (the centre), not 0" "$([ "$(rowtype "$o")" = 1f ] && [ "$(echo "$o" | tail -1 | awk '{print substr($6, 7, 2)}')" = 32 ] && echo ok || echo "$o")"
+o=$("$BIN" "$(fresh pkvol)" "wait 500; $FXROW enc 1; table dump 3" 2>"$WORK/pkvol.err" | grep '^table')
+check "a new Volume FX still starts at 0" "$([ "$(rowtype "$o")" = 12 ] && [ "$(echo "$o" | tail -1 | awk '{print substr($6, 7, 2)}')" = 00 ] && echo ok || echo "$o")"
+# tables-ux2: a new Microtune starts at 99 (0x63, offset 0), a new Tune at 24 (0x18, offset 0), Shift + encoder moves the X digit of a hex XY value 16 at a time
+o=$("$BIN" "$(fresh pkmic)" "wait 500; $FXROW enc 4; table dump 3" 2>"$WORK/pkmic.err" | grep '^table')
+check "a new Microtune FX starts at 99 (offset 0)" "$([ "$(rowtype "$o")" = 22 ] && [ "$(echo "$o" | tail -1 | awk '{print substr($6, 7, 2)}')" = 63 ] && echo ok || echo "$o")"
+o=$("$BIN" "$(fresh pktune)" "wait 500; $FXROW enc 5; table dump 3" 2>"$WORK/pktune.err" | grep '^table')
+check "a new Tune FX starts at 24 (offset 0)" "$([ "$(rowtype "$o")" = 28 ] && [ "$(echo "$o" | tail -1 | awk '{print substr($6, 7, 2)}')" = 18 ] && echo ok || echo "$o")"
+xyval() { echo "$1" | grep '^tabledump 3' | tail -1 | awk '{print substr($6, 5, 4)}'; }
+o=$("$BIN" "$(fresh xyarp)" "wait 500; $FXROW enc 9; tap Right; enc 3; hold Shift; enc 1; enc 1; unhold Shift; enc 2; table dump 3" 2>"$WORK/xyarp.err" | grep '^table')
+check "Arp: encoder +3 gives 03, Shift + encoder twice adds 2 x 16, the encoder alone 2 more: 25 (X digit 2, Y digit 5)" "$([ "$(xyval "$o")" = f425 ] && echo ok || echo "$(xyval "$o")")"
+o=$("$BIN" "$(fresh xyhop)" "wait 500; $FXROW enc 31; tap Right; hold Shift; enc 3; unhold Shift; enc 2; hold Shift; enc -3; unhold Shift; enc 1; table dump 3" 2>"$WORK/xyhop.err" | grep '^table')
+check "Hop: Shift + encoder 16 up, encoder 2 up, Shift + encoder 16 down, encoder 1 up: row 4 of count 0 (value 03)" "$([ "$(xyval "$o")" = f003 ] && echo ok || echo "$(xyval "$o")")"
+o=$("$BIN" "$(fresh xyvol)" "wait 500; $FXROW enc 1; tap Right; hold Shift; enc 2; unhold Shift; table dump 3" 2>"$WORK/xyvol.err" | grep '^table')
+check "Shift + encoder on a plain value (Volume) keeps the generic acceleration (2 detents boost to 4, not 16)" "$([ "$(xyval "$o")" = 1204 ] && echo ok || echo "$(xyval "$o")")"
+# a synth part ignores Volume (12) and Tune (28): its picker steps over them, the other 48 entries and their order stay
+SFXROW="instr 64; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap F1; enc 3; wait 100; tap Down; tap Right; tap Right;"
+cmd="wait 500; $SFXROW"; for i in $(seq 1 52); do cmd="$cmd enc 1; table dump 3;"; done
+ssweep=$("$BIN" "$(fresh pksyn)" "$cmd" 2>"$WORK/pksyn.err" | grep '^tabledump 3' | awk '{printf "%s ", substr($6, 5, 2)}')
+want=$(echo $sweep | tr ' ' '\n' | head -50 | grep -v -x -e 12 -e 28 | tr '\n' ' ')
+check "synth picker, encoder: 52 clicks give the 48 FX of a sample row but Volume and Tune, in the same order, the last 4 stay on VRE" \
+    "$([ "$(echo $ssweep | tr ' ' '\n' | head -48 | tr '\n' ' ')" = "$want" ] && [ "$(echo $ssweep | wc -w | tr -d ' ')" = 52 ] && [ "$(echo $ssweep | cut -d' ' -f48)" = 47 ] && [ "$(echo $ssweep | cut -d' ' -f52)" = 47 ] && echo ok || echo "$ssweep vs $want")"
+o=$("$BIN" "$(fresh pksynkey)" "wait 500; $SFXROW hold Fx; wait 60; tap Down; unhold Fx; wait 100; table dump 3" 2>"$WORK/pksynkey.err" | grep '^tabledump 3' | tail -1 | awk '{print substr($6, 5, 2)}')
+check "synth picker: Down from None lands on Panning (1f), Volume is skipped" "$([ "$o" = 1f ] && echo ok || echo "got $o")"
+o=$("$BIN" "$(fresh pksynpad1)" "wait 500; $SFXROW hold Fx; wait 60; pad 1; unhold Fx; wait 100; table dump 3" 2>"$WORK/pksynpad1.err" | grep '^tabledump 3' | tail -1 | awk '{print substr($6, 5, 2)}')
+o2=$("$BIN" "$(fresh pksynpad5)" "wait 500; $SFXROW hold Fx; wait 60; pad 5; unhold Fx; wait 100; table dump 3" 2>"$WORK/pksynpad5.err" | grep '^tabledump 3' | tail -1 | awk '{print substr($6, 5, 2)}')
+check "synth picker: the pad of Volume (entry 1) picks Panning (1f), the pad of Tune (entry 5) picks Glide (13), not the hidden FX" "$([ "$o" = 1f ] && [ "$o2" = 13 ] && echo ok || echo "got $o $o2")"
+# a synth row that already holds Volume keeps it (the picker stays on it, closing it changes nothing) and the cell shows it
+o=$("$BIN" "$(fresh pksynheld)" "wait 500; $SFXROW table fx 3 0 0 18 40; hold Fx; wait 60; unhold Fx; wait 100; table dump 3" 2>"$WORK/pksynheld.err" | grep '^tabledump 3' | tail -1 | awk '{print substr($6, 5, 2) substr($6, 7, 2)}')
+check "synth row holding Volume 40 (0x28): the picker opens and closes on it, the FX and value stay" "$([ "$o" = 1228 ] && echo ok || echo "got $o")"
+# gapfill-tblpick: the picker on a send effect FX (the 5th column, no pad past entry 47: VMX VDE VRE are reached by the arrows), and the cells that name them
+runst pksend "$FXROW hold Fx; wait 60; pad 47; wait 100; shot $SH/page-pick-send.png; tap Down 4; wait 100; shot $SH/page-pick-send-end.png; unhold Fx; wait 100; shot $SH/page-pick-send-set.png" >/dev/null
+runst fxsend "$PAGE enc 3; wait 100; table row 3 0 -128 255 64 12; table fx 3 0 1 65 80; table row 3 1 -128 255 66 90; table fx 3 1 1 67 10; table row 3 2 -128 255 68 1; table fx 3 2 2 69 50; table row 3 3 -128 255 70 40; table fx 3 3 1 71 30; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; shot $SH/page-fxsend.png" >/dev/null
+# tables-ux: Pan as L50..C..R50, Tune and Micro-tune as offsets (the stored values 0..100, 0..48, 0..198 stay), the synth picker without Volume and Tune
+runst vals "table bind 0 3; table row 3 0 7 80 0 0; table fx 3 0 0 31 0; table fx 3 0 1 40 0; table fx 3 0 2 34 0; table fx 3 1 0 31 49; table fx 3 1 1 40 24; table fx 3 1 2 34 99; table fx 3 2 0 31 50; table fx 3 2 1 40 48; table fx 3 2 2 34 198; table fx 3 3 0 31 51; table fx 3 3 1 40 25; table fx 3 3 2 34 100; table fx 3 4 0 31 100; $PAGE wait 100; shot $SH/page-values.png" >/dev/null
+runst synpick "$SFXROW hold Fx; wait 100; shot $SH/page-synth-pick.png; unhold Fx" >/dev/null
+# tables-ux2: the dim defaults of an empty N and V cell, the row time next to Tic, the V mult head, the Volume FX hint in the picker, Hop and XY values
+runst hints "$PAGE enc 3; wait 100; table row 3 0 7 80 0 0; table fx 3 1 0 240 35; table fx 3 1 1 243 37; table fx 3 2 0 244 55; table fx 3 2 2 31 18; table row 3 3 -128 255 18 40; wait 100; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; tap Params; wait 400; shot $SH/page-hints.png" >/dev/null
+runst pkvol "$FXROW hold Fx; wait 100; tap Down; wait 100; shot $SH/page-pick-volume.png; unhold Fx" >/dev/null
+for n in page-pick page-pick-sel page-pick-set page-fxnames page-pick-send page-pick-send-end page-pick-send-set page-fxsend page-values page-synth-pick page-hints page-pick-volume; do golden "$n"; done
 
-echo "### 9 sanitizer"
-errs=$(cat "$WORK"/*.err 2>/dev/null | grep -c "ERROR: AddressSanitizer\|runtime error" | tr -d ' ')
-check "no sanitizer report in any run" "$([ "$errs" = 0 ] && echo ok || echo "$errs reports")"
+echo "### 16 full tables: 3 FX per row and HOP"
+# table fx N R COL TYPE VAL: FX column COL 0..2 of row R. HOP is type 240, value = count * 16 + row (0-based)
+HOPT="table 1 24 1 4; table row 1 0 0 255 0 0; table row 1 1 12 255 0 0; table row 1 2 7 255 0 0; table row 1 3 -5 255 0 0;"
+# 2 hops from row 2 to row 1, then row 3: 0 +12 +7 +12 +7 +12 +7 -5, then Loop to row 0
+play hop2 "$S $HOPT table fx 1 2 1 240 33; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 1400
+n=0; for sm in 0 12 7 12 7 12 7 -5 0 12; do row hop2 $n 24 $sm "HOP 2x to row 2 (FX2 column)" 0.08; n=$((n+1)); done
+# for ever (count 0): 0 +12 +7 +12 +7 +12 +7 ..., row 3 (-5) is never reached
+play hopev "$S $HOPT table fx 1 2 2 240 1; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 1400
+n=0; for sm in 0 12 7 12 7 12 7 12 7; do row hopev $n 24 $sm "HOP for ever to row 2 (FX3 column)" 0.08; n=$((n+1)); done
+# the HOP in the first FX column (the Row's own FX) works the same, in a Once table too
+play hopc0 "$S table 1 24 0 3; table row 1 0 0 255 0 0; table row 1 1 12 255 240 16; table row 1 2 7 255 0 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 1000
+n=0; for sm in 0 12 0 12 7; do row hopc0 $n 24 $sm "Once, HOP 1x back to row 1 in the FX1 column (rows 1 2 twice, then row 3 holds)" 0.08; n=$((n+1)); done
+# 3 FX: the 2nd and the 3rd column act (Volume 20 lowers the level, each alone), the runner stops them with the table
+VT="table 1 24 1 2; table row 1 0 0 255 0 0; table row 1 1 0 255 0 0;"
+play fx1 "$S $VT table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 700
+play fx2 "$S $VT table fx 1 1 1 18 20; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 700
+play fx3 "$S $VT table fx 1 1 2 18 20; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 700
+play fx0 "$S $VT table fx 1 1 0 18 20; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 700
+b0=$(lv fx1 24.5 40); b1=$(lv fx1 3 18.5)
+check "control: a table without FX keeps the level on row 1" "$(inr "$(ratio "$b0" "$b1")" 0.95 1.05 && echo ok || echo "$b0 vs $b1")"
+for c in 0 1 2; do
+    k=fx$c; [ $c = 0 ] && k=fx0; [ $c = 1 ] && k=fx2; [ $c = 2 ] && k=fx3
+    l0=$(lv $k 3 18.5); l1=$(lv $k 24.5 40)
+    [ -n "$EVID" ] && printf 'FX column %s volume row0 %s row1 %s\n' "$((c+1))" "$l0" "$l1" >> "$EVID/table.txt"
+    check "Volume 20 in FX column $((c+1)) lowers the level on row 1" "$(inr "$(ratio "$l1" "$l0")" 0.005 0.2 && echo ok || echo "row1/row0 $(ratio "$l1" "$l0")")"
+done
+# the three columns together: Volume in col 1, Panning in col 2 and a Delay Send in col 3 (no clash: three slots, the dump holds all three)
+o=$(runst fx3dump "table 1 12 1 2; table fx 1 0 0 18 20; table fx 1 0 1 31 64; table fx 1 0 2 30 5; table dump 1; table dump more 1")
+check "table dump: the 1st, 2nd and 3rd FX of a row are stored apart" "$(echo "$o" | grep -q '^tabledump 1 12 1 2 80ff1214' && echo ok || echo "$o")"
+o=$("$BIN" "$(fresh fx3d)" "wait 500; table 1 12 1 2; table fx 1 0 0 18 20; table fx 1 0 1 31 64; table fx 1 0 2 30 5; table dump more 1" 2>"$WORK/fx3d.err" | grep '^tablemore')
+check "table dump more: FX 2 (31 64) and FX 3 (30 5) of row 0" "$(echo "$o" | grep -q '^tablemore 1 1f401e05 00000000' && echo ok || echo "$o")"
+# project.mtff with a tbl2 line: the rows play, the HOP hops, an autosave writes tbl and tbl2 back unchanged, an old file writes no tbl2 line
+sd="$WORK/mt2"; rm -rf "$sd"; mkdir -p "$sd/Plugins/Master" "$sd/Plugins/Synth"
+"$BIN" "$sd" "wait 500" >/dev/null 2>&1
+HDR="$(head -1 "$sd/Workspace/project.mtff")"
+printf '%s\n' "$HDR" "mt $(crc_of "$sd/Workspace/project.mt") $(stat -f %z "$sd/Workspace/project.mt")" "strum.ramp 100" \
+    "tbl.1 24 1 4 00ff00000cff000007ff0000fbff0000" "tbl2.1 0000000000000000f0211214" "instr.1.table 1" >"$sd/Workspace/project.mtff"
+cp "$sd/Workspace/project.mtff" "$WORK/mtff2.before"
+play mt2play "$S setstep 0 0 60 0 0 0 0 0;" "tap 0" 1400 "$sd"
+n=0; for sm in 0 12 7 12 7 12 7 -5; do row mt2play $n 24 $sm "from project.mtff with tbl2 (HOP in FX2)" 0.08; n=$((n+1)); done
+"$BIN" "$sd" "wait 500; dirty; wait 4000" >/dev/null 2>&1
+check "an autosave writes the tbl and tbl2 lines back unchanged" "$(diff <(grep -E '^(tbl|tbl2|instr)\.' "$WORK/mtff2.before") <(grep -E '^(tbl|tbl2|instr)\.' "$sd/Workspace/project.mtff") >/dev/null && grep -q '^tbl2\.1 ' "$sd/Workspace/project.mtff" && echo ok || { echo; cat "$sd/Workspace/project.mtff"; })"
+o=$("$BIN" "$(fresh mt3)" "wait 500; $HOPT table bind 0 1; dirty; wait 4000" 2>/dev/null; true)
+check "a table with no 2nd or 3rd FX writes no tbl2 line" "$(! grep -q '^tbl2\.' "$WORK/mt3/Workspace/project.mtff" && grep -q '^tbl\.1 24 1 4 ' "$WORK/mt3/Workspace/project.mtff" && echo ok || cat "$WORK/mt3/Workspace/project.mtff")"
+# the page: the FX2 / FX3 cells of a row, the Hop in the picker, a screen
+runst pagefx "table bind 0 3; table row 3 0 7 80 0 0; table fx 3 0 0 18 20; table fx 3 0 1 240 33; table fx 3 0 2 31 64; table fx 3 1 1 30 5; table fx 3 2 2 240 0; $PAGE wait 100; shot $SH/page-fx3.png" >/dev/null
+golden page-fx3
+o=$("$BIN" "$(fresh pkhop)" "wait 500; $FXROW tap Right; tap Right; hold Fx; wait 60; enc 31; unhold Fx; wait 100; tap Right; enc 17; table dump 3; table dump more 3" 2>"$WORK/pkhop.err" | grep '^table')
+check "the picker on the FX2 name cell sets Hop (f0) in FX2 only, the encoder on its value makes 17" "$(echo "$o" | grep -q '^tablemore 3 f0110000 00000000' && echo ok || echo "$o")"
 
-echo
-if [ "$fails" -eq 0 ]; then echo "$checks checks"; echo "RESULT: GREEN"; exit 0; fi
-echo "$checks checks"; echo "RESULT: RED ($fails failing)"; exit 1
+echo "### 17 Delay and Reverb send in the row FX: a later 0 ends a send set earlier, also from another column"
+# sendpoll NAME "setup" PEEK: the table (Once, tic 192 = 4 steps per row, 2 rows) plays on track 0, PEEK ("fx34play player 0" or "partauto 0") is read 12 x 80 ms
+# (row 1 starts at 500 ms): the first line is row 0, the last one row 1. Output $WORK/NAME.poke.out
+sendpoll() {
+    local sd="$WORK/$1"; rm -rf "$sd" "$WORK/$1.poke" "$WORK/$1.poke.out"
+    local pk=""; for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do pk="$pk wait 80; poke $3;"; done
+    UISHOT_POKE="$WORK/$1.poke" ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; tempo 120; $2 audio 1; tap Play; $pk tap Play; wait 200" >/dev/null 2>"$WORK/$1.err"
+    cp "$WORK/$1.poke.out" "$KEEP/$1.poke.out" 2>/dev/null
+}
+sendat() { sed -n "${2}p" "$WORK/$1.poke.out" | sed -n "s/.*$3 \([0-9.]*\).*/\1/p"; }   # first (1) or last ($) line, the value after the key
+TS="table 1 192 0 2;"
+# sample track: Delay Send 100 in column 2 on row 0, 0 in column 1 on row 1 (column 1 sits on the lowest ranked slot, column 2 on a more significant one)
+for ty in "30 dly Delay" "32 rev Reverb"; do
+    set -- $ty
+    sendpoll "snd$2" "sampletone 0; instr 0; $TS table fx 1 0 1 $1 100; table fx 1 1 0 $1 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "fx34play player 0"
+    a=$(sendat "snd$2" 1 "$2"); z=$(sendat "snd$2" '$' "$2")
+    check "sample track, $3 Send: 100 in FX column 2 on row 0 (the player holds $a)" "$([ "$a" = 100 ] && echo ok || echo "first poll $a")"
+    check "sample track, $3 Send: 0 in FX column 1 on row 1 ends it (the player holds $z)" "$([ "$z" = 0 ] && echo ok || echo "last poll $z, want 0: $(tail -1 "$WORK/snd$2.poke.out")")"
+done
+# the same FX in one column and the other way round (100 in column 1, 0 in column 2): worked before, stays
+sendpoll sndcol "sampletone 0; instr 0; $TS table fx 1 0 0 30 100; table fx 1 1 1 30 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "fx34play player 0"
+check "sample track, Delay Send: 100 in column 1, 0 in column 2 ends it" "$([ "$(sendat sndcol '$' dly)" = 0 ] && echo ok || tail -1 "$WORK/sndcol.poke.out")"
+sendpoll sndone "sampletone 0; instr 0; $TS table fx 1 0 0 30 100; table fx 1 1 0 30 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "fx34play player 0"
+check "sample track, Delay Send: 100 and 0 in the same column ends it" "$([ "$(sendat sndone '$' dly)" = 0 ] && echo ok || tail -1 "$WORK/sndone.poke.out")"
+# a Reverb Send in column 2 is not touched by a Delay Send in column 1 (another parameter)
+sendpoll sndother "sampletone 0; instr 0; $TS table fx 1 0 1 32 100; table fx 1 1 0 30 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "fx34play player 0"
+check "sample track: a Delay Send in column 1 leaves the Reverb Send of column 2 on" "$([ "$(sendat sndother '$' rev)" = 100 ] && echo ok || tail -1 "$WORK/sndother.poke.out")"
+# synth part (Poly, instrument 64): the part params with every source, the value the engine applies is the number after the "="
+for ty in "30 dly Delay" "32 rev Reverb"; do
+    set -- $ty
+    sendpoll "sns$2" "instr 64; $TS table fx 1 0 1 $1 100; table fx 1 1 0 $1 0; table bind 64 1; setstep 0 0 60 64 0 0 0 0;" "fx34play partauto 0"
+    a=$(sed -n "1p" "$WORK/sns$2.poke.out" | sed -n "s/.* $2 \[[^]]*\] = \([-0-9.]*\).*/\1/p"); z=$(sed -n '$p' "$WORK/sns$2.poke.out" | sed -n "s/.* $2 \[[^]]*\] = \([-0-9.]*\).*/\1/p")
+    check "synth part, $3 Send: 100 in FX column 2 on row 0 (the part applies $a)" "$([ "$a" = 100.00 ] && echo ok || echo "first poll $a")"
+    check "synth part, $3 Send: 0 in FX column 1 on row 1 ends it (the part applies $z)" "$([ "$z" = 0.00 ] && echo ok || echo "last poll $z, want 0.00: $(tail -1 "$WORK/sns$2.poke.out")")"
+done
+
+echo "### 18 rows A (gapfill-g1): TBL, Chance FX, Kil and Del in a row"
+# table fx N R COL TYPE VAL: TBL is 53 (0x35), Chance FX 48 (0x30), Kil 241 (0xf1), Del 242 (0xf2)
+# chain: table 1 (0 +12, TBL 2 at the end of row 1) then table 2 (+7 -5, TBL 1 at the end of row 1), 8 rows without a gap, then round again
+CH="table 1 24 1 2; table row 1 0 0 255 0 0; table row 1 1 12 255 0 0; table fx 1 1 1 53 2; table 2 24 1 2; table row 2 0 7 255 0 0; table row 2 1 -5 255 0 0; table fx 2 1 0 53 1;"
+play chain "$S $CH table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 1100
+n=0; for sm in 0 12 7 -5 0 12 7 -5; do row chain $n 24 $sm "TBL in a row: table 1 -> 2 -> 1 (chained rows)" 0.08; n=$((n+1)); done
+# the own table number is no chain: table 3 (0 +12, TBL 3 on row 1) just loops
+play chainself "$S table 3 24 1 2; table row 3 0 0 255 0 0; table row 3 1 12 255 0 0; table fx 3 1 0 53 3; table bind 0 3; setstep 0 0 60 0 0 0 0 0;" "tap 0" 700
+n=0; for sm in 0 12 0 12; do row chainself $n 24 $sm "TBL to the own table is refused (it loops)" 0.08; n=$((n+1)); done
+# TBL 0 stops the table at the end of the row and the voice gets its tune back
+play chain0 "$S table 1 24 1 2; table row 1 0 12 255 0 0; table row 1 1 12 255 0 0; table fx 1 1 0 53 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 700
+row chain0 0 24 12 "TBL 0 in a row: row 0 sounds +12"; row chain0 1 24 12 "TBL 0 in a row: row 1 sounds +12"
+row chain0 2 24 0 "TBL 0 in a row: the table is over, the voice is back at its tune" 0.08
+# pass: a table of 2 rows, tic 12: row 0 V 100, row 1 V 20 gated by a Chance FX in FX1. Per pass the level of the middle of row 1 against row 0
+passes() { python3 -I - "$KEEP/$1.blk" "$2" <<'PY'
+import sys
+rows = [l.split() for l in open(sys.argv[1])]
+rms = [float(r[3]) for r in rows]
+on = next(i for i, v in enumerate(rms) if v > 500)
+R = 12 * 0.8973
+out = ""
+for p in range(int(sys.argv[2])):
+    a = on + int((2 * p + 0.5) * R); b = on + int((2 * p + 1.5) * R)
+    if b >= len(rms): break
+    out += "1" if rms[b] < 0.5 * rms[a] else "0"
+print(out)
+PY
+}
+CHT="table 1 12 1 2; table row 1 0 -128 100 0 0;"
+play chaprob "$S $CHT table row 1 1 -128 20 48 50; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 13500
+pr=$(passes chaprob 200); k=$(echo -n "$pr" | tr -cd 1 | wc -c | tr -d ' '); np=${#pr}
+[ -n "$EVID" ] && echo "chance 50 over $np passes fired $k" >> "$EVID/table.txt"
+check "Chance FX 50 in a row: the V cell to its left was set in 40-60 % of 200 passes (got $k of $np)" "$([ "$np" -ge 190 ] && inr "$k" "$((np*40/100))" "$((np*60/100))" && echo ok || echo "$k of $np")"
+play chan2 "$S $CHT table row 1 1 -128 20 48 176; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 1000
+pr=$(passes chan2 10)
+check "Chance FX 2 of 8 (value 176) in a row: only the 2nd and the 10th pass of the table set V (got $pr)" "$([ "$pr" = 0100000001 ] && echo ok || echo "$pr")"
+play chanskip "$S $CHT table row 1 1 -128 20 48 139; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 1000
+pr=$(passes chanskip 10)
+check "Chance FX skip 1 play 1 (value 139): every second pass of the table sets V (got $pr)" "$([ "$pr" = 0101010101 ] && echo ok || echo "$pr")"
+# Chance FX gates the cells to its left only: Chance FX 0 in FX2 gates FX1 (a Volume 20) and not an FX3 cell. Volume 20 in FX1 never lands
+play chagate "$S table 1 24 1 2; table row 1 0 -128 255 0 0; table row 1 1 -128 255 18 20; table fx 1 1 1 48 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 700
+check "Chance FX 0 in FX2 gates the Volume FX of FX1 (row 1 keeps the level of row 0)" "$(inr "$(ratio "$(lv chagate 24.5 40)" "$(lv chagate 3 18.5)")" 0.95 1.05 && echo ok || echo "$(lv chagate 24.5 40) vs $(lv chagate 3 18.5)")"
+play charight "$S table 1 24 1 2; table row 1 0 -128 255 0 0; table row 1 1 -128 255 48 0; table fx 1 1 1 18 20; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 700
+check "control: Chance FX 0 in FX1 leaves the cells to its right (FX2 Volume 20 here) alone" "$(inr "$(ratio "$(lv charight 24.5 40)" "$(lv charight 3 18.5)")" 0.005 0.2 && echo ok || echo "$(lv charight 24.5 40) vs $(lv charight 3 18.5)")"
+# Kil: a cut at row 1 of a Loop table: the voice is silent from there, the table runs on (runner state)
+KIL="$S table 1 24 1 4; table row 1 1 -128 255 241 1; table bind 0 1; setstep 0 0 60 0 0 0 0 0;"
+play kil "$KIL" "tapamp 0" 600
+check "Kil 1 (cut) in row 1: row 0 sounds" "$(inr "$(lv kil 3 18.5)" 500 100000 && echo ok || echo "$(lv kil 3 18.5)")"
+check "Kil 1 (cut) in row 1: the voice is silent from the row on" "$(inr "$(lv kil 24.5 60)" 0 200 && echo ok || echo "$(lv kil 24.5 60)")"
+o=$(runst kilrun "$KIL audio 1; tap Play; wait 400; table run; wait 130; table run; tap Play")
+r1=$(echo "$o" | sed -n 1p | awk '{print $3 $4}'); r2=$(echo "$o" | sed -n 2p | awk '{print $3 $4}')
+check "Kil in a Loop table: the table keeps running after the cut (mask 0001, the rows go on)" "$([ "$(echo "$o" | sed -n 1p | awk '{print $3}')" = 0001 ] && [ "$r1" != "$r2" ] && echo ok || echo "$o")"
+# Del: row 0 of a 3 row table waits 24 uSteps (one row time) before row 1 starts
+play del "$S table 1 24 1 3; table row 1 0 0 255 0 0; table row 1 1 12 255 0 0; table row 1 2 7 255 0 0; table fx 1 0 1 242 24; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 800
+row del 0 24 0 "Del 24 on row 0: row 0 (first row time)"; row del 1 24 0 "Del 24 on row 0: row 0 lasts one row time longer"
+row del 2 24 12 "Del 24 on row 0: row 1 starts 24 uSteps late"; row del 3 24 7 "Del 24 on row 0: row 2 follows row 1"
+# Del under a Chance FX 0 to its right is gated: no delay
+play delgate "$S table 1 24 1 3; table row 1 0 0 255 0 0; table row 1 1 12 255 0 0; table row 1 2 7 255 0 0; table fx 1 0 0 242 24; table fx 1 0 1 48 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 700
+row delgate 1 24 12 "Del gated by a Chance FX 0 to its right: no delay"; row delgate 2 24 7 "Del gated: row 2 on time"
+# the page with the new cells
+runst pagerowsa "table bind 0 3; table row 3 0 7 80 53 2; table row 3 1 0 255 48 50; table fx 3 1 1 241 1; table fx 3 2 0 242 12; table fx 3 3 2 53 0; $PAGE wait 100; shot $SH/page-rowsa.png" >/dev/null
+golden page-rowsa
+# forward compat: the 2.1.0 reader (FWD_BIN, the ui_shot of release-2.1.0-int) plays a project with the new cells as rows A did not exist:
+# TBL, Chance FX stay in the file and are ignored, Kil and Del are unknown ids. Skipped without FWD_BIN
+if [ -n "${FWD_BIN:-}" ] && [ -x "${FWD_BIN:-}" ]; then
+    sd="$WORK/fwd"; rm -rf "$sd"; mkdir -p "$sd/Plugins/Master" "$sd/Plugins/Synth"
+    "$FWD_BIN" "$sd" "wait 500" >/dev/null 2>&1
+    HDR="$(head -1 "$sd/Workspace/project.mtff")"
+    # rows 0 +12 +7 -5 with the cells of rows A: row 1 TBL 2, row 2 Chance FX 0 in FX1 and Kil 1 in FX2, row 3 Del 24 in FX3
+    printf '%s\n' "$HDR" "mt $(crc_of "$sd/Workspace/project.mt") $(stat -f %z "$sd/Workspace/project.mt")" "strum.ramp 100" \
+        "tbl.1 24 1 4 00ff00000cff350207ff3000fbff0000" "tbl2.1 0000000000000000f10100000000f218" "instr.1.table 1" >"$sd/Workspace/project.mtff"
+    cp "$sd/Workspace/project.mtff" "$WORK/fwd.before"
+    SAVEBIN="$BIN"; BIN="$FWD_BIN"
+    play fwdplay "$S setstep 0 0 60 0 0 0 0 0;" "tap 0" 1000 "$sd"
+    BIN="$SAVEBIN"
+    for k in "0 0" "1 12" "2 7" "3 -5"; do set -- $k; row fwdplay "$1" 24 "$2" "2.1.0 reader plays the rows of a rows A table (new cells ignored)"; done
+    "$FWD_BIN" "$sd" "wait 500; dirty; wait 4000" >/dev/null 2>&1
+    check "2.1.0 reader: an autosave keeps the TBL and Chance FX cells (and the tbl2 line)" "$(grep -q '^tbl\.1 24 1 4 00ff00000cff350207ff3000fbff0000' "$sd/Workspace/project.mtff" && grep -q '^tbl2\.1 ' "$sd/Workspace/project.mtff" && echo ok || cat "$sd/Workspace/project.mtff")"
+    # this firmware on the same file: the cells act (TBL 2 at the end of row 1 is table 2, which has no rows: empty rows)
+    play fwdnew "$S setstep 0 0 60 0 0 0 0 0;" "tap 0" 1000 "$sd"
+    check "this firmware reads the same file (row 0 +0, row 1 +12 as before)" "$(near "$(hz fwdnew 3 18.5)" 441 && near "$(hz fwdnew 24.5 40)" 882 && echo ok || echo "$(hz fwdnew 3 18.5) $(hz fwdnew 24.5 40)")"
+else
+    echo "skip  2.1.0 reader forward compat (FWD_BIN unset)"
+fi
+
+echo "### 19 TIC modes (gapfill-g2): 00 per trigger, FC octave, FD velocity, FE note map, FF tempo free"
+# tic 0: rows 0 +4 +7 (Loop, len 3), a note every 2 steps (96 uSteps): each note plays the next row, the 4th wraps to row 0
+play trig "$S table 1 0 1 3; table row 1 0 0 255 0 0; table row 1 1 4 255 0 0; table row 1 2 7 255 0 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0; setstep 0 2 60 0 0 0 0 0; setstep 0 4 60 0 0 0 0 0; setstep 0 6 60 0 0 0 0 0;" "tap 0" 1150
+n=0; for sm in 0 4 7 0; do row trig $n 96 $sm "TIC 00: note $((n+1)) plays the next row (no advance on time)"; n=$((n+1)); done
+o=$(runst trigrun "$S table 1 0 1 3; table bind 0 1; audio 1; padon 0 50; table run; wait 300; table run; padoff 0 50; padon 0 50; table run; padoff 0 50")
+check "TIC 00: a note starts row 0 with the runner off the time base (mask 0000)" "$(echo "$o" | sed -n 1p | grep -q 'mask 0000 0:1/0 ' && echo ok || echo "$o")"
+check "TIC 00: the row holds while the pad is held (300 ms)" "$(echo "$o" | sed -n 2p | grep -q 'mask 0000 0:1/0 ' && echo ok || echo "$o")"
+check "TIC 00: the next pad note plays row 1" "$(echo "$o" | sed -n 3p | grep -q 'mask 0000 0:1/1 ' && echo ok || echo "$o")"
+# FE note map: row 0 N 0, row 4 N +12, notes C (60) and E (64): E plays row 4 on top of its own 4 semitones
+play keymap "$S table 1 254 1 16; table row 1 0 0 255 0 0; table row 1 4 12 255 0 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0; setstep 0 2 64 0 0 0 0 0;" "tap 0" 600
+row keymap 0 96 0 "TIC FE: note C plays row 0"
+row keymap 1 96 16 "TIC FE: note E plays row 4 (+12 on its own +4)"
+o=$(runst keyrun "$S table 1 254 1 16; table bind 0 1; audio 1; midion 67 100 50; table run; wait 300; table run; midioff 67 0 50; midion 71 100 50; table run; midioff 71 0 50")
+check "TIC FE: MIDI note G (67) picks row 7, off the time base" "$(echo "$o" | sed -n 1p | grep -q 'mask 0000 0:1/7 ' && echo ok || echo "$o")"
+check "TIC FE: a map table never advances (row 7 after 300 ms)" "$(echo "$o" | sed -n 2p | grep -q 'mask 0000 0:1/7 ' && echo ok || echo "$o")"
+check "TIC FE: MIDI note B (71) picks row 11" "$(echo "$o" | sed -n 3p | grep -q 'mask 0000 0:1/11 ' && echo ok || echo "$o")"
+# FD velocity layers: len 4, rows -12 0 +7 +12, step velocities 120 80 40 10 (rows 3 2 1 0)
+play velmap "$S table 1 253 1 4; table row 1 0 -12 255 0 0; table row 1 1 0 255 0 0; table row 1 2 7 255 0 0; table row 1 3 12 255 0 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0 120; setstep 0 2 60 0 0 0 0 0 80; setstep 0 4 60 0 0 0 0 0 40; setstep 0 6 60 0 0 0 0 0 10;" "tap 0" 1150
+n=0; for k in "12 120" "7 80" "0 40" "-12 10"; do set -- $k; row velmap $n 96 "$1" "TIC FD: velocity $2 picks its layer"; n=$((n+1)); done
+# FC octave map, MIDI in (runner state): USB notes 48, 60, 72 reach the track two octaves down (the MIDI in transpose, mtMidi.cpp), notes 24 36 48: rows 2 3 4
+o=$(runst octrun "$S table 1 252 1 16; table bind 0 1; audio 1; midion 48 100 50; table run; midioff 48 0 50; midion 60 100 50; table run; midioff 60 0 50; midion 72 100 50; wait 300; table run; midioff 72 0 50")
+check "TIC FC: MIDI notes 48 60 72 (track notes 24 36 48) pick rows 2 3 4 and hold" "$(echo "$o" | sed -n 1p | grep -q 'mask 0000 0:1/2 ' && echo "$o" | sed -n 2p | grep -q 'mask 0000 0:1/3 ' && echo "$o" | sed -n 3p | grep -q 'mask 0000 0:1/4 ' && echo ok || echo "$o")"
+play octmap "$S table 1 252 1 16; table row 1 5 7 255 0 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 600
+row octmap 0 96 7 "TIC FC: note 60 plays row 5 (+7) for the whole note"
+# FF tempo free: rows alternate 0 / +12 (Loop, len 2): the row period in blocks over 60 blocks, at 60 and at 240 BPM
+FF="$S table 1 255 1 2; table row 1 0 0 255 0 0; table row 1 1 12 255 0 0; table bind 0 1; setstep 0 0 60 0 0 0 0 0;"
+period() { python3 -I - "$KEEP/$1.blk" <<'PY2'
+import sys
+rows = [l.split() for l in open(sys.argv[1])]
+rms = [float(r[3]) for r in rows]; zc = [int(r[5]) for r in rows]
+on = next(i for i, v in enumerate(rms) if v > 500)
+st, edges = None, []
+for i in range(on + 1, min(on + 70, len(zc))):
+    s = 1 if zc[i] >= 5 else 0 if zc[i] <= 3 else st
+    if st is not None and s is not None and s != st: edges.append(i)
+    st = s if s is not None else st
+print("%.3f %d" % ((edges[-1] - edges[0]) / (len(edges) - 1) if len(edges) > 2 else 0, len(edges)))
+PY2
+}
+play ff60 "tempo 60; $FF" "tap 0" 700
+play ff240 "tempo 240; $FF" "tap 0" 400
+p60=$(period ff60); p240=$(period ff240)
+[ -n "$EVID" ] && echo "TIC FF row period blocks (period edges): 60 BPM $p60, 240 BPM $p240 (10 ms = 3.446 blocks)" >> "$EVID/table.txt"
+check "TIC FF: the row lasts 10 ms (3.45 blocks +-0.5) at 60 BPM (got $p60)" "$(inr "${p60%% *}" 2.95 3.95 && echo ok || echo "$p60")"
+check "TIC FF: the row lasts 10 ms at 240 BPM (got $p240)" "$(inr "${p240%% *}" 2.95 3.95 && echo ok || echo "$p240")"
+check "TIC FF: row period at 60 and 240 BPM equal within one block" "$(awk -v a="${p60%% *}" -v b="${p240%% *}" 'BEGIN {d = a - b; if (d < 0) d = -d; exit !(d < 1)}' && echo ok || echo "$p60 vs $p240")"
+# Tic names on the page: the encoder from 12 goes down to Trig, up past 192 to Oct Vel Note Free and stops at Free
+o=$(runst pagetic "$PAGE enc 3; wait 100; tap F2; enc -9; table dump 3; enc 1; table dump 3; enc 188; table dump 3; enc 1; table dump 3; wait 100; shot $SH/page-tic-oct.png; enc 2; table dump 3; wait 100; shot $SH/page-tic-note.png; enc 9; table dump 3")
+t=$(echo "$o" | grep '^tabledump 3 ' | awk '{printf "%s ", $3}')
+check "Tic encoder: 12 -9 = Trig (0), +1 = 4, +188 = 192, +1 = Oct (252), +2 = Note (254), +9 stops at Free (255) (got $t)" "$([ "$t" = "0 4 192 252 254 255 " ] && echo ok || echo "$t")"
+golden page-tic-oct
+golden page-tic-note
+
+echo "### 20 retrigger and randomise (gapfill-g8): RET, ARP, RND, RNL"
+# table fx N R COL TYPE VAL: Ret 243 (0xf3), Arp 244 (0xf4), Rnd 245 (0xf5), Rnl 246 (0xf6). onsets NAME A B: rising level edges (a block
+# 1.5 x the one before) over blocks onset+A .. onset+B, the note's own onset counts when A <= 0. The tone decays (tau 8 ms): every
+# retrigger is a jump
+onsets() { python3 -I - "$KEEP/$1.blk" "$2" "$3" <<'PY3'
+import math, sys
+rows = [l.split() for l in open(sys.argv[1])]
+rms = [float(r[3]) for r in rows]
+on = next(i for i, v in enumerate(rms) if v > 500)
+a, b = on + math.ceil(float(sys.argv[2])), on + math.floor(float(sys.argv[3]))
+n, prev = 0, False
+for i in range(max(a, 1), min(b, len(rms) - 1) + 1):
+    up = rms[i] > 1.5 * rms[i - 1] and rms[i] > 200
+    if up and not prev: n += 1
+    prev = up
+print(n + (1 if a <= on else 0))
+PY3
+}
+SD="sampletone 0 8; instr 0;"
+# RET 03 in row 0 of a tic 12 table (3 is under the 4 uStep floor: every 4 uSteps): the note and 2 retriggers in the row (uSteps 0, 4, 8).
+# Row 1 puts a Volume FX in that column: RET is off, no onset inside row 1
+play ret3 "$SD table 1 12 1 2; table row 1 0 -128 255 243 3; table row 1 1 -128 255 18 100; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 500
+n0=$(onsets ret3 0 9.8); n1=$(onsets ret3 12 20.5)
+[ -n "$EVID" ] && echo "RET 03 tic 12: onsets row 0 $n0, inside row 1 $n1" >> "$EVID/table.txt"
+check "RET 03 in a tic 12 row: 3 onsets in the row (the note and 2 retriggers, got $n0)" "$([ "$n0" = 3 ] && echo ok || echo "$n0 onsets")"
+check "RET ends when another FX lands in its column: no onset inside row 1 (got $n1)" "$([ "$n1" = 0 ] && echo ok || echo "$n1 onsets")"
+# RET 0C in FX2 of row 0 stays on through the rows: the table is not restarted, the rows 0 +12 +7 -5 go on (a sustained tone; every
+# retrigger restarts the sine at phase 0, so a short interval reads low on the zero crossings: 12 uSteps)
+play retrows "$S $T1 table fx 1 0 1 243 12; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 1000
+for k in "0 0" "1 12" "2 7" "3 -5" "4 0"; do set -- $k; row retrows "$1" 24 "$2" "RET 0C retriggers without restarting the table" 0.08; done
+# RET 30 (Y 0): one retrigger 3 uSteps... the floor does not apply to the single mode: one onset more in the row, then none
+play ret30 "$SD table 1 24 1 1; table row 1 0 -128 255 243 48; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 500
+n=$(onsets ret30 0 20.5)
+check "RET 30 (single): the note and one retrigger 3 uSteps into the row (got $n onsets)" "$([ "$n" = 2 ] && echo ok || echo "$n onsets")"
+# RET 74 ramps the velocity down: on a sustained tone the level between two retriggers (every 4 uSteps, 3.59 blocks) falls each time
+play retramp "$S table 1 48 1 1; table row 1 0 -128 255 243 116; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 500
+pk=""; for k in 0 1 2 3; do pk="$pk $(lv retramp $(awk -v k=$k 'BEGIN {print k * 3.589 + 0.8}') $(awk -v k=$k 'BEGIN {print (k + 1) * 3.589 - 0.8}') | cut -d. -f1)"; done
+check "RET 74: each retrigger quieter than the one before (levels$pk)" "$(echo $pk | awk '{exit !($1 > $2 && $2 > $3 && $3 > $4 && $4 > 0)}' && echo ok || echo "$pk")"
+# RR2 (device round r3): a step without a volume plays at the instrument volume, so the ramp starts from that level, not from full. Instrument
+# volume 40 %, RET 34 (4 uSteps, 12 down: 40 28 16 4): the first retrigger must not be louder than the note, and each one is quieter than the one before
+play retramp40 "sampletone 0 0 40; instr 0; table 1 48 1 1; table row 1 0 -128 255 243 52; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 500
+pk=""; for k in 0 1 2 3; do pk="$pk $(lv retramp40 $(awk -v k=$k 'BEGIN {print k * 3.589 + 0.8}') $(awk -v k=$k 'BEGIN {print (k + 1) * 3.589 - 0.8}') | cut -d. -f1)"; done
+[ -n "$EVID" ] && echo "RET 34 on a step without volume, instrument volume 40: levels$pk" >> "$EVID/table.txt"
+check "RET 34 on a default volume step (instrument 40 %): the first retrigger is not louder than the note, each one quieter (levels$pk)" "$(echo $pk | awk '{exit !($1 > $2 && $2 > $3 && $3 > $4 && $4 > 0)}' && echo ok || echo "$pk")"
+# ARP 37 on C (note 60 = 441 Hz here): root, +3 (D#) and +7 (G), one note every 8 uSteps. 60 BPM for windows long enough for the pitch
+play arp37 "tempo 60; $S table 1 96 1 1; table row 1 0 -128 255 244 55; table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tap 0" 1200
+n=0; for sm in 0 3 7 0 3 7; do row arp37 $n 16 $sm "ARP 37 on C plays C D# G" 0.06; n=$((n+1)); done
+# RNL C0 in the first column: N of each row +-12 at random. Seed 7 twice: the same notes, and they do change
+rnl() { python3 -I - "$KEEP/$1.blk" <<'PY5'
+import math, sys
+rows = [l.split() for l in open(sys.argv[1])]
+rms = [float(r[3]) for r in rows]; zc = [int(r[5]) for r in rows]
+on = next(i for i, v in enumerate(rms) if v > 500)
+R = 24 * 0.8973
+out = []
+for k in range(8):
+    w = range(on + int(k * R + 3), on + int((k + 1) * R - 3))
+    hz = sum(zc[i] for i in w) / 2 / (len(w) * 128 / 44117.647)
+    out.append(str(round(12 * math.log2(hz / 441))) if hz > 0 else "x")
+print(" ".join(out))
+PY5
+}
+RNL="tempo 60; $S table 1 12 1 1; table row 1 0 0 255 246 192; table bind 0 1; setstep 0 0 60 0 0 0 0 0;"
+play rnla "seed 7; $RNL" "tap 0" 1000; play rnlb "seed 7; $RNL" "tap 0" 1000; play rnlc "seed 8; $RNL" "tap 0" 1000
+ra=$(rnl rnla); rb=$(rnl rnlb); rc=$(rnl rnlc)
+[ -n "$EVID" ] && echo "RNL C0 rows (semitones): seed 7 [$ra] [$rb], seed 8 [$rc]" >> "$EVID/table.txt"
+check "RNL C0 with seed 7: two plays give the same rows ($ra)" "$([ "$ra" = "$rb" ] && ! echo "$ra" | grep -q x && echo ok || echo "[$ra] vs [$rb]")"
+check "RNL C0: the rows draw at least 3 notes within +-12 ($ra)" "$([ "$(echo $ra | tr ' ' '\n' | sort -u | wc -l | tr -d ' ')" -ge 3 ] && echo $ra | tr ' ' '\n' | awk '$1 < -12 || $1 > 12 {exit 1}' && echo ok || echo "$ra")"
+check "RNL C0: seed 8 draws other rows than seed 7 ($rc)" "$([ "$ra" != "$rc" ] && echo ok || echo "$rc")"
+# RND F0 on rows 1-7 re-sends the column's Volume FX (row 0: Volume 20) with a random high digit: the level moves from row to row
+play rnd "seed 3; $S table 1 24 1 8; table row 1 0 -128 255 18 20; $(for k in 1 2 3 4 5 6 7; do printf 'table row 1 %d -128 255 245 240; ' $k; done) table bind 0 1; setstep 0 0 60 0 0 0 0 0;" "tapamp 0" 1100
+lvl=""; for k in 1 2 3 4 5 6 7; do lvl="$lvl $(lv rnd $(awk -v k=$k 'BEGIN {print k * 21.54 + 3}') $(awk -v k=$k 'BEGIN {print (k + 1) * 21.54 - 3}') | cut -d. -f1)"; done
+d=$(echo $lvl | tr ' ' '\n' | awk 'NF {v[int($1 / 200)] = 1} END {print length(v)}')
+check "RND F0 after Volume 20: the rows set at least 3 different levels ($lvl)" "$([ "$d" -ge 3 ] && echo ok || echo "$lvl")"
+# worst case (the CPU row of the plan, function only: the host has no block CPU): 8 sample tracks, one table with RET 03 (the 4 uStep floor), ARP 37
+# and RNL 0F (V at random) in one row, 240 BPM, all tracks on the same uStep. The last track still retriggers on every 4th uStep (1.79 blocks),
+# the first track the same
+WC="tempo 240; $SD table 1 12 1 1; table row 1 0 -128 255 243 3; table fx 1 0 1 244 55; table fx 1 0 2 246 15; table bind 0 1; $(for t in 0 1 2 3 4 5 6 7; do printf 'setstep %d 0 60 0 0 0 0 0; ' $t; done)"
+# rises NAME: blocks 1..40 after the onset that are 1.3 x the block before, plus the onset (two retriggers 1.79 blocks apart can share
+# a block: 22.3 retriggers read as 16 to 24 rises, one every 8 uSteps would read about 11)
+rises() { python3 -I - "$KEEP/$1.blk" <<'PY6'
+import sys
+rms = [float(l.split()[3]) for l in open(sys.argv[1])]
+on = next(i for i, v in enumerate(rms) if v > 500)
+print(1 + sum(1 for i in range(on + 1, min(on + 41, len(rms))) if rms[i] > 1.3 * rms[i - 1]))
+PY6
+}
+play wc7 "$WC" "tapamp 7" 400; play wc0 "$WC" "tapamp 0" 400
+w7=$(rises wc7); w0=$(rises wc0)
+[ -n "$EVID" ] && echo "worst case 8 tracks RET 03 + ARP + RNL 240 BPM: onsets over 40 blocks track 1 $w0, track 8 $w7 rises (22.3 retriggers)" >> "$EVID/table.txt"
+check "worst case, 8 tracks at 240 BPM: track 8 retriggers every 4 uSteps (16-24 rises in 40 blocks, got $w7)" "$(inr "$w7" 16 24 && echo ok || echo "$w7")"
+check "worst case, 8 tracks at 240 BPM: track 1 the same (got $w0)" "$(inr "$w0" 16 24 && echo ok || echo "$w0")"
+# the page: the 4 new cells as two hex digits
+runst pageg8 "table bind 0 3; table row 3 0 -128 255 243 116; table fx 3 0 1 244 55; table row 3 1 0 255 245 15; table fx 3 1 1 246 192; $PAGE wait 100; shot $SH/page-g8.png" >/dev/null
+golden page-g8
+
+recipes_section
+tables_finish

@@ -8,10 +8,10 @@
 # Plugins on the staged SD card: $PLG_DIR (default build/plugins of this tree) with *.plg and *.plgi.
 # Master insert plugins run from native twins of their sources (host_twins.cpp), synth engine plugins are listed and show their card
 # logo but cannot install (the host has no FlexNVM bank): their part says "Missing: <name>".
-# The modules of the pinned module repositories (engines/external.lock.json): PHZ, PLK, Console and Tube .plg/.plgi from $EXTERNAL_DIR (a
+# The modules of the pinned module repositories (engines/external.lock.json): PHZ, PLK, Console, Tube, Glue and OTT .plg/.plgi from $EXTERNAL_DIR (a
 # directory with the published files, checked against the pins) or else from the local build directories of the private repositories.
 # The sources of the insert twins at the pinned tags of local checkouts: Tape, Lo-Fi, BBD, Phaser and the Dirt wrapper from
-# tracker-effects-os ($EXTERNAL_SRC_EFFECTS_OS, default ../poly-effects-os next to this tree), Console and Tube from tracker-effects ($EXTERNAL_SRC_EFFECTS,
+# tracker-effects-os ($EXTERNAL_SRC_EFFECTS_OS, default ../poly-effects-os next to this tree), Console, Tube, Glue and OTT from tracker-effects ($EXTERNAL_SRC_EFFECTS,
 # default ../poly-effects), Glue too. $GLUE_SRC (a ff_glue_plug.c) and $GLUE_PLG (a glue.plg) replace the pinned Glue source and file for
 # a Glue that is not tagged yet (the inserts:glue pages). Without them the pages still render and show those modules as missing.
 set -euo pipefail
@@ -77,6 +77,8 @@ script_for() {   # page[:state] -> commands, empty when the page does not exist 
     case "$1" in
         pattern) echo 'wait 500' ;;
         master) echo 'tap Master; wait 1000' ;;
+        master:tracks) echo 'tap Master; wait 600; tap Master; wait 600; tap Master; wait 600; tap Master; wait 800' ;;
+        master:tracks-edit) echo 'tap Master; wait 600; tap Master; wait 600; tap Master; wait 600; tap Master; wait 800; tap F2; wait 300; tap Down 2; wait 300; enc 1; wait 500' ;;
         master:limiter) echo 'tap Master; wait 800; tap F4; wait 600' ;;
         master:duck) echo 'tap Master; wait 800; tap F4; wait 600; tap F6; wait 600' ;;
         master:duck-on) echo 'tap Master; wait 800; tap F4; wait 600; tap F6; wait 600; tap F5; tap F5; tap F1; enc 10; tap F2; enc -20; tap F3; enc 5; wait 400' ;;
@@ -113,12 +115,12 @@ script_for() {   # page[:state] -> commands, empty when the page does not exist 
         *) echo "" ;;
     esac
 }
-ALL_PAGES="pattern master master:limiter master:duck master:duck-on master:inserts song config performance sample-play sample-load instrument inserts:empty inserts:running inserts:bbd inserts:dirt2 inserts:safe inserts:safe-mixed inserts:many inserts:many-end engines engines:library synth-params synth-edit synth-edit:filter synth-macros automation automation:lfo"
+ALL_PAGES="pattern master master:tracks master:tracks-edit master:limiter master:duck master:duck-on master:inserts song config performance sample-play sample-load instrument inserts:empty inserts:running inserts:bbd inserts:dirt2 inserts:safe inserts:safe-mixed inserts:many inserts:many-end engines engines:library synth-params synth-edit synth-edit:filter synth-macros automation automation:lfo"
 
 # CHIP is a plugin: its pages need the bridge build (BRIDGE=1), they are part of "all" only then
 [ "${BRIDGE:-}" != 1 ] || ALL_PAGES="$ALL_PAGES chip-engines chip-params chip-edit chip-edit:filter chip-macros chip-automation chip-automation:lfo"
 
-# the private modules: the twin sources of Console and Tube at the pinned tag, the published files of all four. Anything missing is skipped
+# the private modules: the twin sources of Console, Tube, Glue and OTT at the pinned tag, the published files of all of them. Anything missing is skipped
 # with a note, the pages then show those modules as missing
 fetch_private() {
     mkdir -p "$EXT_SRC"
@@ -126,9 +128,9 @@ fetch_private() {
         echo "ui_shot.sh: no tracker-effects-os checkout, Tape, Lo-Fi, BBD, Phaser and Dirt will fail to load on the pages" >&2
         rm -f "$EXT_SRC/fx_dirt_plug.cpp"   # gen_overlay.py writes the Dirt stub, the Makefile the others
     fi
-    if ! python3 -I "$EXTERNAL" source effects "$EXT_SRC" ff_console_plug.c ff_tube_plug.c ff_glue_plug.c; then
-        echo "ui_shot.sh: no private source for the Console, Tube and Glue twins, they will fail to load on the pages" >&2
-        for f in ff_console_plug ff_tube_plug ff_glue_plug; do   # a stub with the same entry point, rewritten only when it changes (make tracks the timestamp)
+    if ! python3 -I "$EXTERNAL" source effects "$EXT_SRC" ff_console_plug.c ff_tube_plug.c ff_glue_plug.c ff_ott_plug.c; then
+        echo "ui_shot.sh: no private source for the Console, Tube, Glue and OTT twins, they will fail to load on the pages" >&2
+        for f in ff_console_plug ff_tube_plug ff_glue_plug ff_ott_plug; do   # a stub with the same entry point, rewritten only when it changes (make tracks the timestamp)
             printf '/* stub: the private source of %s was not available */\nconst void *plug_entry(const void *host, unsigned abi) { (void)host; (void)abi; return 0; }\n' "$f" >"$EXT_SRC/$f.c.new"
             if cmp -s "$EXT_SRC/$f.c.new" "$EXT_SRC/$f.c"; then rm "$EXT_SRC/$f.c.new"; else mv "$EXT_SRC/$f.c.new" "$EXT_SRC/$f.c"; fi
         done
@@ -160,7 +162,7 @@ stage_sd() {   # stage_sd DIR
     [ -f "$plg/dirt.plg" ] || { echo "ui_shot.sh: no plugins found (set PLG_DIR to a folder with dirt.plg ...)" >&2; exit 1; }
     for f in dirt bbd tape lofi phaser; do cp "$plg/$f.plg" "$sd/Plugins/Master/"; done
     for f in "$plg"/*.plg "$plg"/*.plgi; do
-        case "$(basename "$f")" in dirt.plg|bbd.plg|tape.plg|lofi.plg|console.plg|tube.plg|glue.plg|phaser.plg|phz.*|pluck.*) ;; *) cp "$f" "$sd/Plugins/Synth/" ;; esac
+        case "$(basename "$f")" in dirt.plg|bbd.plg|tape.plg|lofi.plg|console.plg|tube.plg|glue.plg|ott.plg|phaser.plg|phz.*|pluck.*) ;; *) cp "$f" "$sd/Plugins/Synth/" ;; esac
     done
     [ -z "${GLUE_PLG:-}" ] || cp "$GLUE_PLG" "$sd/Plugins/Master/glue.plg"
     # the three new inserts: FX_EXTRA_PLG = the folder with sweepgate.plg dustbed.plg monobass.plg (a tracker-effects-os build/set)
@@ -169,6 +171,7 @@ stage_sd() {   # stage_sd DIR
     if [ -n "$EXT_PLG" ]; then   # the pinned private files, whatever $PLG_DIR holds of the same names is not used
         for f in console tube; do cp "$EXT_PLG/$f.plg" "$sd/Plugins/Master/"; done
         [ ! -f "$EXT_PLG/glue.plg" ] || cp "$EXT_PLG/glue.plg" "$sd/Plugins/Master/"
+        [ ! -f "$EXT_PLG/ott.plg" ] || cp "$EXT_PLG/ott.plg" "$sd/Plugins/Master/"
         for f in phz pluck; do cp "$EXT_PLG/$f.plg" "$EXT_PLG/$f.plgi" "$sd/Plugins/Synth/"; done
     fi
 }

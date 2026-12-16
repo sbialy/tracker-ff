@@ -36,6 +36,11 @@ static_assert(offsetof(polysynth::open::MacroDef, targets) == offsetof(plug_synt
 inline ISynthEngine* g_eng;
 // The extension the host reads. An engine that defines PLUG_SYNTH_ABI12 before the include (PLUG_SYNTH_PLUGIN_EXT with service or
 // view) gets the whole ABI 1.4 struct, every other one keeps the 100 bytes of ABI 1.1, so its .plg bytes do not change with the SDK.
+// ABI 1.5 cpu_rules: an engine that lists its CPU heavy options (plug_cpu_rule, plug_abi.h) defines PLUG_SYNTH_CPU_RULES as the name of a
+// `static const plug_cpu_rule[]` declared before the include. It implies PLUG_SYNTH_ABI12 (the struct that ends in cpu_rules is the full one)
+#if defined(PLUG_SYNTH_CPU_RULES) && !defined(PLUG_SYNTH_ABI12)
+#define PLUG_SYNTH_ABI12
+#endif
 #ifdef PLUG_SYNTH_ABI12
 inline plug_ext_synth g_extFull;
 inline plug_ext_synth& ext() { return g_extFull; }
@@ -77,7 +82,7 @@ inline void fillChord(uint32_t chordParam, uint32_t modeParam, uint32_t strumPar
 }
 
 // Fills the extension from the definition. Called by plug_entry: the host asks for it right after.
-// service and view (ABI 1.4, plug_abi.h): only with PLUG_SYNTH_ABI12, an engine without it reports the ABI 1.1 struct_size.
+// service and view (ABI 1.4) and cpu_rules (ABI 1.5, plug_abi.h): only with PLUG_SYNTH_ABI12, an engine without it reports the ABI 1.1 struct_size.
 inline void fill(const char* name, const EngineDef& d, int32_t stored, int32_t patchEngine, uint32_t workBytes = 0,
                  void (*setWork)(void*, uint32_t) = nullptr,
                  [[maybe_unused]] uint32_t (*service)(uint32_t, const float*, uint32_t) = nullptr,
@@ -117,6 +122,10 @@ inline void fill(const char* name, const EngineDef& d, int32_t stored, int32_t p
 #ifdef PLUG_SYNTH_ABI12
     x.service = service;
     x.view = view;
+#ifdef PLUG_SYNTH_CPU_RULES
+    x.cpu_rules = PLUG_SYNTH_CPU_RULES;
+    x.cpu_rule_count = uint32_t(sizeof(PLUG_SYNTH_CPU_RULES) / sizeof(plug_cpu_rule));
+#endif
 #endif
 }
 }   // namespace plugsynth

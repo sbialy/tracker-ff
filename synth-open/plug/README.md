@@ -93,7 +93,7 @@ header_size  image (image_size)          [0, rw_offset) text: code, constants, t
 
 ## Compatibility rules
 
-- `abi_major` must equal the host's (1). `abi_minor` and the host level only grow.
+- `abi_major` must equal the host's (1). `abi_minor` and the host level only grow (level 3 since firmware 2.1.0).
 - Every struct that crosses the boundary starts with `struct_size`. Read a field only when it lies inside the other side's
   size: `PLUG_HAS(host, plug_host, query)`. New fields go at the end, nothing is reordered or removed.
 - Optional features are queries: `desc->query(PLUG_EXT_*)` and `host->query(...)` return NULL or a struct with its own
@@ -191,7 +191,7 @@ $PY -I emu_plug.py gain.plg --base 0x1FFF0BD0 --param 0=150 --wav gain.wav
   The Dirt wrapper follows Asym's DC block while another type plays (as opentracker-fx `cbedea9`): without it the mean
   after a switch to Asym reached 0.156 at Drive 100 and drained over the 10 Hz block, a thump.
 
-## On the device (master insert host, `make original SYNTH_OPEN=1 TRIM=1 PLUG_HOST=1`)
+## On the device (master insert host, `make original SYNTH_OPEN=1`)
 
 - Copy `.plg` files to `/Plugins/Master/` on the SD card. The host reads only their headers at boot and when the Inserts
   page opens.

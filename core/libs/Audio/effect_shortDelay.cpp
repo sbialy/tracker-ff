@@ -141,12 +141,16 @@ AUDIO_CORE_FLASH void AudioEffectShortDelay::clear()
     unblockUpdate();
 }
 
+// main loop against the audio interrupt (upstream CE 1.1 02387867): the flag is set before the line is touched and cleared only after
+// every write to it, the compiler may not move a line access across either
 AUDIO_CORE_FLASH void AudioEffectShortDelay::blockUpdate()
 {
     noRefresh = true;
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
 }
 AUDIO_CORE_FLASH void AudioEffectShortDelay::unblockUpdate()
 {
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
     noRefresh = false;
 }
 
@@ -165,6 +169,22 @@ static bool isZeroOrMissing(const audio_block_t* block)
 }
 #endif
 
+#if defined(AUDIO_FX_MUTE) && defined(PLATFORM_IMX)
+// Tracker+ / Mini: the rare mute paths out of the SRAM_ITC update (a few hundred bytes of room there), same steps as the inline ones of the MK66.
+__attribute__((noinline)) AUDIO_CORE_FLASH void AudioEffectShortDelay::muteSleepSlow(uint8_t muteStep)
+{
+    if (muteStep == FxMuteGate::kEnterSleep)
+        clearForWake();
+    muteGate.sleep(this);
+}
+
+__attribute__((noinline)) AUDIO_CORE_FLASH void AudioEffectShortDelay::muteFadeSlow(audio_block_t* left, audio_block_t* right)
+{
+    FxMuteGate::ramp(left->data, muteGate.rampFrom(), muteGate.rampTo());
+    FxMuteGate::ramp(right->data, muteGate.rampFrom(), muteGate.rampTo());
+}
+#endif
+
 AUDIO_CORE_RAM void AudioEffectShortDelay::update(void)
 {
     audio_block_t* input;
@@ -175,7 +195,7 @@ AUDIO_CORE_RAM void AudioEffectShortDelay::update(void)
 #ifdef FW_STEREO_SENDS
     audio_block_t* side = receiveReadOnly(1);
 #endif
-#ifdef AUDIO_NULL_IS_SILENCE
+#ifdef AUDIO_FX_MUTE
     const FxMuteGate::Step muteStep = muteGate.step();
     if (muteStep >= FxMuteGate::kEnterSleep)
     {
@@ -187,11 +207,17 @@ AUDIO_CORE_RAM void AudioEffectShortDelay::update(void)
         if (side != nullptr)
             release(side);
 #endif
+#ifdef PLATFORM_IMX
+        muteSleepSlow(muteStep);
+#else
         if (muteStep == FxMuteGate::kEnterSleep)
             clearForWake();
         muteGate.sleep(this);
+#endif
         return;
     }
+#endif
+#ifdef AUDIO_NULL_IS_SILENCE
 #ifdef FW_STEREO_SENDS
     // the side only counts while the ping pong takes it
     const bool silentInput = isZeroOrMissing(input) && (!stereoIn || isZeroOrMissing(side));
@@ -250,11 +276,15 @@ AUDIO_CORE_RAM void AudioEffectShortDelay::update(void)
 #endif
     }
 
-#ifdef AUDIO_NULL_IS_SILENCE
+#ifdef AUDIO_FX_MUTE
     if (processed && muteStep == FxMuteGate::kFade)
     {
+#ifdef PLATFORM_IMX
+        muteFadeSlow(outputLeft, outputRight);
+#else
         FxMuteGate::ramp(outputLeft->data, muteGate.rampFrom(), muteGate.rampTo());
         FxMuteGate::ramp(outputRight->data, muteGate.rampFrom(), muteGate.rampTo());
+#endif
     }
 #endif
     if (outputRight != nullptr)
@@ -284,7 +314,7 @@ AUDIO_CORE_RAM void AudioEffectShortDelay::update(void)
 #endif
 }
 
-#ifdef AUDIO_NULL_IS_SILENCE
+#ifdef AUDIO_FX_MUTE
 // Sleep entry of the mute: the state a wake must start from, a delay with nothing in its lines. Instead of zeroing the three lines (1.5 MB
 // of SDRAM) their history is marked invalid: the set of the current mode alone is live with depth 0 and no seed, so every read older
 // than what is written after the wake is 0 (runSwitching), and the quiet skip writes zeros at the head as for a cleared delay.
@@ -302,7 +332,9 @@ __attribute__((noinline)) AUDIO_CORE_FLASH void AudioEffectShortDelay::clearForW
     ppDepth = monoDepth = 0;
     ppSeed = monoSeed = 0;
     silentSamplesCount = MAX_DELAYLINE_LENGTH;
+#ifdef AUDIO_NULL_IS_SILENCE
     quietSamplesCount = MAX_DELAYLINE_LENGTH;
+#endif
 }
 #endif
 
@@ -527,6 +559,9 @@ __attribute__((noinline)) AUDIO_CORE_FLASH int32_t AudioEffectShortDelay::runSwi
     constexpr int32_t kStep = kFadeOne / kFadeSamples;
     int32_t inR = lastFilterInRight, inL = lastFilterInLeft, inM = lastFilterInMono;
     int32_t outRs = lastFilterOutRight, outLs = lastFilterOutLeft, outMs = lastFilterOutMono;
+#ifdef FW_STEREO_SENDS
+    const int16_t* const sideData = sideIn; // nullptr: the old mono input into the left line only
+#endif
     for (int sample = 0; sample < sampleCount; sample++)
     {
         const uint32_t d = (head - tis) & delaylineLengthMask;
@@ -583,7 +618,21 @@ __attribute__((noinline)) AUDIO_CORE_FLASH int32_t AudioEffectShortDelay::runSwi
         *outputLeft++ = outL;
         *outputRight++ = outR;
 
+#ifdef FW_STEREO_SENDS
+        // a stereo pair send feeds the ping pong lines as in runPingpong (review 2.1 R2-24: the switch window took the mid only, so the
+        // pair was mono for the delay time after a wake or a mode change), the mono line takes the mid
+        const int32_t mid = *input++;
+        const int32_t inputShifted = mid << kFeedbackShift;
+        int32_t ppInL = inputShifted, ppInR = 0;
+        if (sideData != nullptr)
+        {
+            const int32_t sd = sideData[sample];
+            ppInL = clamp16(mid + sd) << kFeedbackShift;
+            ppInR = clamp16(mid - sd) << kFeedbackShift;
+        }
+#else
         const int32_t inputShifted = ((*input++) << kFeedbackShift);
+#endif
         int16_t sL = 0, sR = 0, sM = 0;
         const uint32_t h = head++ & delaylineLengthMask;
         if (mL)
@@ -595,8 +644,13 @@ __attribute__((noinline)) AUDIO_CORE_FLASH int32_t AudioEffectShortDelay::runSwi
         }
         if (pL)
         {
+#ifdef FW_STEREO_SENDS
+            int32_t nL = ppInL + fR * fb;
+            int32_t nR = ppInR + fL * fb;
+#else
             int32_t nL = inputShifted + fR * fb;
             int32_t nR = fL * fb;
+#endif
             sL = (int16_t)signed_saturate_rshift(nL + (nL < 0 ? kFeedbackRoundBias : 0), 16, kFeedbackShift);
             sR = (int16_t)signed_saturate_rshift(nR + (nR < 0 ? kFeedbackRoundBias : 0), 16, kFeedbackShift);
             pingpongDelaylineLeft[h] = sL;

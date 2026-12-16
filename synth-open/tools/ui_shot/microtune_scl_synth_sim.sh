@@ -21,6 +21,7 @@ if [ -z "${BIN:-}" ]; then
     [ -n "${UI_SHOT_BIN:-}" ] || make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" ${SAN:+SAN=$SAN} >"$WORK/make.log" 2>&1 || { tail -30 "$WORK/make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "microtune_scl_synth_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 [ -n "$EVID" ] && mkdir -p "$EVID"
 TUN="$ROOT/releases/tunings"
 fails=0; checks=0
@@ -34,7 +35,7 @@ ed() {
     echo "$t tap F8; wait 200;"
 }
 # the picker: Scale file row 12, list position 1 is the only file of the card. Then back to the pattern editor
-PICK="tap File; wait 800; tap F7; wait 800; tap Down 20; tap Up; tap F8; wait 300; $(ed 12 1) tap F7; wait 300; tap F7; wait 800;"
+PICK="tap File; wait 800; tap F7; wait 800; tap Down 30; tap Up 1; tap F8; wait 300; $(ed 12 1) tap F7; wait 300; tap F7; wait 800;"
 card() {   # NAME FILES...
     local sd="$WORK/$1"; shift; rm -rf "$sd"; mkdir -p "$sd/Tunings"; for f in "$@"; do cp "$f" "$sd/Tunings/"; done; echo "$sd"; }
 printf 'septimal 5 notes\n5\n8/7\n6/5\n3/2\n7/4\n2/1\n' > "$WORK/septimal5.scl"
@@ -65,8 +66,8 @@ ratios Y2 "$sd" "61 27/25" "62 25/21" "65 75/49" "66 5/3" "73 3/1" "47 1/3"
 
 # Y3: file picked, then the row back on EDO (list position 0): the same bytes as 7 equal steps (the Scale file row keeps the note count of the file)
 sd=$(card y3 "$TUN/just-major-5limit.scl")
-play y3-def "$sd" "tap File; wait 800; tap F7; wait 800; tap Down 20; tap Up; tap F8; wait 300; tap F7; wait 300; tap F7; wait 800; tune 7; $(note 62)"   # the same page walk, the file never picked: 7 equal steps
-play y3-back "$sd" "tap File; wait 800; tap F7; wait 800; tap Down 20; tap Up; tap F8; wait 300; $(ed 12 1) $(ed 12 -1) tap F7; wait 300; tap F7; wait 800; $(note 62)"
+play y3-def "$sd" "tap File; wait 800; tap F7; wait 800; tap Down 30; tap Up 1; tap F8; wait 300; tap F7; wait 300; tap F7; wait 800; tune 7; $(note 62)"   # the same page walk, the file never picked: 7 equal steps
+play y3-back "$sd" "tap File; wait 800; tap F7; wait 800; tap Down 30; tap Up 1; tap F8; wait 300; $(ed 12 1) $(ed 12 -1) tap F7; wait 300; tap F7; wait 800; $(note 62)"
 play y3-on "$sd" "$PICK $(note 62)"
 check "Y3 Scale file picked and put back to EDO renders the bytes of 7 equal steps (key 62)" "$([ "$(cksum < "$WORK/y3-def.lr")" = "$(cksum < "$WORK/y3-back.lr")" ] && echo ok || echo differ)"
 check "Y3 the picked just major renders other bytes than 7 equal steps (key 62 is 5/4, not 2^(2/7))" "$([ "$(cksum < "$WORK/y3-def.lr")" != "$(cksum < "$WORK/y3-on.lr")" ] && echo ok || echo same)"

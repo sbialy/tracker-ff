@@ -304,3 +304,9 @@ void (*TrackerImpl::getStartDisplayFunc())(Platform*)
 {
     return startDisplay;
 }
+
+// PlatformImpl::resetMCU (MK66): the clean reset drops the insert start marker, see ffHookCleanShutdown
+extern "C" void ffCleanShutdown(void)
+{
+    ffHookCleanShutdown();
+}

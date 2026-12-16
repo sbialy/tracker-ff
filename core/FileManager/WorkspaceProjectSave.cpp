@@ -124,16 +124,13 @@ void WorkspaceProjectSave::saveProjectToWorkspaceInit()
 void WorkspaceProjectSave::saveProjectToWorkspaceFinish()
 {
 #if FILEMANAGER_HANDLE_SYNTH == 1
-#ifdef FEATURE_SYNTH_OPEN
+    // Tracker+ and Mini too (finding 9 parity): a patch the Workspace did not take fails the save
     if (!newFileManager.getSynth()->saveDirtyWorkspacePatches())
     {
         mtProject.values.projectNotSavedFlag |= 1; // the Workspace lacks the edited patch: the Projects copy must not count as saved
         stopOperationWithError(fmSaveError);
         return;
     }
-#else
-    newFileManager.getSynth()->saveDirtyWorkspacePatches();
-#endif
 #endif
     if (!ffHookWorkspaceSave(cWorkspacePath)) // the project sidecars (each removed when it holds nothing)
     {

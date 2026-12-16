@@ -26,6 +26,7 @@ uint32_t s_deg[scala::kMaxNotes] TUNE_SCALE_SDRAM;                       // the 
 char s_msg[48] TUNE_SCALE_SDRAM;                                        // the reason of the last refusal, for a popup that keeps the pointer
 int s_files;
 int s_entries = 1;
+bool s_headSet;
 const char kEdo[] = "EDO (no file)";
 const char kCopy[] = "(project copy)";
 
@@ -39,6 +40,17 @@ bool isScl(const char* n)
 {
     const size_t len = strlen(n);
     return len > 4 && strcasecmp(n + len - 4, ".scl") == 0;
+}
+// s_list lives in SDRAM noinit (garbage at boot, and no constructor may write it before the SDRAM is up), so the head entry is written on the
+// first use after boot, by every accessor but list() (the row's static initialiser calls that one): a list read before the first scan() shows
+// EDO, not garbage (review finding R2-33)
+void head()
+{
+    if (!s_headSet)
+    {
+        s_list[0] = kEdo;
+        s_headSet = true;
+    }
 }
 }   // namespace
 
@@ -55,7 +67,7 @@ namespace tunescale
 void scan()
 {
     s_files = 0;
-    s_list[0] = kEdo;
+    head();
     FileSystem* fs = cardFs();
     if (fs && fs->isSdCardInserted() && fs->exists("/Tunings"))
     {
@@ -71,11 +83,12 @@ void scan()
 }
 
 const char* const* list() { return s_list; }
-int entries() { return s_entries; }
-int files() { return s_files; }
+int entries() { head(); return s_entries; }
+int files() { head(); return s_files; }
 
 int position()
 {
+    head();
     if (!tuning::cfg.file) return 0;
     for (int i = 0; i < s_files; i++)
         if (strcmp(s_list[1 + i], tuning::fileName) == 0) return 1 + i;

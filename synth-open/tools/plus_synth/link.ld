@@ -3,7 +3,7 @@ MEMORY { RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 32M }
 ENTRY(h_boot)
 SECTIONS
 {
-  .text : { KEEP(*(.text.h_*)) KEEP(*(.text.h2_*)) *(.text*) *(.rodata*) *(.glue_7) *(.glue_7t) } > RAM
+  .text : { KEEP(*(.text.h_*)) KEEP(*(.text.h2_*)) KEEP(*(.text.h3_*)) *(.text*) *(.rodata*) *(.glue_7) *(.glue_7t) } > RAM
   .ARM.extab : { *(.ARM.extab* .gnu.linkonce.armextab.*) } > RAM
   .ARM.exidx : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; } > RAM
   .preinit_array : { PROVIDE_HIDDEN(__preinit_array_start = .); KEEP(*(.preinit_array*)) PROVIDE_HIDDEN(__preinit_array_end = .); } > RAM

@@ -19,7 +19,7 @@ Files:
 
 | File | Content | What fails the gate |
 |---|---|---|
-| `stack_depth.py` | the call graph walker (frames from the disassembly or the GCC `.su` files), `--payload`, `--recur`, `--dyn-list` | |
+| `stack_depth.py` | the call graph walker (frames from the disassembly or the GCC `.su` files), `--payload`, `--recur`, `--dyn-list`, `--dump-frames` (the STACKMODEL frame table, below) | |
 | `stack_resolve_fs.txt` | indirect calls of the firmware: virtual calls, ISR trampolines, the SD driver | an edge missing here understates a root, see the noteOff rule below. The first matching caller rule wins (plug::start sits above the FileSystem rule for that reason). Every caller regex must match a function of the image or the gate fails, a rule that may match nothing sits under a `# optional-rule` comment |
 | `stack_isr_levels.txt` | every interrupt, its NVIC level and where it is set (flash vectors `vec=`, run time attached `ram`, disabled `off`), plus the source census (`src` rows) | a flash vector without a row, a row without a vector, a changed count of interrupt setup lines in a source file |
 | `stack_vla_bounds.txt` | payload bytes of every dynamic frame (VLA), with the size expression and why it is bounded | a dynamic frame without a line, a line without a dynamic frame |
@@ -34,3 +34,32 @@ only. Without their rules (top of `stack_resolve_fs.txt`) the generic `OpenInstr
 
 Adding an interrupt, a VLA or a recursion is a review decision that needs its row, its bound and its reason in the same commit. The
 census prints what to add.
+
+## Runtime cross-check: STACKMODEL
+
+`stack_margin.py` is a static bound and only as good as its resolve tables (an edge missing in `stack_resolve_fs.txt` understates a root).
+`make -C synth-open/tools/ui_shot STACKMODEL=1` is the independent check: the host UI simulator built with `-finstrument-functions` and
+`ui_shot/host_stackmodel.cpp`, a virtual ARM stack. Every function that really runs on a UI path adds the frame the ARM image has for it and takes
+it off on return, so virtual calls, function pointers and callbacks count without any resolve rule. At every entry it also asks what an audio
+interrupt arriving now would do (depth + 108 B exception frame + the ISR chain + 546 B nested interrupts against the 8,424 B room) and writes
+down the first overrun per (ISR profile, innermost function). It is reachability, not a probability (the host has no cycle clock), and a
+cross-check, not a gate.
+
+```
+make -C synth-open/tools/ui_shot STACKMODEL=1                               # build/ui-shot-stack/ui_shot
+TOOLCHAIN=.../arm-none-eabi- python3 synth-open/tools/stack/stack_depth.py platforms/mk66/build-trim/PolyendTracker.axf --dump-frames frames.txt
+UISHOT_STACK_FRAMES=frames.txt UISHOT_STACK_REPORT=report.txt UISHOT_STACK_ISR="T-Type=3952" \
+  build/ui-shot-stack/ui_shot SD_DIR "wait 6000; ...; tap Play; wait 8000; tap Play"
+```
+
+- The frame table must come from the release image of the same commit (`make original-release`). `--dump-frames` writes `ns::fn<TAB>bytes`
+  (no parameter list, clones folded, the largest frame wins, `(anonymous namespace)` written `{anon}`).
+- `UISHOT_STACK_ISR="NAME=bytes,..."`: the audio out ISR chain per profile, from `stack_depth.py --root '^AudioOutputI2S::isr\('` with the plugin
+  depth of `stack_plugin_depths.txt` as `--extra` on the PlugSynth entries (or from the audio chain rows of `build/stack-margin.txt`).
+  `UISHOT_STACK_ROOM` and `UISHOT_STACK_NEST` override 8,424 and 546.
+- Limits: functions inlined on the ARM count 0, host stand-ins add nothing, plugin code (the insert twins, or the Unicorn bridge) has no frame
+  table entry, and the sim renders audio on its main thread, so a render path plus the ISR profile counts the audio chain twice (conservative).
+- Run on 2.1 (release-2.1.0-int 34a6a2d2 image, 3,111 functions in the table, poly-flags-b123-210): Tape and BBD inserts running, a WTFM synth part
+  playing 8 s, 1,006,654 function entries. Max virtual depth 2,376 B (OpenInstrument::render > WtfmEngine::render), deepest UI and sequencer path
+  1,632 B (Sequencer::tick > sendNoteOn > OpenInstrument::connect). ISR profile T-Type (3,952 B chain): 0 entries over the room, worst margin
+  1,442 B against the 512 B floor.

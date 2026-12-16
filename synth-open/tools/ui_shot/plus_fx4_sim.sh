@@ -10,6 +10,7 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 M="${1:-plus}"
 BIN="${UI_SHOT_BIN:-$ROOT/build/ui-shot-$M-console-bridge/ui_shot}"
 [ -x "$BIN" ] || { echo "plus_fx4_sim: no $BIN (build it with plus_smoke.sh or mini_smoke.sh)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/plus_fx4_sim.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 fails=0

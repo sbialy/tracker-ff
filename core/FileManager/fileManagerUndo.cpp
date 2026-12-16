@@ -92,7 +92,7 @@ void cFileManager::restorePatternSelection(uint8_t index)
 static bool partsUndoOff()
 {
     if (!parts::playing()) return false;
-    mtPopups.show(0, "No undo while a Part plays");
+    mtPopups.showInfoNotice("No undo while a Part plays", nullptr);
     return true;
 }
 

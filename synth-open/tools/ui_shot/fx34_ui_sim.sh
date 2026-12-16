@@ -121,7 +121,7 @@ expect "V2 a step with neither shows the plain title" "ltitle Pattern 1" "$(line
 out=$(run v_cols "$V; vmcols 1; wait 200; $(shot fx34-vm-columns)")
 expect "V3 (screenshot only) the V / m columns layout renders, 3 tracks" "" "$(grep -c FAIL <<<"$out" | sed 's/^0$//')"
 out=$(run v_bank "$V; fx34on 1; setfx 0 0 3 31 50; setfx 0 0 2 19 40; setfx 0 1 3 14 3; tap Fx; tap Fx; $(shot fx34-bank34); title")
-expect "V4 bank 3/4 title names the slot" "title FX4: G - Glide" "$(line "$out" title 1)"
+expect "V4 bank 3/4 title names the slot and shows its value" "title FX4: G - Glide: 40" "$(line "$out" title 1)"
 
 echo "-- H: the horizontal pattern view draws the V / m / other FX bank marks (V / m whatever the switch says, the + with the switch on)"
 HV="instr 48; setstep 0 0 48 48 0 0 0 0; setstep 0 1 50 48 0 0 0 0; setstep 0 2 52 48 18 70 0 0; setstep 1 1 55 48 0 0 0 0; setmm 0 0 30; setmm 1 1 60; tap Rec; tap Note; tap Fx; pad 24; tap Up; tap Note; tap Note"

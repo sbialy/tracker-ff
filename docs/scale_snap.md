@@ -23,7 +23,7 @@ Every track has a snap mode: Off, Nearest, Down or Up. When a track plays a note
 
 Scale snap uses the scale and the root note of the project. These are the same two settings that lay out the pads.
 
-1. Press **File** and then **F7** (the button reads Project Settings). The scale rows are on this page, the same page as Scale snap in step 3. The old rows of the Config group `Project Settings` moved here, and that Config group now holds one row that opens the page.
+1. Press **File** and then **F7** (the button reads Project Settings). The scale rows are on this page. The old rows of the Config group `Project Settings` moved here, and that Config group now holds one row that opens the page.
 2. Go to **Notes scale** and set it, for example `Major`.
 3. Go to **Root note** and set it, for example `C`.
 
@@ -31,11 +31,9 @@ With the scale on `Chromatic` every note is in the scale, so snap changes nothin
 
 ## 3. Turn it on for a track
 
-1. Stay on the Project Settings page (File, then F7).
-2. Go to the **Scale snap** row, a few rows below Notes layout. Its value column says `Off` or the number of tracks that snap, for example `2 tracks`.
-3. Press **F8** (Enter). The list shows Track 1 to Track 16.
-4. Go to the track, press **F8** and pick Off, Nearest, Down or Up with Up and Down or the encoder. Press **F8** again to set it.
-5. Press **F7** or **Left** to go back, once for the list and once more for the page.
+1. Press **Master** until the page reads Track Settings (the 4th stop of the Master key), or hold **Shift** and press **Master**. On the Tracker Mini press **Fn4**.
+2. Press **F2** (Snap) to pick the column. The grid lists Track 1 to Track 16.
+3. Go to the track with Up and Down and pick Off, Nearest, Down or Up with the encoder (Plus and Minus on the Mini). The value is set at once, there is nothing to apply. Delete puts it back to Off.
 
 Save the project. The snap modes are stored with it, in the `project.mtff` file next to the project.
 
@@ -67,7 +65,7 @@ To add it, press **Rec**, put the cursor on a step with a note, hold the FX1 but
 | Nearest | `nea` | Snaps to the nearest scale note |
 | Down | `dwn` | Snaps down |
 | Up | `up` | Snaps up |
-| Track | `trk` | Goes back to the setting of the track on the Project Settings page |
+| Track | `trk` | Goes back to the setting of the track on the Track Settings page (Snap column) |
 
 When to use each value:
 

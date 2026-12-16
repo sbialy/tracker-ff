@@ -115,6 +115,10 @@ const EngineDef* partPatch(int part, const float** values, int* count);
 // Main thread: the wave file path the live patch of `part` stores for its engine parameter `param` (OpenPatch::waveRef), into out (cap
 // bytes). Its length, or -1: no such part or patch, no path for the parameter, or the parameter was edited since the path was stored.
 int partWaveRef(int part, int param, char* out, size_t cap);
+// Main thread (plug_synth.cpp, the sample service after it read the list entry of the value): stores path for parameter param of the live patch
+// of part with its current value (OpenPatch::setWaveRef), so a save keeps the file and not only its place in this card's list. False: no such
+// part or patch, a bad path, or the patch holds kWaveRefs other references.
+bool partSetWaveRef(int part, int param, const char* path);
 // Main thread (the patch editor's value text of a wave file parameter): the path of entry `index` of the host's /Waves list (plug_files.h, sorted by
 // path, relative to /Waves) into out (cap bytes). False when there is no card or no such entry. Builds the list when this session has not (a walk
 // of the card, once: the engine's first file read does the same), later calls read SDRAM only. plug_synth.cpp, false without the plugin host.
@@ -131,6 +135,26 @@ inline bool waveFileShape(const char* name, bool isInt, float mn, float mx)
 {
     const size_t n = name ? std::strlen(name) : 0;
     return isInt && mn == 0.0f && mx == 1024.0f && n > 5 && !std::strcmp(name + n - 5, " File");
+}
+// Entries of the host's /Waves list: the list is dense (waveListName answers 0..n-1 and nothing after), so n comes from a bisection of the lookup
+// (at most 11 probes of an SDRAM list, no card access). `has(i)` is "entry i exists". 0 without a card or a wave.
+template <class Has>
+inline int waveCountBy(Has has, int cap = 1024)
+{
+    if (!has(0)) return 0;
+    int lo = 1, hi = cap;   // has(lo - 1) is true, has(hi) is treated as false
+    while (lo < hi)
+    {
+        const int mid = lo + (hi - lo) / 2;
+        if (has(mid)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+inline int waveListCount()
+{
+    char b[64];   // PLUG_FILES_PATH is 48
+    return waveCountBy([&b](int i) { return waveListName(i, b, sizeof(b)); });
 }
 // The editor's rows (parameter list, macro targets): true for the parameter that is not listed now, a wave file parameter while waveFilesAbsent.
 inline bool waveFileRowHidden(const char* displayName, bool isEnum, float minValue, float maxValue)

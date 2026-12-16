@@ -269,6 +269,28 @@ def load_su(dirs):
     return su
 
 
+def frame_key(d):
+    """Demangled name -> 'ns::fn' without the parameter list, the clone suffix and the template return type (same rule as host_stackmodel.cpp).
+    '(anonymous namespace)' is written {anon}."""
+    d = re.sub(r"\s*\[clone [^\]]*\]", "", d).replace("(anonymous namespace)", "{anon}")
+    depth = 0
+    cut = None
+    for i, c in enumerate(d):
+        if c == "<":
+            depth += 1
+        elif c == ">":
+            depth -= 1
+        elif c == "(" and depth == 0 and not d.startswith("operator", max(0, i - 8)):
+            cut = i
+            break
+    if cut is None:
+        return None
+    d = d[:cut]
+    if " " in d and "operator" not in d:
+        d = d.rsplit(" ", 1)[1]
+    return d
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("elf")
@@ -289,6 +311,7 @@ def main():
     ap.add_argument("--sites", action="store_true", help="list the indirect call sites left unresolved below the roots, with their kind")
     ap.add_argument("--map", help="link map: rule target &OBJ = address-taken functions of the caller's object file")
     ap.add_argument("--extra", action="append", default=[], help="SYM_REGEX=BYTES: add BYTES to the depth of matching leaves (plugin code)")
+    ap.add_argument("--dump-frames", help="write FILE: demangled name without parameters TAB frame bytes (max over overloads and clones), for ui_shot STACKMODEL=1, then exit")
     a = ap.parse_args()
 
     funcs = parse(a.elf)
@@ -326,6 +349,17 @@ def main():
         for n in funcs:
             if re.search(rr, dem[n]):
                 frames[n] = int(bb)
+    if a.dump_frames:
+        tab = {}
+        for n in funcs:
+            k = frame_key(dem[n])
+            if k and frames[n] > 0:
+                tab[k] = max(tab.get(k, 0), frames[n])
+        with open(a.dump_frames, "w") as fh:
+            for k in sorted(tab):
+                fh.write("%s\t%d\n" % (k, tab[k]))
+        print("frame table: %d functions -> %s" % (len(tab), a.dump_frames))
+        return
     payload_hit = {}
     for po in a.payload:
         rr, bb = po.rsplit('=', 1)

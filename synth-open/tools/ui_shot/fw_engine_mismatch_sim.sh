@@ -75,7 +75,7 @@ OV="$(git -C "$ROOT" show "$OLD_COMMIT:version.mk" 2>/dev/null | ver_of)"
 [ "$NV" != "$OV" ] || echo "     note: the old ref and the new tree both say $NV"
 TC="${TOOLCHAIN:-$ROOT/agt/12.3.rel1/bin/arm-none-eabi-}"
 EOS="${ENGINES_OS_REPO:-$ROOT/../poly-engines-os}"; FOS="${EFFECTS_OS_REPO:-$ROOT/../poly-effects-os}"; PEN="${ENGINES_REPO:-$ROOT/../poly-engines}"
-MASTER_NAMES="bbd console dirt glue lofi phaser tape tube"   # the other .plg files of a set are synth engines
+MASTER_NAMES="bbd console dirt glue lofi ott phaser tape tube"   # the other .plg files of a set are synth engines
 
 # ------------------------------------------------------------------------------------------------------------------ python helpers
 cat >"$WORK/fwm.py" <<'PY'
@@ -191,6 +191,14 @@ elif cmd == 'contract':                # contract H -> the ABI contract of a hea
         print('struct', k, hashlib.sha1(st[k].encode()).hexdigest()[:12])
     for k in sorted(en):
         print('enum', k, en[k])
+elif cmd == 'minhost':                 # minhost LEVEL DIR... -> "max N over K of M": the highest min_host of the .plg/.plgi files, how many of the M files need more than LEVEL
+    lv, mx, over, n = int(sys.argv[2]), 0, 0, 0
+    for d in sys.argv[3:]:
+        for f in sorted(os.listdir(d)):
+            if f.endswith(('.plg', '.plgi')):
+                m = hdr(os.path.join(d, f))['min_host'] if f.endswith('.plg') else 0
+                mx, over, n = max(mx, m), over + (m > lv), n + 1
+    print('max %d over %d of %d' % (mx, over, n))
 elif cmd == 'pairs':                   # pairs ROOM DIR... -> the insert pairs (slot 1, slot 2) that do not fit the shared slot of ROOM bytes, plug_index.h insertPlace
     sizes = {}
     for d in sys.argv[3:]:
@@ -312,7 +320,7 @@ SETN="$CACHE/setn"; rm -rf "$SETN"; mkdir -p "$SETN/synth" "$SETN/master"
 for f in "$PLGN"/*.plg "$PLGN"/*.plgi; do
     [ -f "$f" ] || continue
     b="$(basename "$f")"; n="${b%.*}"
-    case "$n" in dirt|bbd|tape|lofi|phaser|console|tube|glue) [ "${b##*.}" = plg ] && cp "$f" "$SETN/master/" ;; *) cp "$f" "$SETN/synth/" ;; esac
+    case "$n" in dirt|bbd|tape|lofi|phaser|console|tube|glue|ott) [ "${b##*.}" = plg ] && cp "$f" "$SETN/master/" ;; *) cp "$f" "$SETN/synth/" ;; esac
 done
 SYNN="$SETN/synth"; FXN="$SETN/master"
 
@@ -467,7 +475,7 @@ for f in "$SYNO"/*.plg "$SYNO"/*.plgi "$FXO"/*.plg; do
     cmp -s "$f" "$g" || unknown="$unknown $b"
 done
 expect "the $(( $(nfiles "$SYNO") + $(nfiles "$FXO") )) plugin files of $OV that the lock delta does not list are byte for byte the $NV files" "" "$unknown"
-DELTA_CHANGED="$(sed -n 's/^changed \(.*\)\.plg$/\1/p' "$WORK/delta.txt" | grep -v -x -E 'bbd|console|dirt|glue|lofi|phaser|tape|tube' | head -1)"   # a synth engine that has two versions: the C2 pair
+DELTA_CHANGED="$(sed -n 's/^changed \(.*\)\.plg$/\1/p' "$WORK/delta.txt" | grep -v -x -E 'bbd|console|dirt|glue|lofi|ott|phaser|tape|tube' | head -1)"   # a synth engine that has two versions: the C2 pair
 [ -s "$WORK/delta.txt" ] && note "the pair changes $(wc -l <"$WORK/delta.txt" | tr -d ' ') plugin file(s), listed above" || note "no plugin file differs between the two locks (the pair is a firmware change only)"
 for f in "$SYNO/ju6.plg" "$SYNN/chip.plg" "$SYNN/pluck.plg"; do
     python3 -I - "$f" <<'PY'
@@ -545,6 +553,8 @@ abi_minor_9:abi_minor:9:1
 abi_major_2:abi_major:2:0
 abi_major_0:abi_major:0:0
 min_host_1:min_host:1:1
+min_host_2:min_host:2:GE2
+min_host_3:min_host:3:GE3
 min_host_level:min_host:LEVEL:1
 min_host_over:min_host:LEVEL+1:0
 cpu_cm7:cpu:2:0
@@ -568,18 +578,29 @@ for hostname in new old; do
         # min_host is judged against the host level of the firmware being asked: its own level is accepted, one above is refused (ABI 1.4: 1 -> 2 on the new side)
         lvl="$OLD_LVL"; [ "$hostname" = new ] && lvl="$NEW_LVL"
         case "$val" in LEVEL) val="$lvl" ;; LEVEL+1) val=$((lvl + 1)) ;; esac
+        # min_host_2 and min_host_3 ask the host level directly: listed (1) when the firmware's own level reaches that min_host, refused (0) when it does not.
+        # With 2.1.0 (level 3) on the new side and 2.0.x or 1.4.x (level 2) on the old side, the min_host 3 file is the one that keeps an old firmware from listing an engine it cannot install
+        case "$want" in GE2) want=$([ "$lvl" -ge 2 ] && echo 1 || echo 0) ;; GE3) want=$([ "$lvl" -ge 3 ] && echo 1 || echo 0) ;; esac
         got="$(gate "$host" "${hostname}_$name" "$SYNO/ju6.plg" "$field" "$val" "$want")"
         got_all="$got_all $name=$got"
         [ "$got" = "$want" ] || { bad=$((bad+1)); note "$hostname host: $name ($field=$val) expected listed=$want got $got"; }
     done
-    expect "$hostname firmware: a $OV plugin file is accepted, any header outside the rules is refused (21 header variants, min_host judged against that firmware's own host level)" "0" "$bad"
+    expect "$hostname firmware: a $OV plugin file is accepted, any header outside the rules is refused (23 header variants, min_host 1, 2, 3, level and level+1 judged against that firmware's own host level)" "0" "$bad"
     [ "$hostname" = new ] && GATE_NEW="$got_all" || GATE_OLD="$got_all"
 done
 # every variant but min_host (which each firmware answers by its own host level, checked above) is answered the same by both. With equal host levels min_host is too.
-strip_mh() { printf '%s\n' "$1" | tr ' ' '\n' | grep -vE '^min_host_(level|over)=' | tr '\n' ' '; }
+strip_mh() { printf '%s\n' "$1" | tr ' ' '\n' | grep -vE '^min_host_(2|3|level|over)=' | tr '\n' ' '; }
 if [ "$OLD_LVL" = "$NEW_LVL" ]; then expect "both firmwares answer every header variant the same" "$GATE_OLD" "$GATE_NEW"
 else expect "both firmwares answer every header variant the same (min_host aside: host level $OLD_LVL on the old side, $NEW_LVL on the new one, each checked above)" "$(strip_mh "$GATE_OLD")" "$(strip_mh "$GATE_NEW")"; fi
 note "abi_minor (0 and 9), plugin version and the CRC are not checked by the scan (the CRC is checked at install: the insert test below, device for engines)"
+# The host level, both directions (hostlvl3-210). 2.1.0 is level 3 so an engine that needs the 2.1.0 host (stage over 33,792 B, PLUG_EXT_NOTE) can say min_host 3:
+# the new host lists it, a level 2 host (1.4.x, 2.0.x) refuses it at the scan. The rows min_host_2 and min_host_3 above prove it on each firmware with a real header.
+# Here the other half: every shipped file of the new set needs at most the level of the new host, and the new host lists all of them (no shipped engine is refused by the raise).
+expect "the new host level is not lower than the highest min_host of the $NV plugin set (a shipped file is never refused by its own firmware)" "ok" "$(py minhost "$NEW_LVL" "$SYNN" "$FXN" | awk -v l="$NEW_LVL" '{print ($2+0 <= l+0) ? "ok" : "max " $2 " over level " l}')"
+note "the $NV set: $(py minhost "$OLD_LVL" "$SYNN" "$FXN") (counted against the old host level $OLD_LVL), new host level $NEW_LVL"
+sd="$WORK/a3_all"; card "$sd" "$SYNN" "$FXN"; prime "$HNEW" "$sd"
+runh "$HNEW" "$sd" "wait 200"
+expect "new firmware, the whole $NV set: every engine file is listed, every insert file is listed, none rejected" "$(nfiles "$SYNN") $(nfiles "$SYNN") listed $(nfiles "$FXN"), rejected 0" "$(syn_files "$sd") $(syn_listed "$sd") $(scan_line "$sd")"
 
 echo "### scenario A4: the $OV master inserts on $NV (Tape and Lo-Fi in the slots, a corrupt Tape, Glue missing)"
 if [ "$TWINS" = 1 ]; then
@@ -634,7 +655,8 @@ NNEW="$(nfiles "$SYNN")"
 sd="$WORK/b1"; card "$sd" "$SYNN" "$FXN"; prime "$HOLD" "$sd"
 runh "$HOLD" "$sd" "$SYNTH; poke picker"
 DUP=$((1 - OLD_CHIP_PLG))      # the old firmware has CHIP built in: chip.plg is a duplicate of its number 6 and is refused (1), else it is the engine (0)
-expect "no crash, the old firmware lists every file of the $NV set it can" "$NNEW $((NNEW - DUP))" "$(syn_files "$sd") $(syn_listed "$sd")"
+MH_OVER="$(py minhost "$OLD_LVL" "$SYNN" | sed 's/.* over \([0-9]*\) of .*/\1/')"   # files of the new set that need a higher host level than the old firmware has: refused at its scan
+expect "no crash, the old firmware lists every file of the $NV set it can" "$NNEW $((NNEW - DUP - MH_OVER))" "$(syn_files "$sd") $(syn_listed "$sd")"
 if [ "$DUP" = 1 ]; then
     case "$(syn_engine "$sd" chip.plg)" in "chip.plg CHIP stored 6 not listed err 6") pass "chip.plg is refused as a duplicate of the built-in number 6 (err 6, not listed)" ;; *) fail "chip.plg on $OV" "$(syn_engine "$sd" chip.plg)" ;; esac
     expect "CHIP is in the Model list exactly once (the built-in one)" "1" "$(list_of 1 | tr ',' '\n' | grep -c '^CHIP$')"
@@ -642,7 +664,7 @@ else
     case "$(syn_engine "$sd" chip.plg)" in "chip.plg CHIP stored 6 "*" err 0"*) pass "chip.plg is the CHIP engine of $OV (err 0, listed)" ;; *) fail "chip.plg on $OV" "$(syn_engine "$sd" chip.plg)" ;; esac
     expect "CHIP is in the Model list exactly once (chip.plg)" "1" "$(list_of 1 | tr ',' '\n' | grep -c '^CHIP$')"
 fi
-expect "the other engines of $NV are listed, PLK and PHZ included" "$((5 + NNEW))" "$(list_of 1 | tr ',' '\n' | wc -l | tr -d ' ')"
+expect "the other engines of $NV are listed, PLK and PHZ included (less the $MH_OVER file(s) whose min_host the old host level does not reach)" "$((5 + NNEW - MH_OVER))" "$(list_of 1 | tr ',' '\n' | wc -l | tr -d ' ')"
 expect "the $NV inserts, Glue included, pass the old scan" "listed $(nfiles "$FXN"), rejected 0" "$(scan_line "$sd")"
 expect "no engine line has another error than the CHIP duplicate" "$DUP" "$(grep ' stored ' "$sd/Plugins/synth.txt" | grep -vc ' err 0')"
 note "synth.txt is the only place that says chip.plg was ignored, nothing on the screen"
@@ -681,8 +703,8 @@ t = re.sub(r"#ifdef FEATURE_PLUG_HOST\n(?:#include \"plug_host\.h\"\n|[ \t]*plug
 # the same hook as an ff_hooks.h call (the project store, 1.4.1 arch): the include and the one-statement line
 t = re.sub(r"#include \"ff_hooks\.h\"\n|[ \t]*ffHookProjectStamp\([^;\n]*\);[^\n]*\n", "", t)
 t = t.replace("[[maybe_unused]] ", "")
-# The FW_LTO=ui stack fix (6c19d61f): noinline on the two functions with a 500 B or larger frame, plus its comment. Codegen only, taken out as exact literals.
-t = t.replace("// noinline on the functions with a 500 B or larger frame: with FW_LTO=ui the optimiser inlined them into callers that then kept the frame\n"
+# The UI only LTO stack fix (6c19d61f): noinline on the two functions with a 500 B or larger frame, plus its comment. Codegen only, taken out as exact literals.
+t = t.replace("// noinline on the functions with a 500 B or larger frame: with UI only LTO the optimiser inlined them into callers that then kept the frame\n"
               "// while they called the next big one (ProjectSave::saveProjectInit 296 B -> 568 B, main loop +312 B at the stack-margin gate)\n", "")
 t = t.replace("__attribute__((noinline)) ", "")
 # The upstream bounds fixes that the ambv merge (2a2a32d0) brought in: 5e30ec63 (stop creating the project folder when mkdir fails) and e9e57dba
@@ -728,6 +750,55 @@ FIXES = [
 ]
 for post, pre in FIXES:
     t = t.replace(post, pre)
+# The engine switch of 2.1 (3e59c67d, d0716603): on the IMX images the save path writes the stock engine number of a part that plays one of our
+# open engines (project.mtff eng.ours says which), so an older firmware opens the file with its built-in engine. It is a write-side mapping, IMX only,
+# and the load path is untouched, so it is taken out as exact literals (the include and the one #ifdef block). Any other change still differs.
+ENGINESET = [
+    "#include \"synth_engineset.h\"\n",
+    "#ifdef PLATFORM_IMX\n"
+    "    // Engine switch (synth_engineset.h): the file carries the stock engine number of a part that plays one of our open engines, project.mtff\n"
+    "    // (eng.ours) says which. The original and older firmware open the project with the engines they have built in, which are these\n"
+    "    for (int part = 0; part < kSynthInstrumentsCount; part++)\n"
+    "    {\n"
+    "        SynthPartSettings& ps = pFile->projectDataAndHeader.project.values.synthPart[part];\n"
+    "        ps.synthType = engineset::toStock(ps.synthType);\n"
+    "    }\n"
+    "#endif\n",
+]
+for lit in ENGINESET:
+    t = t.replace(lit, "")
+# The 2.1 save and read side changes of the review rounds, each mapped back as an exact literal to the stock text (nothing else in these functions is accepted):
+# project.mt is written through project.mt.tmp and a rename (fileReplace.h, 268bc952: a power cut or a card error no longer leaves the Workspace without its project),
+# the recent list is cleared before a read (R2-26, a short or missing file leaves empty entries) and a project.mt that is missing is first recovered from its .tmp
+# (filereplace::recoverOn in place of exists()). None of them looks at a firmware stamp or refuses a file of another firmware.
+# The load side guard of ad0dbb80a (dfe14ac57, CE 1.1): a tempo outside (0, 1000] becomes the default and pattern 0 becomes pattern 1 before the values are
+# copied. It repairs a damaged file, it does not look at a firmware stamp and a file the firmware wrote passes unchanged, so it is mapped back as one exact literal.
+t = t.replace("    // The audio interrupt runs the sequencer on these values from the moment they are\n"
+              "    // copied, before loadProjectValues() checks the project, and a tempo that is not a\n"
+              "    // positive number keeps it in its tick loop for ever. Patterns are numbered from 1;\n"
+              "    // pattern 0 becomes index 255 of the 255-entry pattern bitmasks.\n"
+              "    strMtValues& fileValues = pFile->projectDataAndHeader.project.values;\n"
+              "    if (!(fileValues.globalTempo > 0.0f && fileValues.globalTempo <= 1000.0f))\n"
+              "    {\n"
+              "        fileValues.globalTempo = DEFAULT_TEMPO;\n"
+              "    }\n"
+              "    if (fileValues.actualPattern < PATTERN_INDEX_MIN)\n"
+              "    {\n"
+              "        fileValues.actualPattern = PATTERN_INDEX_MIN;\n"
+              "    }\n\n", "")
+t = t.replace('#include "fileReplace.h"\n', "")
+t = t.replace("        // through <file>.tmp and a rename (fileReplace.h, as the pattern files): stock removed project.mt and wrote it again, so a power cut\n"
+              "        // or a card error in the write left the Workspace without its project\n"
+              "        const char* const tmp = filereplace::tmpOf(cProjectFileNameInWorkspace);\n"
+              "        uint8_t saveStatus = tmp ? fileTransfer.saveMemoryToFile((uint8_t*)&fileManagerProjectBuffer, tmp, sizeof(strProjectFile))\n"
+              "                                 : uint8_t(fileTransferError);\n",
+              "        uint8_t saveStatus = fileTransfer.saveMemoryToFile(\n"
+              "          (uint8_t*)&fileManagerProjectBuffer, cProjectFileNameInWorkspace, sizeof(strProjectFile));\n")
+t = t.replace("        if (saveStatus == fileTransferEnd && filereplace::commitOn(fileSystem, tmp, cProjectFileNameInWorkspace))", "        if (saveStatus == fileTransferEnd)")
+t = t.replace("    // R2-26: the list is __NOINIT SDRAM. Nothing of a previous read or a cold boot is kept: a card without the file, or a short file,\n"
+              "    // leaves empty entries (an add after it writes no garbage to the card)\n"
+              "    memset(&externalRamRecentProjectsList, 0, sizeof(externalRamRecentProjectsList));\n", "")
+t = t.replace("    if (!filereplace::recoverOn(fileSystem, projectFilePath))", "    if (!fileSystem->exists(projectFilePath))")
 sys.stdout.write(t)
 PY
 }
@@ -820,7 +891,13 @@ grep -q '^6 CHIP' "$sd/Plugins/names.txt" && pass "$NV remembers CHIP as number 
 runh "$HNEW" "$sd" "$SYNTH; poke picker"; LIST_B4_NEW="$(list_of 1)"      # the order file applied by the new firmware (CHIP first, JU6 hidden)
 runh "$HOLD" "$sd" "$SYNTH; poke picker"
 if [ "$OLD_ORDER" = 1 ]; then
-    expect "$OV reads synth-order.txt like $NV: the same Model list on the same card" "$LIST_B4_NEW" "$(list_of 1)"
+    # an engine whose header asks for a higher host level than the old firmware has (ALCO 1.2, min_host 3) is refused at the old scan, so it is missing
+    # from the old list: the old list is the new list without exactly MH_OVER entries, same order for the rest
+    expect "$OV reads synth-order.txt like $NV: the same Model list on the same card (less the $MH_OVER engine(s) it refuses at the scan)" "ok" "$(python3 -I -c '
+import sys
+new, old, k = sys.argv[1].split(","), sys.argv[2].split(","), int(sys.argv[3])
+it = iter(new)
+print("ok" if len(new) - len(old) == k and all(x in it for x in old) else "new " + sys.argv[1] + " old " + sys.argv[2])' "$LIST_B4_NEW" "$(list_of 1)" "$MH_OVER")"
 else
     expect "$OV shows the default engine list: synth-order.txt is not read (JU6 not hidden, CHIP not first)" "ACD,FAT,VAP,WTFM,PERC,CHIP,JU6" "$(list_of 1 | cut -d, -f1-7)"
 fi

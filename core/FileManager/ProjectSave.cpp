@@ -2,6 +2,7 @@
 #include "parts.h"
 #endif
 #include "ProjectSave.h"
+#include "fileReplace.h"
 #include "fx34_io.h"
 #include "mtFollowChord.h"
 #include "ff_hooks.h"
@@ -156,7 +157,11 @@ void ProjectSave::saveProjectInit()
     }
     else if (isIncrementalSave)
     {
-        listProjectExistingInstruments();
+        if (!listProjectExistingInstruments())
+        {
+            operationError(); // Astra 02: no inventory of the folder, so no slot may be removed or rewritten as a header only file
+            return;
+        }
     }
     else
     {
@@ -191,10 +196,13 @@ void ProjectSave::copyProject()
              newFileManager.getCurrentProjectPath(),
              newFileManager.getCurrentProjectName());
 
-    uint8_t loadStatus = fileTransfer.copyFile(cProjectFileNameInWorkspace, destProjectFilePath);
+    // the project's own project.mt through <file>.tmp and a rename (fileReplace.h): a failed copy keeps the one the folder had
+    const char* const tmp = filereplace::tmpOf(destProjectFilePath);
+    uint8_t loadStatus = tmp ? fileTransfer.copyFile(cProjectFileNameInWorkspace, tmp) : uint8_t(fileTransferError);
 
-    if (loadStatus != fileTransferEnd)
+    if (loadStatus != fileTransferEnd || !filereplace::commitOn(fileSystem, tmp, destProjectFilePath))
     {
+        if (tmp) fileSystem->remove(tmp);
         operationError();
     }
 }
@@ -241,7 +249,8 @@ __attribute__((noinline)) bool ProjectSave::copyPaterns(int& idx)
     }
     else if (loadStatus >= fileTransferError)
     {
-        return true;
+        operationError(); // a pattern the card did not copy: the save fails and says so (R2-11)
+        return false;
     }
 
     return false;
@@ -249,8 +258,8 @@ __attribute__((noinline)) bool ProjectSave::copyPaterns(int& idx)
 
 __attribute__((noinline)) bool ProjectSave::copyInstruments(int idx, uint8_t& copyState)
 {
-    static char srcInstrFilePath[PATCH_SIZE];
-    static char destInstrFilePath[PATCH_SIZE];
+    FF_SDRAM_NOINIT static char srcInstrFilePath[PATCH_SIZE];   // written by snprintf before each use
+    FF_SDRAM_NOINIT static char destInstrFilePath[PATCH_SIZE];   // written by snprintf before each use
 
     if (copyState == 0)
     {
@@ -297,6 +306,10 @@ __attribute__((noinline)) bool ProjectSave::copyInstruments(int idx, uint8_t& co
 
         if (mtProject.instrument[idx].isActive == 0)
         {
+            if (newFileManager.isInstrumentNoSpace(idx))
+            {
+                return true; // Astra 01: not loaded for lack of sample memory, not deleted: the project keeps its file
+            }
             if (existingInstrFilePath[0] != 0 && fileSystem->exists(existingInstrFilePath))
             {
                 fileSystem->remove(existingInstrFilePath);
@@ -340,6 +353,11 @@ __attribute__((noinline)) bool ProjectSave::copyInstruments(int idx, uint8_t& co
                                                                       (uint8_t*)&existingHeader,
                                                                       sizeof(strInstrumentFile),
                                                                       fileWholeOnce);
+                if (hdrLoadStatus != fileTransferEnd)
+                {
+                    operationError(); // Astra 02: an unread header is no proof the file can go, it may hold the only PCM
+                    return false;
+                }
                 if (hdrLoadStatus == fileTransferEnd &&
                     existingHeader.instrumentDataAndHeader.instrHeader.id_file[0] == 'T' &&
                     existingHeader.instrumentDataAndHeader.instrHeader.id_file[1] == 'I' &&
@@ -400,6 +418,13 @@ __attribute__((noinline)) bool ProjectSave::copyInstruments(int idx, uint8_t& co
             }
             else
             {
+                const char* streamPath = mtProject.sampleMemory[idx].isStreamed ? voiceStreamManager.getInstrumentStreamPath(idx) : nullptr;
+                if (streamPath && (strcmp(streamPath, destInstrFilePath) == 0 ||
+                                   (existingInstrFilePath[0] != 0 && strcmp(streamPath, existingInstrFilePath) == 0)))
+                {
+                    operationError(); // Astra 02: the file the sample streams from is never removed for a header only copy
+                    return false;
+                }
                 if (existingInstrFilePath[0] != 0 && fileSystem->exists(existingInstrFilePath))
                 {
                     fileSystem->remove(existingInstrFilePath);
@@ -469,6 +494,7 @@ __attribute__((noinline)) bool ProjectSave::copyInstruments(int idx, uint8_t& co
             {
                 auto [srcOpen, srcHandle] =
                   fileSystem->openFile(streamSrcPath, FileSystem::FileOpenMode::kRead);
+                bool copied = false; // R2-11: a sample the card did not copy fails the save, the stream stays on its source
                 if (srcOpen)
                 {
                     auto [dstOpen, dstHandle] =
@@ -505,16 +531,21 @@ __attribute__((noinline)) bool ProjectSave::copyInstruments(int idx, uint8_t& co
                             }
                             remaining -= static_cast<uint32_t>(bytesRead);
                         }
+                        copied = remaining == 0;
                         fileSystem->closeFile(dstHandle);
                     }
                     fileSystem->closeFile(srcHandle);
-
-                    voiceStreamManager.setupInstrumentStream(idx,
-                                                             destInstrFilePath,
-                                                             sizeof(strInstrumentFile),
-                                                             mtProject.instrument[idx].sample.length,
-                                                             newFileManager.isInstrumentStereo(idx));
                 }
+                if (!copied)
+                {
+                    operationError();
+                    return false;
+                }
+                voiceStreamManager.setupInstrumentStream(idx,
+                                                         destInstrFilePath,
+                                                         sizeof(strInstrumentFile),
+                                                         mtProject.instrument[idx].sample.length,
+                                                         newFileManager.isInstrumentStereo(idx));
             }
             instrumentsSizeCopied += dataSizeBytes;
             return true;
@@ -577,7 +608,12 @@ void ProjectSave::saveProjectFinish()
         return;
     }
 #else
-    newFileManager.getSynth()->copyWorkspacePatches(cWorkspacePath, destFilePath);
+    if (!newFileManager.getSynth()->copyWorkspacePatches(cWorkspacePath, destFilePath))
+    {
+        mtProject.values.projectNotSavedFlag |= 1; // finding 9: a patch the card did not take fails the Tracker+ and Mini save as well
+        operationError();
+        return;
+    }
 #endif
 #endif
 
@@ -668,7 +704,7 @@ bool ProjectSave::saveProject(char* projectPathToSave, char* projectNameToSave)
 
 //=================================================================================================
 //=================================================================================================
-__attribute__((noinline)) void ProjectSave::listProjectExistingInstruments()
+__attribute__((noinline)) bool ProjectSave::listProjectExistingInstruments()
 {
     clearExistingInstrumentList();
 
@@ -696,7 +732,9 @@ __attribute__((noinline)) void ProjectSave::listProjectExistingInstruments()
     if (instrumentsFound == FileSystem::kListError)
     {
         clearExistingInstrumentList();
+        return false;
     }
+    return true;
 }
 
 void ProjectSave::clearExistingInstrumentList()

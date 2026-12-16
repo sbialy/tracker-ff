@@ -6,7 +6,7 @@
 #   none     no /Waves: the A File row is not listed at all (a1-no-waves)
 #   zero     the flat curated set, A File 0: the word Sine (a2-zero-sine)
 #   named    A File 37: the AKWF name, never a number (a3-named)
-#   past     A File 1024, past the 143 files: Missing (a4-past-list)
+#   past     A File turned 2000 steps up: the encoder stops at the last of the 143 files, never Missing (a4-past-list, the clamp of SynthPatchEditor.cpp)
 #   missing  a patch whose stored path (field 101) is not on the card: "? name" (a5-stored-missing)
 #   flatpath a patch that stores a subfolder path, on the flat card: the stored name, no mark (a6-stored-flat)
 # Variables: PLG_DIR (folder with the .plg and .plgi, default build/tests/modules), UNICORN_DIR and BRIDGE_AXF (bridge_env.sh).

@@ -59,6 +59,12 @@ SECTIONS
         *libPolyDSP.a:*.o(.text.*C1E* .text.*C2E* .text.*D0E* .text.*D1E* .text.*D2E*)
         *libPolySynth.a:*PatchImpl_perf*.o(.text.*C1E* .text.*C2E* .text.*D0E* .text.*D1E* .text.*D2E* .text.*subscribe* .text.*unsubscribe*)
         *libPolySynth.a:*InstrumentImpl*.o(.text.*C1E* .text.*C2E* .text.*D0E* .text.*D1E* .text.*D2E* .text.*connect* .text.*disconnect*)
+        /* SRAM_ITC room: cold synth paths, never per block. Instrument setup, patch assign, voice count change and the listener
+           vector growth allocate, the discrete setters (filter type with its variant visitors, drum model, sub mode, LFO tempo sync)
+           run once per parameter change. */
+        *libPolySynth.a:*InstrumentImpl*.o(.text.*InstrumentImpl14recreateVoicesEi .text.*InstrumentImpl13setVoiceCountEi .text.*InstrumentImpl6createE* .text.*InstrumentImpl5setupE* .text.*InstrumentImpl11assignPatchE* .text.*InstrumentImpl20updateAllPatchParamsE*)
+        *libPolySynth.a:*.o(.text.*ParamChangeListener*17_M_realloc_insert* .text.*ParamChangeListener*8_M_erase*)
+        *libPolyDSP.a:*.o(.text.*13setFilterType* .text.*8setModelENS0_5ModelE .text.*10setSubModeENS0_7SubModeE .text._ZN7polydsp3LFO12setTempoSyncEb)
         __audio_flash_functions_end = .;
 		*(EXCLUDE_FILE (*.o ) .text*)
        *(.rodata .rodata.* .constdata .constdata.*)
@@ -116,6 +122,8 @@ SECTIONS
         *libPolySynth.a:*PatchImpl_perf*.o(.text*)
         *libPolySynth.a:*InstrumentImpl*.o(.text*)
         *lib_a-memcpy-stub.o(.text*)
+        /* source/fastmem.S (upstream CE 1.1 7482cc8c): word and burst memcpy, memmove, memset, memcmp, they override newlib nano */
+        *(.fastmem_ram_functions)
         . = ALIGN(4) ;
         PROVIDE(__end_data_RAM2 = .) ;
         PROVIDE(__end_data_SRAM_ITC = .) ;
@@ -164,6 +172,15 @@ SECTIONS
         KEEP(*(.bss.$RESERVED*))
        . = ALIGN(4) ;
         _end_uninit_RESERVED = .;
+    } > SRAM_DTC AT> SRAM_DTC
+
+    /* The EHCI queue head array (usb_device_ehci.c qh_buffer) needs a 2048 B aligned address. In .bss it pinned the whole .bss to a
+       0x800 boundary, so 16 B of .data past one cost 2,048 B of DTC (the Mini cliff). It sits first in the DTC instead, where the
+       alignment is free, and .data and .bss follow with 4 B alignment. Zeroed in USB_DeviceEhciInit, not by the .bss table. */
+    .qhbuf (NOLOAD) : ALIGN(2048)
+    {
+        *(.bss.qh_buffer)
+        . = ALIGN(4) ;
     } > SRAM_DTC AT> SRAM_DTC
 
     /* Main DATA section (SRAM_DTC) */

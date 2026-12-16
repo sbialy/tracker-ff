@@ -18,6 +18,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 BIN="${UI_SHOT_BIN:-$ROOT/build/ui-shot/ui_shot}"
 [ -x "$BIN" ] || { echo "screens_play_sim.sh: no ui_shot at $BIN" >&2; echo "RESULT: RED (no binary)"; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/screens-play.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}"

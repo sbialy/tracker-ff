@@ -47,6 +47,7 @@ enum mtInstrumentEditorMode
 #if GUI_SYNTH_AUTO
     mtInstEditModeSynthAutomation,
 #endif
+    mtInstEditModeMods, // G11 Modulators page (ModsPage.cpp): the 4 free slots and the tracking amounts, sample instruments only
 #if GUI_TABLES
     mtInstEditModeTable, // the last page of sample instruments and synth parts
 #endif
@@ -283,6 +284,7 @@ class cInstrumentEditor : public ModuleBase
     void showParamsReverbSend();
     void showParamsOverdrive();
     void showParamsRepitch();
+    void showParamsDrive();
     void showParamsBitDepth();
 
     static void changeParamsVolume(int16_t value);
@@ -296,6 +298,7 @@ class cInstrumentEditor : public ModuleBase
     static void changeParamsReverbSend(int16_t value);
     static void changeParamsOverdrive(int16_t value);
     static void changeParamsRepitch(int16_t value);
+    static void changeParamsDrive(int16_t value);
     static void changeParamsBitDepth(int16_t value);
 
     void setDefaultVolume();
@@ -309,6 +312,7 @@ class cInstrumentEditor : public ModuleBase
     void setDefaultReverbSend();
     void setDefaultOverdrive();
     void setDefaultRepitch();
+    void setDefaultDrive();
     void setDefaultBitDepth();
 
     //----------------------------------
@@ -406,6 +410,7 @@ class cInstrumentEditor : public ModuleBase
     void showSendScreenFrame();
 
     bool isEffectsWindow;
+    static constexpr uint8_t kSendPlaceDrive = 5;   // the effects page places: 0 Overdrive, 1 Bit depth, 2 Reverb, 3 Delay, 4 Repitch, 5 Drive
     uint8_t selectedPlaceSends;
 
     float calcInstrumentVolumeDecybelValue(uint8_t val);
@@ -582,7 +587,7 @@ class cInstrumentEditor : public ModuleBase
     void setSynthPatchSaveAsKeyboardFunctions();
     void setSynthMacroNameKeyboardFunctions();
 
-    void showSynthPatchEditorScreen();
+    bool showSynthPatchEditorScreen(); // false: no memory for the lists, the Synth page is shown instead (its keys are set)
     void showSaveAsKeyboard();
 
     void changeSynthPatchEditorValue(int value, ValueChangeSource source = kArrowButton);
@@ -609,6 +614,11 @@ class cInstrumentEditor : public ModuleBase
 #endif
 
   public:
+    // Modulators page (ModsPage.cpp, G11): the third page of a sample instrument
+    void showModsPage();
+    void setModsPageFunct();
+    void leaveModsLayout(); // start() calls it: the lists and labels go back to the layout the other pages expect
+    void hidePageControls(); // the Table and Modulators pages: hide the other pages' controls, the 8 labels on their places
 #if GUI_TABLES
     hControl tableGridControl = -1;
     void showTablePage();
@@ -617,6 +627,7 @@ class cInstrumentEditor : public ModuleBase
 #endif
 };
 
+void instrEditPadPlay(uint8_t pad, uint8_t state, int16_t); // ModsPage.cpp: the pads play the sample instrument (Modulators and Table pages)
 extern cInstrumentEditor instrumentEditor;
 
 #endif /* INTERFACE_INSTRUMENTEDITOR_H_ */

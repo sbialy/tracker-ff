@@ -1,0 +1,306 @@
+# extras ABI lock: written by synth-open/tools/ext_abi_check.py --update, checked by the release gate. Do not edit by hand.
+abi 3.1
+rel_table_version 2
+region_bytes 81920
+tenant EXT_SUB_ALIGN 1024
+tenant EXT_SUB_MODIT 0
+tenant EXT_SUB_THEME 1
+tenant EXT_SUB_SELFTEST 2
+tenant EXT_SUB_TAKEFILE 3
+tenant EXT_SUB_TEXTS 4
+tenant EXT_SUB_CAPTURE 5
+tenant EXT_SUB_COUNT 6
+hook struct_size uint32_t
+hook void (*update)(void)
+hook void (*usbSof)(void)
+hook void (*usbLineCoding)(uint32_t baud)
+hook int (*spinExpired)(uint32_t site)
+hook void (*coprocReset)(void)
+hook void (*log)(const char* msg)
+hook void (*logv)(const char* format, va_list args)
+hook uint32_t (*modit)(uint32_t op)
+hook uint32_t (*capture)(uint32_t op)
+hook uint32_t (*theme)(const char* json, uint32_t len, void* theme)
+hook uint32_t (*selftest)(uint32_t op, void* arg)
+hook const void* (*texts)(uint32_t id, uint32_t* bytes)
+svc _Z10chordMatchPKhhh
+svc _Z11API_DISPLAYv
+svc _Z12API_CMD_SWAPv
+svc _Z12API_CMD_TEXTssstPKc
+svc _Z12API_VERTEX2Fss
+svc _Z13isSampleTracki
+svc _Z13sendNoteOnRawhhh
+svc _Z14API_POINT_SIZEt
+svc _Z14getActualTrackv
+svc _Z15API_CLEAR_COLORm
+svc _Z15API_CMD_DLSTARTv
+svc _Z16API_CMD_GRADIENTssmssm
+svc _Z17API_VERTEX_FORMATh
+svc _Z18isSampleInstrumenti
+svc _Z20enableAudioInterruptv
+svc _Z21disableAudioInterruptv
+svc _Z21setHandleNoteOnActionPFvhhhE
+svc _Z7API_ENDv
+svc _Z9API_BEGINh
+svc _Z9API_CLEARhhh
+svc _Z9API_COLORm
+svc _Z9_debuglogPKc
+svc _Z9resetMidiv
+svc _ZN11audioEngine11getSdPlayerEv
+svc _ZN11audioEngine14stopTestSignalEv
+svc _ZN11audioEngine15startTestSignalEff
+svc _ZN11audioEngine19disableLineInImpactEv
+svc _ZN11audioEngine19setHeadphonesVolumeEh
+svc _ZN12cFileManager11impFileDataE
+svc _ZN12cFileManager12stopAutosaveEv
+svc _ZN12cFileManager14saveInstrumentEh
+svc _ZN12cFileManager15stopAudioEngineEv
+svc _ZN12cFileManager16startAudioEngineEv
+svc _ZN12cFileManager19checkLoopParametersEP13strInstrument
+svc _ZN12cFileManager20updatePatternBitmaskEhPN9Sequencer10strPatternE
+svc _ZN12cFileManager22stopOperationWithErrorEh
+svc _ZN12cFileManager23loadWorkspacePatternNowEh
+svc _ZN12cFileManager23moveToNextOperationStepEv
+svc _ZN12cFileManager23moveToPrevOperationStepEv
+svc _ZN12cFileManager23setProjectStructChangedEv
+svc _ZN12cFileManager24storePatternUndoRevisionEv
+svc _ZN12cFileManager26setDefaultActiveInstrumentEP13strInstrument
+svc _ZN12cFileManager29setActualPatternStructChangedEv
+svc _ZN12playerEngine23noteOnWithoutInstrumentESt6vectorIPsSaIS1_EEmhha
+svc _ZN12playerEngine7noteOffEa
+svc _ZN13cFileTransfer16loadFileToMemoryEPKcPhmmh
+svc _ZN13cFileTransfer16saveMemoryToFileEPhPKcm
+svc _ZN13elapsedMillis10startValueE
+svc _ZN13elapsedMillis20uninitializedObjectsE
+svc _ZN13elapsedMillis5timerE
+svc _ZN14AudioPlaySdWav4playEPKctt
+svc _ZN14AudioPlaySdWav4stopEv
+svc _ZN14InputProcessor12setButtonObjEhPFvhhE
+svc _ZN14InputProcessor13setPadsGlobalEPFvhhsE
+svc _ZN14InputProcessor17setPowerButtonObjEPFvhE
+svc _ZN14InputProcessor9setPotObjEhPFvsEb
+svc _ZN14utilMathRandom6randomEll
+svc _ZN15InterfacePopups4showEhPKcS1_h
+svc _ZN15InterfacePopups4showEhPKch
+svc _ZN16cMtPadsBacklight13setFrontLayerEhhh
+svc _ZN16cMtPadsBacklight15clearGlobalPadsEhhh
+svc _ZN18VoiceStreamManager28readInstrumentFramesBlockingEiimmPs
+svc _ZN7mtSleep8resetMCUEv
+svc _ZN8Recorder4stopEv
+svc _ZN8Recorder6recordEv
+svc _ZN8Recorder9setConfigENS_6ConfigE
+svc _ZN8cDisplay5clearEv
+svc _ZN8capspill10onsetsOverEmthh
+svc _ZN8capspill12freePatternsEhPh
+svc _ZN8capspill4growEii
+svc _ZN8capspill4landEhPKh
+svc _ZN8capspill4saveEhPN9Sequencer10strPatternE
+svc _ZN8capspill4scanEmthPhS0_PbPt
+svc _ZN8capspill6copyOfEPKN9Sequencer10strPatternEi
+svc _ZN8capspill8announceEtht
+svc _ZN8capspill9otherOpenEh
+svc _ZN8capspill9otherSaveEhPN9Sequencer10strPatternE
+svc _ZN9Sequencer11recVelocityEv
+svc _ZN9Sequencer12clearPatternEPNS_10strPatternE
+svc _ZN9Sequencer12getFxDefaultEh
+svc _ZN9Sequencer14recMicrotimingEv
+svc _ZN9Sequencer15getStepPeriodMsEv
+svc _ZN9Sequencer16velocityToVolumeEa
+svc _ZN9Sequencer17getInstrumentVeloEh
+svc _ZN9Sequencer19getSingleArmedTrackEv
+svc _ZN9Sequencer20switchRamPatternsNowEv
+svc _ZN9Sequencer24copyCurrentPatternToBuffEPh
+svc _ZN9Sequencer31changeInstrumentInSpecificOrderEasb
+svc _ZN9Sequencer4stopEv
+svc _ZN9Sequencer5isRecEv
+svc _ZN9Sequencer8getFxMaxEhb
+svc _ZN9Sequencer8getFxMinEhb
+svc _ZN9Sequencer9chordSlotERNS_10strPattern8strTrack7strStepEa
+svc _ZSt17__throw_bad_allocv
+svc _ZSt20__throw_length_errorPKc
+svc _ZSt28__throw_bad_array_new_lengthv
+svc _ZdlPvj
+svc _Znwj
+svc __aeabi_f2d
+svc captureRing
+svc captureScratch
+svc captureSeq
+svc display
+svc engine
+svc externalRamDelayBuff
+svc externalRamEffectsBuff
+svc externalRamSampleMemory
+svc fileManagerPatternBuffer
+svc fileTransfer
+svc instrumentPlayer
+svc log2f
+svc lowPower
+svc memcpy
+svc memmove
+svc memset
+svc mtConfig
+svc mtInterface
+svc mtPopups
+svc mtProject
+svc newFileManager
+svc padsBacklight
+svc recorder
+svc sequencer
+svc sprintf
+svc strcasecmp
+svc strcpy
+svc strlen
+svc strstr
+svc themeDefault
+svc tolower
+svc voiceStreamManager
+svc wavfile
+layout Sequencer 3336
+layout strMtProject 21676
+layout strProjectDataAndHeader 2320
+layout strInstrumentDataAndHeader 388
+layout strSampleBankSlot 52
+layout strGlobalValues 150
+layout strChangesFlags 354
+layout strCurrentSeqModValues 60
+layout strImportFileDataCommon 510
+layout strImportModFile 20
+layout strModFileData 30
+layout strModSong 134
+layout Theme 1124
+layout cFileTransfer 112
+layout cMtPadsBacklight 156
+layout InterfacePopups 264
+field Sequencer noteSerial 44
+field Sequencer nnaParkCount 174
+field Sequencer seqClockUs 324
+field Sequencer currentPattern 360
+field Sequencer bufferPattern 364
+field Sequencer player 368
+field Sequencer externalTempo 3136
+field Sequencer trackGroove 3281
+field Sequencer recKeepStep 3297
+field strMtProject instrument 0
+field strMtProject song 17858
+field strMtProject values 18116
+field strMtProject sampleMemory 19908
+field strMtProject used_memory 21640
+field strMtProject perfTracksPatterns 21644
+field strSampleBankSlot type 0
+field strSampleBankSlot file_name 1
+field strSampleBankSlot address 36
+field strSampleBankSlot length 40
+field strImportFileDataCommon filename 0
+field strImportFileDataCommon path 255
+field strImportModFile instrumentsCount 0
+field strImportModFile instrumentsActualIndex 1
+field strImportModFile channelsCount 2
+field strImportModFile patternsMax 3
+field strImportModFile patternsActualIndex 4
+field strImportModFile sampleInfoSize 5
+field strImportModFile songInfoSize 6
+field strImportModFile patternSize 8
+field strImportModFile sampleActualIndex 10
+field strImportModFile waveWriteFlag 11
+field strImportModFile waveSrcPtr 12
+field strImportModFile modImport_saveLength 16
+field strModFileData sampleName 0
+field strModFileData sampleLengthInWords 22
+field strModFileData finetune 24
+field strModFileData volume 25
+field strModFileData repeatPointInWords 26
+field strModFileData repeatLengthInWords 28
+field strModSong length 0
+field strModSong oldByte 1
+field strModSong playlist 2
+field strModSong theFourLetters 130
+field Theme backgroundColor 0
+field Theme topBarLabelColors 4
+field Theme songTimerLabelColors 20
+field Theme activeLabelsColors 36
+field Theme inactiveLabelsColors 52
+field Theme activeButtonLabelsColors 68
+field Theme inactiveButtonLabelsColors 84
+field Theme highlightedButtonLabelsColors 100
+field Theme redButtonLabelsColors 116
+field Theme masterEditTrackNameLabelsColors 132
+field Theme performActiveTrackLabelsColors 164
+field Theme performMutedTrackLabelsColors 180
+field Theme blankSpaceCoverLabelColors 196
+field Theme bottomButtonsBgColors 228
+field Theme miniBoxMenuColors 240
+field Theme activeBarColors 292
+field Theme inactiveBarColors 312
+field Theme activeListColors 332
+field Theme inactiveListColors 360
+field Theme projectActiveListColors 388
+field Theme projectInactiveListColors 416
+field Theme sampleLoaderActiveListColors 444
+field Theme sampleLoaderInactiveListColors 472
+field Theme editBoxColors 500
+field Theme frameColors 520
+field Theme greenFrameColors 528
+field Theme keyboardColors 536
+field Theme stepPopupTitleLabelColor 548
+field Theme stepPopupListColor 564
+field Theme stepPopupBgLabelColor 592
+field Theme stepPopupDescriptionTextBoxColors 608
+field Theme notePopupColors 624
+field Theme noteKeyboardColors 636
+field Theme popupHorizontalBarColors 648
+field Theme popupTextColors 664
+field Theme popupWithProgressColors 676
+field Theme patternTrackerColors 696
+field Theme songPlayerColors 796
+field Theme configItemEditorTextLabelColors 836
+field Theme configConfirmPopUpLabelColors 864
+field Theme sampleLoadMemBarNormalColors 880
+field Theme sampleLoadMemBarFullColors 900
+field Theme perfFxNameTextLabelColors 920
+field Theme perfValueNormalMLabelColors 936
+field Theme perfValueEditMLabelColors 952
+field Theme waveformColors 976
+field Theme waveformPointsColors 984
+field Theme waveformProgressColors 1000
+field Theme granularProgressColors 1008
+field Theme waveTablePositionColors 1016
+field Theme sliceColors 1024
+field Theme batteryIconColors 1036
+field Theme defaultTextColors 1048
+field Theme white 1064
+field Theme red 1068
+field Theme orange 1072
+field Theme yellow 1076
+field Theme green 1080
+field Theme cyan 1084
+field Theme grey_22 1088
+field Theme bottomScreenShadow 1092
+field Theme barShadow 1096
+field Theme patternEditorPlayheadShadow 1100
+field Theme patternEditorBottomButtonsLines 1104
+field Theme moreButtonColors 1108
+field cFileTransfer transferStep 4
+field cFileTransfer sourceMemComplited 12
+field cFileTransfer sourceMemTotal 16
+field cFileTransfer convertedDataSize 24
+field cFileTransfer transferBytesComplited 32
+field InterfacePopups noteKeyboardPopupActive 117
+const CAPTURE_OP_TICK 0
+const CAPTURE_OP_COMMIT 1
+const CAPTURE_OP_CLEAR 2
+const CAPTURE_OP_COUNT 3
+const CAPTURE_OP_TAKE 4
+const CAPTURE_OP_END 5
+const CAPTURE_OP_FLUSHNOW 6
+const CAPTURE_OP_FILE 256
+const EXT_SELFTEST_SETUP 0
+const EXT_SELFTEST_START 1
+const EXT_SELFTEST_LOOP 2
+const DEFAULT_INSTRUMENT_VOLUME 50
+const DELAY_MEMORY_SIZE 1572864
+const EDIT_BUFF_SIZE 3932160
+const EXTERAL_MEMORY_ADDRESS 1879048192
+const TOTAL_EXTERNAL_MEMORY 16777216
+const MAX_16BIT 65535
+const PATCH_SIZE 255
+const SONG_MAX 255

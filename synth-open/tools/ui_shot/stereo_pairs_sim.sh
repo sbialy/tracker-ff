@@ -21,7 +21,8 @@
 #   15 round 3: the follower track is hidden in the pattern editor (label, reflow, cursor, selection, data survival)
 #   16-18 round 4: D1 follower row FX, D2 preview address under a linked leader, Parts Build reflow
 #   20 round 3: Config > MIDI hides the follower's Track N in channel row   21 the link notice scans every pattern of the song
-#   14 goldens (goldens/stereopairs, STEREOPAIRS_UPDATE=1 rewrites): the pattern editor linked (follower hidden, 1+2 label) and unlinked, the Project Settings row, its list and editor, the ST mark
+#   22 the first link on the Track Settings page (Pair, F6) reloads the samples and leaves no file manager status behind (the console `idle`, fmReloadSamplesEnd)
+#   14 goldens (goldens/stereopairs, STEREOPAIRS_UPDATE=1 rewrites): the pattern editor linked (follower hidden, 1+2 label) and unlinked, the Track Settings Pair column before and after a link, the link notice, the ST mark
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED (n failing)".
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -29,6 +30,7 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 BIN="${1:-${UI_SHOT_BIN:-$ROOT/build/ui-shot/ui_shot}}"
 BASE_BIN="${BASE_BIN:-}"
 [ -x "$BIN" ] || { echo "stereo_pairs_sim.sh: no $BIN (make -C synth-open/tools/ui_shot builds it)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/stereo_pairs_sim.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 fails=0; checks=0
@@ -375,14 +377,18 @@ check "Song screen Delete over tracks 1-3 (a range): the leaders 1 and 3 are cle
 
 echo "### 20: round 3: Config > MIDI does not list the follower's Track N in channel row, unlinking lists it again"
 midirows() { rm -rf "$WORK/sd_mr"; ASAN_OPTIONS=detect_leaks=0 "$BIN" "$WORK/sd_mr" "wait 500; $1" 2>/dev/null | grep '^midirows'; }
-LINK2='tap File; wait 800; tap F7; wait 800; tap Down 15; tap F8; wait 300; tap Down 1; tap F8; wait 300; enc 1; tap F8; wait 1600;'   # Project Settings > Stereo pairs: Tracks 3+4 = Stereo
+LINK2='tap Master; wait 500; tap Master; wait 500; tap Master; wait 500; tap Master; wait 700; tap Down 2; tap F6; wait 200; enc 1; wait 1600;'   # Track Settings (Master x4) > Pair (F6) on row 3: Tracks 3+4 = Stereo
 mr=$(midirows "midirows")
-check "Config > MIDI unlinked: 20 rows, Track 1 to 8 in channel all listed" "$([ "$(echo "$mr" | grep -o 'Track . in channel' | wc -l | tr -d ' ')" = 8 ] && echo "$mr" | grep -q '^midirows 20:' && echo ok || echo "$mr")"
+check "Config > MIDI unlinked: 21 rows, Track 1 to 8 in channel all listed" "$([ "$(echo "$mr" | grep -o 'Track . in channel' | wc -l | tr -d ' ')" = 8 ] && echo "$mr" | grep -q '^midirows 21:' && echo ok || echo "$mr")"
 mr=$(midirows "$LINK2 midirows")
-check "linking pair 2 in Project Settings: 19 rows, Track 4 in channel gone, Track 3 in channel kept" "$(echo "$mr" | grep -q '^midirows 19:' && ! echo "$mr" | grep -q 'Track 4 in channel' && echo "$mr" | grep -q 'Track 3 in channel' && echo ok || echo "$mr")"
+check "linking pair 2 on the Track Settings page: 20 rows, Track 4 in channel gone, Track 3 in channel kept" "$(echo "$mr" | grep -q '^midirows 20:' && ! echo "$mr" | grep -q 'Track 4 in channel' && echo "$mr" | grep -q 'Track 3 in channel' && echo ok || echo "$mr")"
 mr=$(midirows "pair 3; tap Config; wait 400; midirows; pair 0; tap Pattern; wait 200; tap Config; wait 400; midirows")
-check "pair 3 then the Config screen: 18 rows without Track 2 and Track 4 in channel (a project load path)" "$(echo "$mr" | sed -n 1p | grep -q '^midirows 18:' && ! echo "$mr" | sed -n 1p | grep -q 'Track [24] in channel' && echo ok || echo "$mr")"
-check "unlinked again and Config re-entered: 20 rows, Track 2 and Track 4 in channel are back" "$(echo "$mr" | sed -n 2p | grep -q '^midirows 20:' && echo "$mr" | sed -n 2p | grep -q 'Track 2 in channel' && echo ok || echo "$mr")"
+check "pair 3 then the Config screen: 19 rows without Track 2 and Track 4 in channel (a project load path)" "$(echo "$mr" | sed -n 1p | grep -q '^midirows 19:' && ! echo "$mr" | sed -n 1p | grep -q 'Track [24] in channel' && echo ok || echo "$mr")"
+check "unlinked again and Config re-entered: 21 rows, Track 2 and Track 4 in channel are back" "$(echo "$mr" | sed -n 2p | grep -q '^midirows 21:' && echo "$mr" | sed -n 2p | grep -q 'Track 2 in channel' && echo ok || echo "$mr")"
+
+echo "### 22: the Pair link of Project Settings leaves the file manager idle (the reload end is cleared by the Config page)"
+fm=$(rm -rf "$WORK/sd_fm"; ASAN_OPTIONS=detect_leaks=0 "$BIN" "$WORK/sd_fm" "wait 500; fmstatus; $LINK2 wait 1500; fmstatus" 2>/dev/null | grep '^fmstatus' | tr '\n' ' ')
+check "22 the first Pair link: the file manager status is 0 before and after the sample reload (got: $fm)" "$([ "$fm" = "fmstatus 0 fmstatus 0 " ] && echo ok || echo "$fm")"
 
 echo "### 21: round 3: the link notice looks at every pattern of the song, once"
 notice() {   # SETUP -> the notice (1 based follower track, 0 none) right after the link and after the popups ("a b")
@@ -417,12 +423,12 @@ golden() {   # NAME
     else check "golden $1" "differs from goldens/stereopairs/$1.png (STEREOPAIRS_UPDATE=1 rewrites it)"; fi
 }
 rm -rf "$WORK/sd_ui"; rm -f "$WORK/poke.out"
-UISHOT_POKE="$WORK/poke" ASAN_OPTIONS=detect_leaks=0 "$BIN" "$WORK/sd_ui" "wait 500; tap File; wait 800; tap F7; wait 800; tap Down 15; shot $SH/pairs-row.png; tap F8; wait 300; shot $SH/pairs-list.png; tap Down 1; tap F8; wait 300; shot $SH/pairs-editor.png; enc 1; tap F8; wait 500; shot $SH/pairs-linked.png; poke pairs" >/dev/null 2>&1
-check "Project Settings > Stereo pairs: Tracks 3+4 set to Stereo links pair 2 (mask 2) and the sample mode" "$(grep -q '^pairs 2 stereo 1' "$WORK/poke.out" && echo ok || cat "$WORK/poke.out")"
-for n in pairs-row pairs-list pairs-editor pairs-linked; do golden $n; done
+UISHOT_POKE="$WORK/poke" ASAN_OPTIONS=detect_leaks=0 "$BIN" "$WORK/sd_ui" "wait 500; tap Master; wait 500; tap Master; wait 500; tap Master; wait 500; tap Master; wait 700; tap Down 2; tap F6; wait 200; shot $SH/pairs-page.png; enc 1; wait 500; shot $SH/pairs-linked.png; poke pairs" >/dev/null 2>&1
+check "Track Settings > Pair: Tracks 3+4 set to Stereo links pair 2 (mask 2) and the sample mode" "$(grep -q '^pairs 2 stereo 1' "$WORK/poke.out" && echo ok || cat "$WORK/poke.out")"
+for n in pairs-page pairs-linked; do golden $n; done
 # linking pair 2 while the follower track 4 holds a note: the sample reload popup runs first, then "Track 4 has notes" (once, after the popup is gone)
 rm -rf "$WORK/sd_ui2"
-ASAN_OPTIONS=detect_leaks=0 "$BIN" "$WORK/sd_ui2" "wait 500; instr 0; setstep 3 0 62 0 0 0 0 0; tap File; wait 800; tap F7; wait 800; tap Down 15; tap F8; wait 300; tap Down 1; tap F8; wait 300; enc 1; tap F8; wait 1600; shot $SH/pairs-notice.png" >/dev/null 2>&1
+ASAN_OPTIONS=detect_leaks=0 "$BIN" "$WORK/sd_ui2" "wait 500; instr 0; setstep 3 0 62 0 0 0 0 0; tap Master; wait 500; tap Master; wait 500; tap Master; wait 500; tap Master; wait 700; tap Down 2; tap F6; wait 200; enc 1; wait 1600; shot $SH/pairs-notice.png" >/dev/null 2>&1
 golden pairs-notice
 ASAN_OPTIONS=detect_leaks=0 "$BIN" "$WORK/sd_ui" "wait 500; pair 3; instr 0; setstep 0 0 60 0 0 0 0 0; setstep 1 0 62 0 0 0 0 0; tap SampleEdit; wait 300; tap Pattern; wait 600; shot $SH/pattern-linked.png; pair 0; tap SampleEdit; wait 300; tap Pattern; wait 600; shot $SH/pattern-unlinked.png; pair 3; samplestereo 0 441 882 8000; hold Instr; wait 400; shot $SH/instr-list-st.png; unhold Instr" >/dev/null 2>&1
 for n in pattern-linked pattern-unlinked instr-list-st; do golden $n; done

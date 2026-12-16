@@ -32,7 +32,7 @@ bad=0
 for P in og imx; do
   [ $P = imx ] && PD=-DPLATFORM_IMX || PD=
   c++ $DEF $PD $INC "$T/x_AudioStream.cpp" $G/mixer.cpp $G/dspApplyGain.cpp synth-open/tools/mixer_inputs_test.cpp -o "$T/t_$P"
-  if [ $P = imx ]; then SC="11 18 21 22"; MAX=21; else SC="11 13 22"; MAX=13; fi
+  if [ $P = imx ]; then SC="11 18 21 22 30"; MAX=21; else SC="11 13 22 30"; MAX=13; fi
   echo "== $P, kMaxInputs $MAX"
   for s in $SC; do "$T/t_$P" $s || bad=$((bad+1)); done
   # one over the limit: the explicit instantiation must be refused by the static_assert, and one at the limit accepted

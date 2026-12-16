@@ -1,6 +1,6 @@
 // modit.plg: the entry (ext_abi.h ext_entry_fn). Runs the one static constructor of the three sources (their file scope data has default
 // member initialisers, there is no startup code in a module) and gives the image its hook. A table that predates the modit field
-// (an older image) is refused: the loader refuses such a module by the image id first, this is the second line.
+// (an older image) is refused: the loader refuses a file of a higher extras ABI minor first, this is the second line.
 #include "ext_abi.h"
 #include "ext_tenants.h"
 #include "fileManager.h"
@@ -23,6 +23,8 @@ int32_t ext_entry(ext_hooks_t* hooks, uint32_t abi, uint32_t /*develop*/)
     // the theme and self test tenants (EXT_SUB_THEME, EXT_SUB_SELFTEST), tail fields as well
     if (hooks->struct_size >= offsetof(ext_hooks_t, theme) + sizeof(hooks->theme)) hooks->theme = themeParseOp;
     if (hooks->struct_size >= offsetof(ext_hooks_t, selftest) + sizeof(hooks->selftest)) hooks->selftest = selftestDispatch;
+    // the text tenant (EXT_SUB_TEXTS)
+    if (hooks->struct_size >= offsetof(ext_hooks_t, texts) + sizeof(hooks->texts)) hooks->texts = textsOp;
     return 0;
 }
 }

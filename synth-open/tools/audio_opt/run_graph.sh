@@ -28,7 +28,7 @@ build)
   D=$OUT/o_$L; rm -rf "$D"; mkdir -p "$D"
   sed -e '/#include "mtAudioEngine.h"/d' -e '/#include <mtAudioExport.h>/d' "$R/core/libs/Audio/AudioStream.cpp" > "$D/AudioStream_bench.cpp"
   A=$R/core/libs/Audio
-  # fastmem: the firmware links the word-wise memcpy/memset of platforms/mk66/source/fastmem.S with TRIM=1, so does the bench
+  # fastmem: the firmware links the word-wise memcpy/memset of platforms/mk66/source/fastmem.S in every SYNTH_OPEN image, so does the bench
   for f in "$HERE/graph_bench.cpp" "$D/AudioStream_bench.cpp" $A/amplifier.cpp $A/analyze_rms.cpp $A/mixer.cpp $A/dspApplyGain.cpp $A/monoToStereo.cpp \
            $A/effect_bitDepth.cpp $A/filter_variable.cpp $A/effect_limiter.cpp $A/effect_shortDelay.cpp $A/effect_polyverb.cpp $A/record_queue.cpp \
            $A/Output.cpp $A/mux.cpp; do

@@ -1,7 +1,7 @@
 #!/bin/bash
 # drive.sh <base.axf> <fix.axf> <outdir>: the FAT M3 Renode rows (control, Sample and hold, Triangle on macro M3, FAT note 96, four voices) on two
 # repro hook Mini images, one without and one with core/synth/Synth_auto_imx.inc kAutoDepthStep (653fd661). Then: python3 -I analyze.py <outdir>/*-*
-# Build both images from the tree under test: git apply repro_hook.patch, make mini IMX_GCC12=1 (native 12.3). The hook is a test only
+# Build both images from the tree under test: git apply repro_hook.patch, make mini (native 12.3). The hook is a test only
 # (never on a release branch) and needs the patched Renode of poly-devtools tools/renode-gate and the card image run_row.sh names.
 # Row names: <base|fix>-<ctl|sh|tri>. See README.md for what a pass looks like.
 set -u

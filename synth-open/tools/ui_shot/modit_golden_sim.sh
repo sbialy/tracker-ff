@@ -22,7 +22,7 @@
 #         slot address, UISHOT_HOST_CONSOLE=1): both modules pass the loader rules, the goldens must not change, and every run must end with the
 #         console's hooks and the modit hook in the table (the coexistence of the console slot and the release region, ext_module.cpp)
 #         MODIT_PLG=FILE  the card gets that file instead (the release image's own modit.plg: with BIN_PREBUILT=1 BIN=<pinned emulator ui_shot>, whose
-#         host loader rules (MODIT_ID, MODIT_RUN of emu-release.sh) accept only the file of its release image, not the stand-in)
+#         host loader rules (MODIT_ID, MODIT_RUN of emu-release.sh) accept the console module of its release image only, the extras file is bound to the ABI)
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -38,6 +38,7 @@ if [ -z "${BIN_PREBUILT:-}" ]; then
     env -u EXT make -s -C "$HERE" ${EXT:+EXTHOOKS=1} -j"$(sh "$HERE/../jobs.sh" n)" >"$ROOT/build/ui-shot.make.log" 2>&1 || { tail -30 "$ROOT/build/ui-shot.make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "no ui_shot binary $BIN"; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 
 fails=0; checks=0
 pass() { checks=$((checks+1)); printf 'ok    %s\n' "$1"; }
@@ -46,7 +47,7 @@ fail() { checks=$((checks+1)); fails=$((fails+1)); printf 'FAIL  %s\n      %s\n'
 # a staged card: Mods/ holds the fixtures (and the extra files of a scenario)
 card() {
     local sd="$WORK/$1"; rm -rf "$sd"; mkdir -p "$sd/Mods"; cp "$MODIT"/fixtures/golden.* "$sd/Mods/"
-    if [ -n "$EXT" ]; then mkdir -p "$sd/Plugins/Ext"; if [ -n "${MODIT_PLG:-}" ]; then cp "$MODIT_PLG" "$sd/Plugins/Ext/extras.plg"; else python3 -I "$MODIT/make_host_module.py" "$sd/Plugins/Ext/extras.plg"; fi; fi
+    if [ -n "$EXT" ]; then mkdir -p "$sd/Plugins/Ext"; if [ -n "${MODIT_PLG:-}" ]; then cp "$MODIT_PLG" "$sd/Plugins/Ext/$(python3 -I "$MODIT/../../plug/extras_name.py" "$MODIT_PLG")"; else python3 -I "$MODIT/make_host_module.py" "$sd/Plugins/Ext/extras.plg"; fi; fi
     if [ -n "${HOSTCON:-}" ]; then : >"$sd/.develop"; python3 -I "$MODIT/make_host_module.py" "$sd/Plugins/Ext/module.plg" --run 0x70D8A000; fi
     echo "$sd"
 }
@@ -92,6 +93,20 @@ sd="$(card g5b)"; printf 'IMPM' >"$sd/Mods/short.it"; out="$(run "$sd" "modimpor
 case "$out" in *started*) manifest "$sd" Workspace >"$WORK/g5b.txt"; golden import_short_it "$WORK/g5b.txt";; *) fail "G5b" "$out";; esac
 sd="$(card g5c)"; out="$(run "$sd" "modimport Mods nothere.it")"; echo "   $out"
 case "$out" in *started*) manifest "$sd" Workspace >"$WORK/g5c.txt"; golden import_missing "$WORK/g5c.txt";; *) fail "G5c" "$out";; esac
+
+echo "-- G6: the pattern RAM holds stale bytes (the sim starts zeroed, the unit does not): every import must still equal its golden"
+# modimport DIR NAME poison=NN fills the pattern RAM and fileManagerPatternBuffer with NN after the project opened, before the import. A byte
+# the import leaves unwritten lands in the .mtp file, so two fills (A5 and 5A) give two different files and one of them misses the golden.
+# (found on the unit: 15 instruments and the metadata equal, the two pattern files 144 and 198 B off, different bytes on every run)
+if [ "$UPDATE" = 1 ]; then echo "skip  G6 (--update)"; else
+for fill in A5 5A; do
+    for pair in "golden.mod import_mod" "golden.it import_it"; do
+        f="${pair% *}"; g="${pair#* }"
+        sd="$(card g6)"; out="$(run "$sd" "modimport Mods $f poison=$fill")"
+        case "$out" in *started*) manifest "$sd" Workspace >"$WORK/g6.txt"; golden "$g" "$WORK/g6.txt"; echo "   (poison $fill, $f)";; *) fail "G6 $f poison $fill" "$out";; esac
+    done
+done
+fi
 
 if [ -n "${HOSTCON:-}" ]; then   # the runs happen in command substitutions: their coexistence checks are counted here
     n_ok=$(grep -c '^ok' "$WORK/hostcon.log" 2>/dev/null); n_bad=$(grep -c '^FAIL' "$WORK/hostcon.log" 2>/dev/null)

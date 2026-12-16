@@ -21,6 +21,13 @@ float AudioPlayMemory::wt2048Note[NOTE_LOOKUP_SIZE];
 bool AudioPlayMemory::isHeadroomEnabled = false;
 bool AudioPlayMemory::isSnapToZeroEnabled = false;
 
+// Keep note + tune lookups inside the note table across note-on, glide, tune and fine tune
+// paths, computing in int before clamping so sums >= 128 do not wrap in int8_t.
+static int tunedNoteIdx(int note, int tune)
+{
+    return clamp<int>(note + tune, MIN_NOTE, AudioPlayMemory::keyLimit - 1);
+}
+
 void AudioPlayMemory::initNotesLookup(bool applyClockCorrection)
 {
     constexpr int kMiddleNoteIdx = 60; // C5
@@ -199,16 +206,25 @@ void AudioPlayMemory::init(Timer* timer, int channel, int voiceIdx)
 //**************************************************************************************PLAY
 AUDIO_CORE_FLASH uint8_t AudioPlayMemory::play(uint8_t instrIdx, int8_t note)
 {
+    // The play functions limit the note at the top only, and index the note table with it.
+    if (note < MIN_NOTE)
+        note = MIN_NOTE;
     tape.mode = tapefx::kOff; // a new note plays at normal speed, unless its step carries a Tape FX (stackedTape below)
-    switch (mtProject.instrument[instrIdx].playMode)
+    if (!isOscillatorMode(mtProject.instrument[instrIdx].playMode))
+        oscLive = 0; // the playhead is now that of another mode: an Oscillator note with Osc retrig Keep has no cycle phase to resume
+    // Repitch BPM (G14): every mode that takes it loops Start..End, the loop note sets it up (refreshStartParameters picks the direction)
+    const uint8_t playMode = mtProject.instrument[instrIdx].repitchBpmOn() ? (uint8_t)playModeLoopForward : mtProject.instrument[instrIdx].playMode;
+    switch (playMode)
     {
         case playModeSingleShot:
         case playModeSingleShotRev: playSingleShot(instrIdx, note); break;
         case playModeLoopForward:
-        case playModeOscillator: playLoopForward(instrIdx, note); break;
+        case playModeOscillator:
+        case playModeOscillatorRev: playLoopForward(instrIdx, note); break;
         case playModeLoopBackward: playLoopBackward(instrIdx, note); break;
         case playModePingpong:
-        case playModePingpongRev: playLoopPingpong(instrIdx, note); break;
+        case playModePingpongRev:
+        case playModeOscillatorPingpong: playLoopPingpong(instrIdx, note); break;
         case playModeSlice: playSlice(instrIdx, note); break;
         case playModeBeatSlice: playBeatSlice(instrIdx, note); break;
         case playModeGranular: playGranular(instrIdx, note); break;
@@ -246,7 +262,7 @@ AUDIO_CORE_FLASH void AudioPlayMemory::setTape(bool start, uint32_t frames)
         frames = 1;
     }
     const float* table = (currentPlayMode == playModeWavetable) ? wt_notes : notes;
-    const float lowest = table[MIN_NOTE];
+    const float lowest = table[MIN_NOTE] * pitchScale; // in the note's pitch units (an Oscillator note's cycleScale)
 
     AudioNoInterrupts();
     const float now = pitchControl < lowest ? lowest : pitchControl;
@@ -385,8 +401,8 @@ uint8_t AudioPlayMemory::playForPrev(int16_t* addr, uint32_t len, uint8_t /*type
     }
     if (lastNote >= 0)
         pitchControl = (currentPlayMode != playModeWavetable)
-                         ? (float)notes[lastNote + currentTune]
-                         : (float)wt_notes[lastNote + currentTune];
+                         ? (float)notes[tunedNoteIdx(lastNote, currentTune)]
+                         : (float)wt_notes[tunedNoteIdx(lastNote, currentTune)];
     else
         pitchControl = (currentPlayMode != playModeWavetable) ? (float)notes[note + currentTune]
                                                               : (float)wt_notes[note + currentTune];
@@ -502,8 +518,8 @@ uint8_t AudioPlayMemory::playForPrev(int16_t* addr, uint32_t len, uint8_t n, uin
 
     if (lastNote >= 0)
         pitchControl = (currentPlayMode != playModeWavetable)
-                         ? (float)notes[lastNote + currentTune]
-                         : (float)wt_notes[lastNote + currentTune];
+                         ? (float)notes[tunedNoteIdx(lastNote, currentTune)]
+                         : (float)wt_notes[tunedNoteIdx(lastNote, currentTune)];
     else
         pitchControl = (currentPlayMode != playModeWavetable) ? (float)notes[note + currentTune]
                                                               : (float)wt_notes[note + currentTune];
@@ -657,12 +673,16 @@ void AudioPlayMemory::setLP2(
 void AudioPlayMemory::setGlide(uint16_t value, int8_t currentNote, uint8_t instr_idx)
 {
     uint32_t localSampleConstrainsGlide = (uint32_t)(value * 44.1);
-    float localGlideControl = ((float)notes[currentNote + mtProject.instrument[instr_idx].tune] -
-                               (float)notes[lastNote + mtProject.instrument[instr_idx].tune]) /
-                              localSampleConstrainsGlide;
+    // the table is read only for a previous note (lastNote -1 is no index), in the note's pitch units (an Oscillator note's cycleScale)
+    const bool glides = (lastNote >= 0) && (lastNote != currentNote);
+    const float localGlideControl =
+      glides ? ((float)notes[tunedNoteIdx(currentNote, mtProject.instrument[instr_idx].tune)] -
+                (float)notes[tunedNoteIdx(lastNote, mtProject.instrument[instr_idx].tune)]) *
+                 pitchScale / localSampleConstrainsGlide
+             : 0.0f;
     AudioNoInterrupts();
     constrainsInSamples.pitchSmoothing = localSampleConstrainsGlide;
-    if ((lastNote >= 0) && (lastNote != currentNote))
+    if (glides)
         pitchSmoothingControl = localGlideControl;
     else
         pitchSmoothingControl = 0;
@@ -689,10 +709,10 @@ void AudioPlayMemory::setFineTune(int8_t value, int8_t currentNote)
     float localFinetunePitchControl = finetunePitchControl;
     const float* localNoteTable =
       (mtProject.instrument[currentInstrIdx].playMode == playModeWavetable) ? wt_notes : notes;
-    int8_t tunedNoteIdx = currentNote + currentTune;
+    int noteAndTuneIdx = tunedNoteIdx(currentNote, currentTune);
 
     localPitchControl -= localFinetunePitchControl;
-    localFinetunePitchControl = fineShift(value, localNoteTable, tunedNoteIdx);
+    localFinetunePitchControl = fineShift(value, localNoteTable, noteAndTuneIdx) * pitchScale;
     localPitchControl += localFinetunePitchControl;
 
     AudioNoInterrupts();
@@ -747,11 +767,18 @@ std::tuple<uint16_t, uint16_t, uint16_t, uint16_t> AudioPlayMemory::calculateGra
   uint32_t sampleLength)
 {
     // An empty instrument has no sample to measure the grain against.
-    uint16_t granularLength =
-      sampleLength > 0
-        ? ((uint32_t)((uint32_t)grainLength * (uint32_t)std::numeric_limits<uint16_t>::max())) /
-            sampleLength
-        : 0;
+    // Keep the quotient in uint32_t before clamping so grainLength > sampleLength (e.g. a sample
+    // shorter than MIN_GRANULAR_LENGTH) saturates at uint16_t::max() instead of wrapping.
+    // The loop points lie one unit inside the zone on either side. A zone of fewer than four
+    // units, which is all that a short grain of a long sample comes to, leaves a loop without
+    // length or with its points swapped.
+    constexpr uint32_t kMinGranularLength = 4;
+    constexpr uint32_t kMaxGranularLength = std::numeric_limits<uint16_t>::max();
+    const uint32_t rawGranularLength =
+      sampleLength > 0 ? ((uint32_t)grainLength * kMaxGranularLength) / sampleLength : 0;
+    const uint16_t granularLength =
+      (uint16_t)clamp<uint32_t>(rawGranularLength, kMinGranularLength, kMaxGranularLength);
+
     int upperZoneLength = granularLength / 2 + (granularLength / 2 - std::min((int)granularPosition,
                                                                               granularLength / 2));
     int lowerZoneLength =
@@ -946,9 +973,10 @@ void AudioPlayMemory::setGranularLoopMode(uint8_t type)
     granularLoopType = type;
 }
 
-void AudioPlayMemory::setTune(int8_t value, int8_t currentNote)
+void AudioPlayMemory::setTune(int8_t tune, int8_t currentNote)
 {
-    value += mtProject.instrument[currentInstrIdx].tuneResample;
+    // in int: the tune plus the resample tune, and the note plus either, can pass 127
+    int value = tune + mtProject.instrument[currentInstrIdx].tuneResample;
 
     if ((currentNote + value) > (keyLimit - 1))
         value = (keyLimit - 1) - currentNote;
@@ -959,27 +987,31 @@ void AudioPlayMemory::setTune(int8_t value, int8_t currentNote)
 
     float localPitchControl = pitchControl;
 
-    int8_t lastNoteAndTuneIdx = currentNote + currentTune;
+    int lastNoteAndTuneIdx = currentNote + currentTune;
     if (lastNoteAndTuneIdx < 0)
         lastNoteAndTuneIdx = 0;
-    else if (lastNoteAndTuneIdx >= keyLimit)
-        lastNoteAndTuneIdx = keyLimit;
+    else if (lastNoteAndTuneIdx > keyLimit - 1)
+        lastNoteAndTuneIdx = keyLimit - 1;
 
     const float* local_notes = (localPlaymode != playModeWavetable) ? notes : wt_notes;
+    // the note table steps and limits in the note's pitch units (an Oscillator note's cycleScale)
+    const float scale = pitchScale;
 
-    localPitchControl -= local_notes[lastNoteAndTuneIdx];
-    localPitchControl += local_notes[currentNote + value];
+    localPitchControl -= local_notes[lastNoteAndTuneIdx] * scale;
+    localPitchControl += local_notes[currentNote + value] * scale;
+    const float pitchMax = local_notes[keyLimit - 1] * scale;
+    const float pitchMin = local_notes[MIN_NOTE] * scale;
     AudioNoInterrupts();
     pitchControl = localPitchControl;
     currentTune = value;
 
-    if (pitchControl > local_notes[keyLimit - 1])
+    if (pitchControl > pitchMax)
     {
-        pitchControl = local_notes[keyLimit - 1];
+        pitchControl = pitchMax;
     }
-    else if (pitchControl < local_notes[MIN_NOTE])
+    else if (pitchControl < pitchMin)
     {
-        pitchControl = local_notes[MIN_NOTE];
+        pitchControl = pitchMin;
     }
     AudioInterrupts();
     setFineTune(currentFineTune, currentNote);
@@ -1099,10 +1131,37 @@ void AudioPlayMemory::setForcedGranularLen(uint16_t value)
 void AudioPlayMemory::setReverse()
 {
     reverseDirectionFlag = 1 ^ instrReverse;
+    syncOscRing();
 }
 void AudioPlayMemory::clearReverse()
 {
     reverseDirectionFlag = instrReverse;
+    syncOscRing();
+}
+
+// An Oscillator note on the reverse kernel plays the L - 1 positions of its ring as the cycle (the cycleScale of playLoopForward). A Reverse step FX
+// turns the note over after the note-on, so the pitch units follow the direction: (L - 1) / L when it runs backwards, back when it runs forwards
+void AudioPlayMemory::syncOscRing()
+{
+    const uint32_t len = constrainsInSamples.loopLength;
+    const uint8_t want = (oscLive && len > 1 && reverseDirectionFlag && currentPlayMode == playModeLoopForward) ? 1 : 0;
+    if (!oscLive)
+    {
+        oscRingScaled = 0; // not an Oscillator note: no units to move
+        return;
+    }
+    if (want == oscRingScaled || len < 2)
+    {
+        return;
+    }
+    const float ratio = want ? (float)(len - 1) / (float)len : (float)len / (float)(len - 1);
+    AudioNoInterrupts();
+    pitchControl *= ratio;
+    pitchSmoothingControl *= ratio;
+    finetunePitchControl *= ratio;
+    pitchScale *= ratio;
+    oscRingScaled = want;
+    AudioInterrupts();
 }
 void AudioPlayMemory::setInterpolationEnable(bool value)
 {
@@ -1205,6 +1264,7 @@ void AudioPlayMemory::refreshStartParameters()
     iPitchCounter = 0;
     fPitchCounter = 0;
     pitchSmoothingControlCounter = 0;
+    pitchScale = 1.0f; // playLoopForward sets an Oscillator note's cycleScale
 
     currentGlide = glideForceFlag ? forcedGlide : mtProject.instrument[currentInstrIdx].glide;
 
@@ -1234,6 +1294,22 @@ void AudioPlayMemory::refreshStartParameters()
     {
         instrMode = playModeLoopForward;
     }
+    else if (instrMode == playModeOscillatorRev)
+    {
+        // the Oscillator read backwards over its cycle: the loop forward note with the direction flag set (the start is the cycle end)
+        instrMode = playModeLoopForward;
+        modeReverse = 1;
+    }
+    else if (instrMode == playModeOscillatorPingpong)
+    {
+        instrMode = playModePingpong;
+    }
+    if (mtProject.instrument[currentInstrIdx].repitchBpmOn())
+    {
+        // Repitch BPM: a loop over Start..End, backwards for 1-Shot Rev and Loop Backward, out and back for the two Pingpong modes
+        modeReverse = (modeReverse || instrMode == playModeLoopBackward) ? 1 : 0;
+        instrMode = (instrMode == playModePingpong) ? playModePingpong : playModeLoopForward;
+    }
     oscScan = 0; // playLoopForward sets it for an Oscillator note
     reverseDirectionFlag ^= (modeReverse ^ instrReverse);
     instrReverse = modeReverse;
@@ -1257,18 +1333,47 @@ void AudioPlayMemory::refreshStartParameters()
 // Tempo repitch (Steps on the instrument): the part Start..End of the sample (constrainsInSamples.endPoint frames, read at pitch 1.0 per
 // frame) lasts Steps steps of 15 / tempo seconds each at C5, so the pitch is endPoint * tempo / (Steps * 15 * 44100) times the note pitch.
 // Called by the play functions of the modes that take it once the points are known, 0 steps or a streamed sample leaves the pitch alone
+// Repitch BPM (G14): the speed is tempo / BPM at most 8x (the M8 REP.BPM cap, BPM 0 plays at 8x), the note and Tune are ignored (Finetune
+// stays, scaled like the Oscillator cycleScale) and there is no glide. The tempo the note follows is capped at 8 x BPM (repitchCapTempo), so a
+// note at the cap does not move until the tempo comes back under it. BPM 0 never follows (repitchTempo stays 0)
+static float repitchCapTempo(const strInstrument& instrument, float tempo)
+{
+    return instrument.repitchBpmOn() ? std::min(tempo, 8.0f * (float)(instrument.wavetableCurrentWindow >> 24)) : tempo;
+}
+
 void AudioPlayMemory::applyRepitch()
 {
     const strInstrument& instrument = mtProject.instrument[currentInstrIdx];
     const uint8_t steps = instrument.repitchSteps();
+    const bool bpm = instrument.repitchBpmOn();
     const float tempo = sequencer.getCurrentTempo();
-    if (steps == 0 || currentIsStreamed || tempo < 1.0f)
+    if ((steps == 0 && !bpm) || currentIsStreamed || tempo < 1.0f)
     {
+        return;
+    }
+    if (bpm)
+    {
+        const float capTempo = repitchCapTempo(instrument, tempo);
+        const float bpmValue = (float)(instrument.wavetableCurrentWindow >> 24);
+        const float speed = capTempo > 0.0f ? capTempo / bpmValue : 8.0f;
+        // the pitch of this note, not the pitch of the Glide's start (setStartPitch left the previous note's there): no glide in this mode
+        pitchControl = (float)notes[lastNote + currentTune] + finetunePitchControl;
+        const float k = speed / (pitchControl - finetunePitchControl); // the note pitch out, the speed in
+        pitchControl *= k;
+        finetunePitchControl *= k;
+        pitchScale *= k;
+        pitchSmoothingControl = 0.0f;
+        constrainsInSamples.pitchSmoothing = 0;
+        repitchTempo = capTempo; // 0 for BPM 0: the speed does not follow the tempo
         return;
     }
     const float ratio = (float)constrainsInSamples.endPoint * tempo / ((float)steps * 15.0f * 44100.0f);
     pitchControl *= ratio;
     pitchSmoothingControl *= ratio;
+    // the Finetune part of the pitch and the pitch scale of the note move with it, so the Finetune FX, the slide and the Tape limits work in the units of the
+    // note (review 2.1 Neon 28 for Repitch BPM, the same for Steps: the FX took the Finetune out of a pitch of another scale)
+    finetunePitchControl *= ratio;
+    pitchScale *= ratio;
     pitchControl = clamp(pitchControl, notes[MIN_NOTE], notes[keyLimit - 1]);
     repitchTempo = tempo;
 }
@@ -1276,7 +1381,7 @@ void AudioPlayMemory::applyRepitch()
 // A tempo change while a Repitch note sounds: the pitch follows it (one compare per block)
 void AudioPlayMemory::retuneRepitch()
 {
-    const float tempo = sequencer.getCurrentTempo();
+    const float tempo = repitchCapTempo(mtProject.instrument[currentInstrIdx], sequencer.getCurrentTempo());
     if (tempo == repitchTempo || tempo < 1.0f)
     {
         return;
@@ -1284,6 +1389,10 @@ void AudioPlayMemory::retuneRepitch()
     const float ratio = tempo / repitchTempo;
     pitchControl *= ratio;
     pitchSmoothingControl *= ratio;
+    // the pitch units of the note moved with the tempo (BPM: the speed, Steps: the part over its steps): the Finetune part of the pitch and the scale the
+    // Finetune FX and the glide limits work in
+    finetunePitchControl *= ratio;
+    pitchScale *= ratio;
     pitchControl = clamp(pitchControl, notes[MIN_NOTE], notes[keyLimit - 1]);
     repitchTempo = tempo;
 }
@@ -1312,16 +1421,16 @@ void AudioPlayMemory::setStartPitch(uint8_t note)
     if (currentPlayMode == playModeWavetable)
     {
         if ((lastNote >= 0) && (currentGlide != 0))
-            pitchControl = (float)wt_notes[lastNote + currentTune];
+            pitchControl = (float)wt_notes[tunedNoteIdx(lastNote, currentTune)];
         else
-            pitchControl = (float)wt_notes[note + currentTune];
+            pitchControl = (float)wt_notes[tunedNoteIdx(note, currentTune)];
     }
     else
     {
         if ((lastNote >= 0) && (currentGlide != 0))
-            pitchControl = (float)notes[lastNote + currentTune];
+            pitchControl = (float)notes[tunedNoteIdx(lastNote, currentTune)];
         else
-            pitchControl = (float)notes[note + currentTune];
+            pitchControl = (float)notes[tunedNoteIdx(note, currentTune)];
     }
 }
 void AudioPlayMemory::applyFinetuneOnPitch(uint8_t note)
@@ -1338,11 +1447,10 @@ void AudioPlayMemory::calculateGlidePitch(uint8_t note)
         {
             constrainsInSamples.pitchSmoothing = (uint32_t)((float)currentGlide * 44.1);
 
-            float localPitch1 = (float)wt_notes[note + currentTune];
-            float localPitch2 = (float)wt_notes[lastNote + currentTune];
+            // the table is read only for a previous note (lastNote -1 is no index)
             if ((lastNote >= 0) && (lastNote != note))
-                pitchSmoothingControl =
-                  (localPitch1 - localPitch2) / constrainsInSamples.pitchSmoothing;
+                pitchSmoothingControl = ((float)wt_notes[tunedNoteIdx(note, currentTune)] - (float)wt_notes[tunedNoteIdx(lastNote, currentTune)]) /
+                                        constrainsInSamples.pitchSmoothing;
             else
                 pitchSmoothingControl = 0;
         }
@@ -1358,11 +1466,10 @@ void AudioPlayMemory::calculateGlidePitch(uint8_t note)
         {
             constrainsInSamples.pitchSmoothing = (uint32_t)((float)currentGlide * 44.1);
 
-            float localPitch1 = (float)notes[note + currentTune];
-            float localPitch2 = (float)notes[lastNote + currentTune];
+            // the table is read only for a previous note (lastNote -1 is no index)
             if ((lastNote >= 0) && (lastNote != note))
-                pitchSmoothingControl =
-                  (localPitch1 - localPitch2) / constrainsInSamples.pitchSmoothing;
+                pitchSmoothingControl = ((float)notes[tunedNoteIdx(note, currentTune)] - (float)notes[tunedNoteIdx(lastNote, currentTune)]) /
+                                        constrainsInSamples.pitchSmoothing;
             else
                 pitchSmoothingControl = 0;
         }
@@ -1385,9 +1492,9 @@ AUDIO_CORE_FLASH void AudioPlayMemory::setSlidePitch(bool upOrDown, uint8_t dstV
         float localPitch1 = pitchControl * inToOutPitchRatio;
         float localPitch2 = pitchControl;
 
-        float maxPitch =
-          (currentPlayMode == playModeWavetable) ? wt_notes[keyLimit - 1] : notes[keyLimit - 1];
-        clamp(localPitch1, localPitch2, maxPitch);
+        // the target stays between the bottom and the top key, in the note's pitch units (an Oscillator note's cycleScale)
+        const float* table = (currentPlayMode == playModeWavetable) ? wt_notes : notes;
+        localPitch1 = clamp(localPitch1, table[MIN_NOTE] * pitchScale, table[keyLimit - 1] * pitchScale);
 
         AudioNoInterrupts();
         constrainsInSamples.pitchSmoothing = (uint32_t)((float)time_ms * 44.117f);
@@ -1420,4 +1527,85 @@ float AudioPlayMemory::getChangeVolumeCoef()
     float volCoef = lastVol / currentVol;
 
     return volCoef;
+}
+
+// Slice and Beat Slice note-on, after the note's points are set (interrupts masked). With Play
+// Thru set to Loop, a note that plays to the sample's end gets a Forward Loop over the whole
+// sample: the loop starts at the sample's first frame, which is minus the slice's start in the
+// render's positions (they count from the slice's start), and ends at the note's end, the sample's
+// end. Unsigned, as the loop points are kept: the render's sum wraps back to the right signed
+// position. Reverse plays once.
+AUDIO_CORE_FLASH void AudioPlayMemory::setSliceLoop(uint8_t instrIdx, uint16_t endSlice)
+{
+    sliceLoop = mtProject.instrument[instrIdx].slicePlayThru == slicePlayThruLoop &&
+                endSlice == MAX_16BIT && !reverseDirectionFlag &&
+                pointsInSamples.end > pointsInSamples.start;
+    if (!sliceLoop)
+    {
+        return;
+    }
+    constrainsInSamples.loopPoint1 = 0u - pointsInSamples.start;
+    constrainsInSamples.loopPoint2 = constrainsInSamples.endPoint;
+    constrainsInSamples.loopLength = pointsInSamples.end;
+}
+
+// A Reverse step FX on a looping slice note that wrapped (review 2.1 finding 15): the position counts from the slice's start and is at or below 0, in
+// the sample's head, where the 1-Shot reverse render ends the note at once. The note's positions move to count from the sample's first frame, which
+// keeps every frame where it is: the reverse plays on down to the first frame, and the loop it goes back to without the FX is the same loop (from the
+// first frame to the note's end). A streamed note keeps its positions (its stream window counts from the slice), it ends as before
+AUDIO_CORE_FLASH __attribute__((noinline)) void AudioPlayMemory::rebaseSliceLoop()
+{
+    const uint32_t start = pointsInSamples.start;
+    iPitchCounter += (int32_t)start;
+    pointsInSamples.start = 0;
+    constrainsInSamples.endPoint += start;
+    constrainsInSamples.loopPoint1 = 0;
+    constrainsInSamples.loopPoint2 = constrainsInSamples.endPoint;
+    length = length + start;   // length is volatile: no compound assignment (gcc -Werror=volatile in imx_check)
+    next = currentStartAddress;
+}
+
+// A looping slice note's block. While Play Thru stays on Loop and the note isn't reversed, the
+// Forward Loop render plays it. Otherwise the 1-Shot render: Loop switched off lets the pass end at
+// the sample's end, and reverse plays once. A streamed sample's stream starts again from the
+// sample's first frame after each jump back: the note-on's stream kept the slice's own pre-cache,
+// and would never fetch the frames between the sample's RAM head and the slice. Channel 0 tells the
+// stream at the start of the block after the jump (sliceLoop 2), once the other channel has read
+// the sample's last frames from the stream too; the frames after the jump are in the RAM head.
+AUDIO_CORE_RAM_COLD audio_block_t* AudioPlayMemory::updateSliceLoop()
+{
+    if (reverseDirectionFlag ||
+        mtProject.instrument[currentInstrIdx].slicePlayThru != slicePlayThruLoop)
+    {
+        if (reverseDirectionFlag && iPitchCounter <= 0 && pointsInSamples.start != 0 && !currentIsStreamed)
+        {
+            rebaseSliceLoop();
+        }
+        return updateSingleShot();
+    }
+
+    if (sliceLoop == 2)
+    {
+        sliceLoop = 1;
+        if (currentIsStreamed && playing && channel == 0 && voiceIndex >= 0)
+        {
+            voiceStreamManager.notifyNoteOn((uint8_t)voiceIndex,
+                                            currentInstrIdx,
+                                            0,
+                                            0,
+                                            pointsInSamples.end,
+                                            pointsInSamples.end,
+                                            playModeLoopForward,
+                                            false,
+                                            pitchControl);
+        }
+    }
+
+    const int32_t before = iPitchCounter;
+    audio_block_t* block = updateLoopForwardNormal();
+    if (currentIsStreamed && playing && iPitchCounter < before && channel == 0)
+    {
+        sliceLoop = 2;
+    }
+    return block;
 }

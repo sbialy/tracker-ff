@@ -168,17 +168,32 @@ void cTextBox::update()
 
     if (text != nullptr && text[0] != 0 && textLength > 0)
     {
+        // CMD_TEXT puts 12 B of display list per glyph (bitmap handle, cell and vertex in the host list model), which is
+        // 4.5 KB for a long Patch FX description and does not fit the 8 KB display list next to the popup list. A left aligned
+        // text is drawn glyph by glyph instead (cDisplayControl::drawGlyphs: 4 B a glyph, 8 B past x 511, nothing for a space)
+        const bool glyphs = (textStyle == 0);
+        if (glyphs)
+        {
+            API_SAVE_CONTEXT();
+            API_BITMAP_HANDLE(font->handle);
+            API_BEGIN(BITMAPS);
+        }
 
         for (uint8_t line = 0; line < lines_max; line++)
         {
             int16_t length = getNextLineLength();
             if (length > 0)
-                API_CMD_TEXT(posX + 5,
-                             posY + 5 + (line * lines_step),
-                             font->handle,
-                             textStyle,
-                             position,
-                             length);
+            {
+                if (glyphs)
+                    drawGlyphs(posX + 5, posY + 5 + (line * lines_step), position, length);
+                else
+                    API_CMD_TEXT(posX + 5,
+                                 posY + 5 + (line * lines_step),
+                                 font->handle,
+                                 textStyle,
+                                 position,
+                                 length);
+            }
             else if (length < 0)
                 break;
             // else if 0 = pusta linia
@@ -187,6 +202,12 @@ void cTextBox::update()
 
             if ((uint32_t)(position - text) > textLength)
                 break;
+        }
+
+        if (glyphs)
+        {
+            API_END();
+            API_RESTORE_CONTEXT();
         }
     }
 }

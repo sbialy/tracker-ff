@@ -23,6 +23,7 @@ if [ -z "${BIN:-}" ]; then
     [ -n "${UI_SHOT_BIN:-}" ] || make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" ${SAN:+SAN=$SAN} >"$WORK/make.log" 2>&1 || { tail -30 "$WORK/make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "microtune_synth_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 [ -n "$EVID" ] && mkdir -p "$EVID"
 GOLD="$HERE/goldens/microtune_synth_12edo.txt"
 fails=0; checks=0
@@ -46,7 +47,7 @@ ed() {
     [ "$d" -ne 0 ] && t="$t enc $d;"
     echo "$t tap F8; wait 200;"
 }
-UITUNE="tap File; wait 800; tap F7; wait 800; tap Down 20; tap Up; tap F8; wait 300; $(ed 0 1) $(ed 4 7) $(ed 9 3) $(ed 10 -62) $(ed 11 -56) tap F7; wait 300; tap F7; wait 800;"
+UITUNE="tap File; wait 800; tap F7; wait 800; tap Down 30; tap Up 1; tap F8; wait 300; $(ed 0 1) $(ed 4 7) $(ed 9 3) $(ed 10 -62) $(ed 11 -56) tap F7; wait 300; tap F7; wait 800;"
 
 # S1
 tab="$WORK/s1.txt"; : > "$tab"

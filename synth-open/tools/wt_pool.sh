@@ -14,6 +14,8 @@
 # Build dirs after the switch (make tracks sources and headers through the .d files, not flags):
 #   - ui_shot flavours (build/ui-shot*): self-healing, the Makefile's flags stamp (a hash of every compile flag) rebuilds a flavour whose
 #     defines changed, so they are kept as they are.
+#   - the run_tests copies of two flavours (build/tests/ui-shot-ext, build/tests/ui-shot-msc): wiped on every take, stale objects there
+#     made umc_automute_sim go RED in a reused slot.
 #   - the firmware objects (core/build-*, platforms/*/build*): make does not track their flags, so when a Makefile, a *.mk or a linker
 #     script differs between the old and the new HEAD they are wiped (the next make original-release builds them again, ccache helps).
 #   - the release outputs (platforms/mk66/build-trim/PolyendTracker.axf, build/*.ptf, build/modit.plg, build/extras*.plg): removed whenever a firmware source
@@ -48,6 +50,7 @@ unlock() { rm -rf "$1.lock"; }
 # build dirs that a switch from OLD to NEW makes unsafe (see the header)
 fix_builds() {  # fix_builds SLOT OLD NEW
   local s=$1 o=$2 n=$3
+  rm -rf "$s/build/tests/ui-shot-ext" "$s/build/tests/ui-shot-msc"
   [ "$o" = "$n" ] && return 0
   if [ -n "$(git -C "$s" diff --name-only "$o" "$n" -- ':(glob)**/Makefile*' ':(glob)**/*.mk' ':(glob)**/*.ld' 2> /dev/null | head -1)" ]; then
     say "build flags may differ ($(git -C "$s" diff --name-only "$o" "$n" -- ':(glob)**/Makefile*' ':(glob)**/*.mk' ':(glob)**/*.ld' | wc -l | tr -d ' ') Makefiles/*.mk/*.ld changed): wiping the firmware objects"

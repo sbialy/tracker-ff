@@ -1,5 +1,5 @@
 ### flags: none
-FX_COUNT 52
+FX_COUNT 69
 0|Random Fx|Random Fx
 1|- - None|None
 2|! - Off|Off
@@ -52,7 +52,24 @@ FX_COUNT 52
 49|N - Snap|Snap
 50|Y - Table|Table
 51|Q - NNA|NNA
-52|x - Break pattern|Break pattern
+52|2 - Transpose|Transpose
+53|X - Groove|Groove
+54|3 - Hop|Hop
+55|4 - Remix|Remix
+56|1 - Trigger next track|Trig next
+57|5 - DJ Filter|DJ Filter
+58|6 - ModFX send|ModFX send
+59|9 - ModFX type|ModFX type
+60|7 - EQ bank|EQ bank
+61|8 - Delay time|Delay time
+62|& - Delay feedback|Delay fdbk
+63|# - Reverb size|Rev size
+64|~ - Reverb damping|Rev damp
+65|* - Reverb freeze|Rev freeze
+66|+ - ModFX volume|ModFX vol
+67|= - Delay volume|Delay vol
+68|$ - Reverb volume|Reverb vol
+69|x - Break pattern|Break pattern
 t0|- - None|None
 t1|! - Off|Off
 t2|V - Volume/Velocity|Volume
@@ -104,9 +121,26 @@ t47|W - Tape|Tape
 t48|N - Snap|Snap
 t49|Y - Table|Table
 t50|Q - NNA|NNA
-t51|x - Break pattern|Break pattern
+t51|2 - Transpose|Transpose
+t52|X - Groove|Groove
+t53|3 - Hop|Hop
+t54|4 - Remix|Remix
+t55|1 - Trigger next track|Trig next
+t56|5 - DJ Filter|DJ Filter
+t57|6 - ModFX send|ModFX send
+t58|9 - ModFX type|ModFX type
+t59|7 - EQ bank|EQ bank
+t60|8 - Delay time|Delay time
+t61|& - Delay feedback|Delay fdbk
+t62|# - Reverb size|Rev size
+t63|~ - Reverb damping|Rev damp
+t64|* - Reverb freeze|Rev freeze
+t65|+ - ModFX volume|ModFX vol
+t66|= - Delay volume|Delay vol
+t67|$ - Reverb volume|Reverb vol
+t68|x - Break pattern|Break pattern
 ### flags: -DFEATURE_SYNTH
-FX_COUNT 52
+FX_COUNT 69
 0|Random Fx|Random Fx
 1|- - None|None
 2|! - Off|Off
@@ -159,7 +193,24 @@ FX_COUNT 52
 49|N - Snap|Snap
 50|Y - Table|Table
 51|Q - NNA|NNA
-52|x - Break pattern|Break pattern
+52|2 - Transpose|Transpose
+53|X - Groove|Groove
+54|3 - Hop|Hop
+55|4 - Remix|Remix
+56|1 - Trigger next track|Trig next
+57|5 - DJ Filter|DJ Filter
+58|6 - ModFX send|ModFX send
+59|9 - ModFX type|ModFX type
+60|7 - EQ bank|EQ bank
+61|8 - Delay time|Delay time
+62|& - Delay feedback|Delay fdbk
+63|# - Reverb size|Rev size
+64|~ - Reverb damping|Rev damp
+65|* - Reverb freeze|Rev freeze
+66|+ - ModFX volume|ModFX vol
+67|= - Delay volume|Delay vol
+68|$ - Reverb volume|Reverb vol
+69|x - Break pattern|Break pattern
 t0|- - None|None
 t1|! - Off|Off
 t2|V - Volume/Velocity|Volume
@@ -211,9 +262,26 @@ t47|W - Tape|Tape
 t48|N - Snap|Snap
 t49|Y - Table|Table
 t50|Q - NNA|NNA
-t51|x - Break pattern|Break pattern
+t51|2 - Transpose|Transpose
+t52|X - Groove|Groove
+t53|3 - Hop|Hop
+t54|4 - Remix|Remix
+t55|1 - Trigger next track|Trig next
+t56|5 - DJ Filter|DJ Filter
+t57|6 - ModFX send|ModFX send
+t58|9 - ModFX type|ModFX type
+t59|7 - EQ bank|EQ bank
+t60|8 - Delay time|Delay time
+t61|& - Delay feedback|Delay fdbk
+t62|# - Reverb size|Rev size
+t63|~ - Reverb damping|Rev damp
+t64|* - Reverb freeze|Rev freeze
+t65|+ - ModFX volume|ModFX vol
+t66|= - Delay volume|Delay vol
+t67|$ - Reverb volume|Reverb vol
+t68|x - Break pattern|Break pattern
 ### flags: -DFEATURE_SYNTH -DFEATURE_SYNTH_OPEN
-FX_COUNT 54
+FX_COUNT 71
 0|Random Fx|Random Fx
 1|- - None|None
 2|! - Off|Off
@@ -268,7 +336,24 @@ FX_COUNT 54
 51|N - Snap|Snap
 52|Y - Table|Table
 53|Q - NNA|NNA
-54|x - Break pattern|Break pattern
+54|2 - Transpose|Transpose
+55|X - Groove|Groove
+56|3 - Hop|Hop
+57|4 - Remix|Remix
+58|1 - Trigger next track|Trig next
+59|5 - DJ Filter|DJ Filter
+60|6 - ModFX send|ModFX send
+61|9 - ModFX type|ModFX type
+62|7 - EQ bank|EQ bank
+63|8 - Delay time|Delay time
+64|& - Delay feedback|Delay fdbk
+65|# - Reverb size|Rev size
+66|~ - Reverb damping|Rev damp
+67|* - Reverb freeze|Rev freeze
+68|+ - ModFX volume|ModFX vol
+69|= - Delay volume|Delay vol
+70|$ - Reverb volume|Reverb vol
+71|x - Break pattern|Break pattern
 t0|- - None|None
 t1|! - Off|Off
 t2|V - Volume/Velocity|Volume
@@ -322,9 +407,26 @@ t49|W - Tape|Tape
 t50|N - Snap|Snap
 t51|Y - Table|Table
 t52|Q - NNA|NNA
-t53|x - Break pattern|Break pattern
+t53|2 - Transpose|Transpose
+t54|X - Groove|Groove
+t55|3 - Hop|Hop
+t56|4 - Remix|Remix
+t57|1 - Trigger next track|Trig next
+t58|5 - DJ Filter|DJ Filter
+t59|6 - ModFX send|ModFX send
+t60|9 - ModFX type|ModFX type
+t61|7 - EQ bank|EQ bank
+t62|8 - Delay time|Delay time
+t63|& - Delay feedback|Delay fdbk
+t64|# - Reverb size|Rev size
+t65|~ - Reverb damping|Rev damp
+t66|* - Reverb freeze|Rev freeze
+t67|+ - ModFX volume|ModFX vol
+t68|= - Delay volume|Delay vol
+t69|$ - Reverb volume|Reverb vol
+t70|x - Break pattern|Break pattern
 ### flags: -DFEATURE_SYNTH -DPLATFORM_IMX -DFEATURE_SYNTH_PATCHFX
-FX_COUNT 54
+FX_COUNT 71
 0|Random Fx|Random Fx
 1|- - None|None
 2|! - Off|Off
@@ -379,7 +481,24 @@ FX_COUNT 54
 51|N - Snap|Snap
 52|Y - Table|Table
 53|Q - NNA|NNA
-54|x - Break pattern|Break pattern
+54|2 - Transpose|Transpose
+55|X - Groove|Groove
+56|3 - Hop|Hop
+57|4 - Remix|Remix
+58|1 - Trigger next track|Trig next
+59|5 - DJ Filter|DJ Filter
+60|6 - ModFX send|ModFX send
+61|9 - ModFX type|ModFX type
+62|7 - EQ bank|EQ bank
+63|8 - Delay time|Delay time
+64|& - Delay feedback|Delay fdbk
+65|# - Reverb size|Rev size
+66|~ - Reverb damping|Rev damp
+67|* - Reverb freeze|Rev freeze
+68|+ - ModFX volume|ModFX vol
+69|= - Delay volume|Delay vol
+70|$ - Reverb volume|Reverb vol
+71|x - Break pattern|Break pattern
 t0|- - None|None
 t1|! - Off|Off
 t2|V - Volume/Velocity|Volume
@@ -433,4 +552,21 @@ t49|W - Tape|Tape
 t50|N - Snap|Snap
 t51|Y - Table|Table
 t52|Q - NNA|NNA
-t53|x - Break pattern|Break pattern
+t53|2 - Transpose|Transpose
+t54|X - Groove|Groove
+t55|3 - Hop|Hop
+t56|4 - Remix|Remix
+t57|1 - Trigger next track|Trig next
+t58|5 - DJ Filter|DJ Filter
+t59|6 - ModFX send|ModFX send
+t60|9 - ModFX type|ModFX type
+t61|7 - EQ bank|EQ bank
+t62|8 - Delay time|Delay time
+t63|& - Delay feedback|Delay fdbk
+t64|# - Reverb size|Rev size
+t65|~ - Reverb damping|Rev damp
+t66|* - Reverb freeze|Rev freeze
+t67|+ - ModFX volume|ModFX vol
+t68|= - Delay volume|Delay vol
+t69|$ - Reverb volume|Reverb vol
+t70|x - Break pattern|Break pattern

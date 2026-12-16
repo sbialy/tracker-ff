@@ -3,6 +3,7 @@
 #include "fileManager.h"
 #include "fileManagerDefs.h"
 #include "fileTransfer.h"
+#include "instrMods.h"
 
 #include <cstring>
 
@@ -86,8 +87,10 @@ void InstrumentDelete::deleteSamples()
 
 void InstrumentDelete::deleteInstrumentFinish()
 {
+    instrmods::clearRange(instrmods::store(), deleteStartIdx, deleteEndIdx);   // no tracking or LFO variant outlives its instrument
     for (uint8_t instr = deleteStartIdx; instr <= deleteEndIdx; instr++)
     {
+        newFileManager.setInstrumentNoSpace(instr, false); // deleted by the user: the next Save removes its project file
         if (mtProject.instrument[instr].isActive == 1)
         {
             newFileManager.setDefaultActiveInstrument(&mtProject.instrument[instr]);

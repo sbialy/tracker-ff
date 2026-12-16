@@ -41,8 +41,9 @@ enable ,the USB_DEVICE_CONFIG_USE_TASK macro should also be enable.*/
  * ,*/
 /*the block size should be multiple of 512, the least value is 512*/
 
-#define USB_DEVICE_MSC_WRITE_BUFF_SIZE (512 * 8U)
-#define USB_DEVICE_MSC_READ_BUFF_SIZE  (512 * 8U)
+/* 4 sectors a request, was 8: the two DMA buffers cost 4,096 B of DTC less (Tracker+ and Mini image, DTC is the scarce RAM). Drive mode only. */
+#define USB_DEVICE_MSC_WRITE_BUFF_SIZE (512 * 4U)
+#define USB_DEVICE_MSC_READ_BUFF_SIZE  (512 * 4U)
 
 #define USB_DEVICE_SDCARD_BLOCK_SIZE_POWER (9U)
 #define USB_DEVICE_MSC_ADMA_TABLE_WORDS    (8U)

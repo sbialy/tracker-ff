@@ -206,9 +206,9 @@ inline void noteOff(O& o, uint8_t note, uint8_t src)
 // FX (or Stop), as the bend of a channel always did, and it comes before the note of its step. Here it is rescaled to member bend units and ADDED to
 // the tuning bend of every note: the notes that sound on the source channel move now, the next notes of it start with it. The master channel is not used
 template <class O>
-inline void fxBend(O& o, int value, uint8_t src)
+inline void fxBend(O& o, int value, uint8_t src, int range = kMasterRange)
 {
-    const int fx = (value * kMasterRange + (value >= 0 ? kRange / 2 : -kRange / 2)) / kRange;
+    const int fx = (value * range + (value >= 0 ? kRange / 2 : -kRange / 2)) / kRange;   // range: the semitones value spans (R2-21)
     chanFx[src - 1] = int16_t(fx);
     for (int i = 0; i < members; i++)
     {

@@ -717,7 +717,11 @@ void cSamplePlayback::showSlicesEqualNumberValue()
 
 void cSamplePlayback::showSlicesPlayThruValue()
 {
-    display.setControlText2(label[3], editorInstrument->slicePlayThru ? "On" : "Off");
+    static const char* const playThruText[] = {"Off", "On", "Loop"};
+    const uint8_t playThru = editorInstrument->slicePlayThru > slicePlayThruLoop
+                               ? uint8_t(slicePlayThruLoop)
+                               : uint8_t(editorInstrument->slicePlayThru);
+    display.setControlText2(label[3], playThruText[playThru]);
     display.setControlShow(label[3]);
     display.refreshControl(label[3]);
 }

@@ -113,7 +113,7 @@ extern "C" void hostTapGet(size_t i, float* rms, int* zc) { *rms = g_tap[i].rms;
 // whether the FX and its send mixer are in update_all, and how many updates the FX ran since the last fxmute (hostFxUpdates)
 extern "C" void hostPokeFxMute(std::string* out)
 {
-#ifndef FEATURE_SYNTH_OPEN
+#ifndef AUDIO_FX_MUTE
     *out = "n/a (stock synth stack)";
 #else
     audioEngine& e = engine;

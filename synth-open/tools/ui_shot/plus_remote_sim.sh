@@ -22,6 +22,7 @@ M="${1:-plus}"
 BUILD="$ROOT/build/ui-shot-$M-console-bridge"
 BIN="${UI_SHOT_BIN:-$BUILD/ui_shot}"
 [ -x "$BIN" ] || { echo "plus_remote_sim: no $BIN (build it with plus_smoke.sh or mini_smoke.sh)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ui_remote_sim.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 

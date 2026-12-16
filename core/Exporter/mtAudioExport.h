@@ -44,6 +44,16 @@ class mtAudioExport
     uint8_t getStatus();
     uint8_t getProgress();
     void setOnLastStep();
+    void endNow(); // an end the sequencer forces (Stop FX, a missing next pattern): no further repeat
+
+    // Render options (File > Export > Options, G13): the song is rendered repeatCount times in one pass with the tail of each pass running over
+    // into the next, and a bypassed send is out of the render (its return into the master and its stem are silent)
+    static constexpr uint8_t kRepeatMax = 8;
+    static constexpr uint8_t kBypassDelay = 1;
+    static constexpr uint8_t kBypassReverb = 2;
+    static constexpr uint8_t kBypassModFx = 4;
+    uint8_t repeatCount = 1;
+    uint8_t bypassMask = 0;
     uint32_t getRenderLength();
 
     enum enStem
@@ -92,6 +102,8 @@ class mtAudioExport
     float seqTimerRemainder = 0.0;
 
     bool lastSequenceStep = false;
+    uint8_t repeatTotal = 1;
+    uint8_t repeatLeft = 0;
     enExportType selectedMode = exportPattern;
 
     uint16_t songLength = 1;
@@ -129,6 +141,7 @@ class mtAudioExport
 
     bool isBufferSilent(const int16_t* buffer);
 
+    void setSendReturns(float g);
     void setExternalSettings();
     void callBackExternalSettings();
 

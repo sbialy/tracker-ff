@@ -12,7 +12,7 @@
 #ifdef FEATURE_PLUG_HOST
 #include "plug_host.h"   // plug::writeText / readText: <path>.tmp, read back, replace with .bak (power cut safe)
 #else
-#error "features.cpp: the Features registry stores its files through the plugin host's writeText (PLUG_HOST=1, Tracker+ and Mini too)"
+#error "features.cpp: the Features registry stores its files through the plugin host's writeText (FEATURE_PLUG_HOST, Tracker+ and Mini too)"
 #endif
 #endif
 

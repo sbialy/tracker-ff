@@ -153,6 +153,7 @@ extern "C"
     void finishUsbAudioFill();
     void fillUsbAudioChannelData(void* data, int count, int channel);
     bool isUsbAudioInputActive();
+    bool isUsbAudioOutputActive(void);
     void USB_DeviceAudioRecorderStatusReset();
     void USB_DeviceAudioPlayerStatusReset();
 #ifdef __cplusplus

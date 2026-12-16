@@ -18,6 +18,7 @@ constexpr int kTracks = 16;        // source pattern per track: 8 sample + 8 MID
 constexpr int kRecordSize = 20;
 constexpr uint8_t kMaxLength = 128;    // steps (a pattern holds 128)
 constexpr uint8_t kMaxRepeats = 64;
+constexpr int8_t kMaxTsp = 48;         // a track's transpose in a Part, semitones either way (tsp::kMax)
 constexpr uint8_t kMaxStart = 127;     // a track's start step into its source pattern: 0 = step 1 .. 127 = step 128
 constexpr uint8_t kFlagTile = 0x01;   // a source shorter than the Part repeats to fill it (else the rest is empty)
 constexpr uint8_t kFlagLoop = 0x02;   // on Part 0 only: Play Song goes back to Part 0 after the last Part (else the song stops there)
@@ -48,6 +49,7 @@ struct List
     uint8_t pad;
     Part part[kMax];
     uint8_t start[kMax][kTracks];
+    int8_t tsp[kMax][kTracks];   // m8g-tsp: the transpose of track t in Part i, -48..48 semitones (pat.tsp.N), 0 = as written (core/source/mtTranspose.h)
 };
 
 inline bool partIsEnd(const Part& p)

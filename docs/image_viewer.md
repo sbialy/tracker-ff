@@ -8,7 +8,7 @@ Use it to store hardware synth/MIDI CC charts, music theory and scale references
 
 ## 1. Accessing the Image Viewer
 
-1. Open **Config** (`[Shift] + [Master]` or via the module menu).
+1. Open **Config** (the `[Config]` key or via the module menu).
 2. Select **`Info`** in the left column.
 3. Choose one of the four entries:
    - **`About`** - Displays the firmware version, license info, and credits.

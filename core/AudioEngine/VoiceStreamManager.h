@@ -149,6 +149,8 @@ class VoiceStreamManager
         kLoopWrap
     };
 
+    void commitWindow(VoiceStreamState& v, AsyncTargetType type, uint32_t startF, uint32_t count);
+
     struct AsyncJob
     {
         bool inProgress = false;

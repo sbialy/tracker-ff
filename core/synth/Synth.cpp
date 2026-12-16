@@ -1,7 +1,9 @@
 #ifdef FEATURE_SYNTH
 
 #include "Synth.h"
+#include "CardLayout.h"
 #include "FileSystemAdapter.h"
+#include "AliasFs.h"
 #include "lib_span_abi.h"
 #include "MidiAdapter.h"
 #include "config.h"
@@ -26,7 +28,10 @@
 
 #include "PolySynth/Patch.h"
 #include "fileManager.h"
+#include "fileReplace.h"   // the IMX patch copies replace a file through <dst>.tmp and <dst>.bak (review 2.1 finding 9)
+#include "fileManagerDefs.h"   // cWorkspacePath
 #include "interruptsControl.h"
+#include "ff_host_seam.h"
 #if defined(FEATURE_PLUG_HOST) && defined(FEATURE_SYNTH_OPEN)   // synth engine plugins (MK66 bank), not the insert host
 #include "plug_host.h"
 #endif
@@ -37,11 +42,13 @@ bool safeStart();   // synth-open/plug_host.cpp: safe start (Shift at power on),
 }
 #endif
 #include "mtStructs.h"
+#include "synth_engineset.h"   // our open ACD..PERC as plugin engines: the stock numbers of the files (engine switch)
 #if defined(PLATFORM_IMX)
 #include "cr_section_macros.h"
 #endif
 #include <numeric>
 #if defined(FEATURE_SYNTH_PATCHFX) && !defined(FEATURE_SYNTH_OPEN)
+#include "ff_hooks.h"
 #include "../../synth-open/open_slotnames.h" // the <P>.names codec of the MK66 slots (plain C++, header only)
 #include "SynthVaryRule.h"                      // the MK66 Vary rule per param (host_smoke_test.cpp checks it against patchVary)
 #include <algorithm>
@@ -54,6 +61,10 @@ bool safeStart();   // synth-open/plug_host.cpp: safe start (Shift at power on),
 #else
 #include "../../synth-open/plug_load.h" // the card scan of the stock list and the IMX slot size (the IMX core has no synth-open include path)
 #include "engines/PlugSynthVoice.h"
+#include "engines/PsynSynthVoice.h"   // CE .psyn engines (2.1.0)
+#if defined(FF_PSYN_HOST)
+#include "engines/PsynCardIo.h"
+#endif
 #include <memory>
 #include <new>
 #include <type_traits>
@@ -131,6 +142,40 @@ static constexpr auto kPatchNameTypeLen = 3;           // 2 chars of type idx + 
 Synth::Synth() = default;
 Synth::~Synth() = default;
 
+// The engines of this unit for the id alias (engine_alias.h): OG the open engine list (patch id of ours, parameter count of the definition), Tracker+ and Mini
+// the run time list of the stock path (type id = patch id, the closed library built-ins and the plugin engines have no count known here)
+#ifdef FEATURE_SYNTH_OPEN
+static bool aliasAt(int i, void*, enginealias::Engine& out)
+{
+    const auto& r = polysynth::open::engineAt(i);
+    out = enginealias::Engine{ r.def->name, r.patchEngine, r.def->paramCount, 0 };
+    return true;
+}
+static enginealias::Catalog aliasCatalog()
+{
+    return enginealias::Catalog{ polysynth::open::engineCount(), aliasAt, nullptr };
+}
+#else
+static bool aliasAt(int i, void*, enginealias::Engine& out)
+{
+    const synthtypes::Entry& e = Synth::typeList().at(i);
+    out = enginealias::Engine{ e.name, e.typeId, -1, 0 };
+    return true;
+}
+static enginealias::Catalog aliasCatalog()
+{
+    return enginealias::Catalog{ Synth::typeList().count(), aliasAt, nullptr };
+}
+#endif
+
+// The patch library folder of the card (CardLayout.h): <system root>/Synths/Patches, else the old /Patches. A card put in after the boot is
+// read as the old layout until the next start. The store and the Synth Automation paths use the one folder resolved in init
+static char s_patchesDir[32] = "/Patches";
+static const char* patchesFolder()
+{
+    return s_patchesDir;
+}
+
 void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTempo)
 {
     synth = polysynth::Synth::createSynth(
@@ -144,12 +189,15 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
     FileSystemAdapter::staticInit();
 
     filesystem = platform->getFileSystem();
+    cardlayout::dir(filesystem->isSdCardInserted() ? filesystem : nullptr, cardlayout::kPatches, s_patchesDir, sizeof s_patchesDir);
+    // both patch stores read through AliasFs: a .patch with a foreign engine id (tracker-ce OXIDE 0x64, OpenTracker 3 D-Type 0x82) is served with the
+    // id of our engine, the file stays as it is (AliasFs.h, synth-open/engine_alias.h). Our own files take the fast path
     synth->addFileSystem(
       polysynth::Synth::FileSystemId::kPatches,
-      std::make_unique<FileSystemAdapter>(std::string(kPatchesFolder) + "/", filesystem));
+      std::make_unique<AliasFs>(std::make_unique<FileSystemAdapter>(std::string(patchesFolder()) + "/", filesystem), aliasCatalog, true));
     synth->addFileSystem(
       polysynth::Synth::FileSystemId::kWorkspace,
-      std::make_unique<FileSystemAdapter>(std::string(kWorkspaceFolder) + "/", filesystem));
+      std::make_unique<AliasFs>(std::make_unique<FileSystemAdapter>(std::string(kWorkspaceFolder) + "/", filesystem), aliasCatalog, false));
 
     patchStore = synth->createPatchStore(polysynth::Synth::FileSystemId::kPatches, true);
     patchStoreWorkspace =
@@ -200,7 +248,7 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
 
 std::vector<std::string_view> Synth::getPatchList(int part)
 {
-    newFileManager.createPatchesFolder();
+    newFileManager.createPatchesFolder(patchesFolder());
 
     return patchStore->listPatchesByType(*parts[part].instrumentTypeId);
 }
@@ -223,7 +271,7 @@ bool Synth::savePatch(int part, const char* name)
 {
     assert(part < kSynthParts);
 
-    newFileManager.createPatchesFolder();
+    newFileManager.createPatchesFolder(patchesFolder());
 
     if (name != nullptr)
     {
@@ -246,6 +294,9 @@ bool Synth::savePatch(int part)
 void Synth::initPatch(int part)
 {
     assert(part < kSynthParts);
+#if defined(FEATURE_PART_AUTO) && !defined(FEATURE_SYNTH_OPEN)
+    autoPinClear(part); // the Init patch names no file (finding 10)
+#endif
 
     std::shared_ptr<polysynth::Patch> newPatch =
       patchStore->createPatch(*parts[part].instrumentTypeId);
@@ -255,14 +306,10 @@ void Synth::initPatch(int part)
     ENABLE_AUDIO_INTERRUPTS();
 
     setPatch(part, std::move(newPatch), kInitPatchName);
-#ifdef FEATURE_SYNTH_OPEN
     if (!savePatchToWorkspace(part))
     {
-        parts[part].patchDirty = true; // the Init patch is not in its file yet: the next save writes it
+        parts[part].patchDirty = true; // the Init patch is not in its file yet: the next save writes it (Tracker+ and Mini too, r9)
     }
-#else
-    savePatchToWorkspace(part);
-#endif
     ffSynthInitPatchSaved(part);
 }
 
@@ -284,18 +331,21 @@ bool Synth::savePatchToWorkspace(int part)
     // the open slot's file (<P>.patch for slot 0, <P>-n.patch otherwise) with the open slot's own values, not a Patch FX slot's
     ffSynthAutoHold(this, part, true); // the file and the bank row get the bases, not the values a slot drives
     restorePatchFx(part);
-    patchStoreWorkspace->savePatch(slotFileName(part, s_bank[part].current), *parts[part].patch);
+    const bool saved = patchStoreWorkspace->savePatch(slotFileName(part, s_bank[part].current), *parts[part].patch);
     patchBankStoreLive(part, s_bank[part].current);
     ffSynthAutoSlotSaved(this, part);
-    if (parts[part].patchDirty && s_bank[part].current == 0)
+    if (saved && parts[part].patchDirty && s_bank[part].current == 0)
     {
         s_bank[part].zeroInit = 0; // edits of slot 0 are in its file: it is worth a backup
     }
 #else
-    patchStoreWorkspace->savePatch(fmt::format("{}", part), *parts[part].patch);
+    const bool saved = patchStoreWorkspace->savePatch(fmt::format("{}", part), *parts[part].patch);
 #endif
-    parts[part].patchDirty = false;
-    return true;
+    if (saved)
+    {
+        parts[part].patchDirty = false; // a failed write keeps the flag: the edits are in memory only, the next save tries again
+    }
+    return saved;
 #endif
 }
 
@@ -328,9 +378,12 @@ bool Synth::loadPatchFromWorkspace(int part, std::optional<std::string> override
     }
 #endif
 
-#ifdef FEATURE_SYNTH_OPEN
-    // Clean unless the Init fallback could not be written (initPatch sets the flag then: the Init patch is in memory only)
+    // Clean unless the Init fallback could not be written (initPatch sets the flag then: the Init patch is in memory only). Tracker+
+    // and Mini cleared it after the load and so never wrote that Init patch again (r9, the original Tracker's order)
     parts[part].patchDirty = false;
+#ifndef FEATURE_SYNTH_OPEN
+    // a replace of the file (copyWorkspacePatches, useOurEngines) cut by a power loss left the old file at <P>.patch.bak: it goes back (finding 9)
+    filereplace::recoverOn(filesystem, fmt::format("{}\\{}{}", cWorkspacePath, part, polysynth::PatchStore::kFileExtension).c_str());
 #endif
     if (!patchStoreWorkspace->loadPatch(fmt::format("{}", part), *parts[part].patch, true))
     {
@@ -340,10 +393,6 @@ bool Synth::loadPatchFromWorkspace(int part, std::optional<std::string> override
             fileLoaded = false;
         }
     }
-
-#ifndef FEATURE_SYNTH_OPEN
-    parts[part].patchDirty = false;
-#endif
     return fileLoaded;
 }
 
@@ -456,6 +505,9 @@ void Synth::setInstrumentType(int partIdx, polysynth::InstrumentTypeId typeId)
     if (part.instrumentTypeId != typeId)
 #endif
     {
+#if defined(FEATURE_PART_AUTO) && !defined(FEATURE_SYNTH_OPEN)
+        autoPinClear(partIdx); // the old engine's file does not go with the new engine's patch (finding 10)
+#endif
         part.instrumentTypeId = typeId;
         setPatch(partIdx, patchStore->createPatch(*typeId), kInitPatchName);
 
@@ -497,6 +549,9 @@ void Synth::setPatch(int part, std::shared_ptr<polysynth::Patch> patch, std::str
     s_bank[part].live = raw;
     s_bank[part].applied = -1; // a new patch holds no other slot's values
     s_bank[part].zeroInit = 0; // initPatch sets it again once the Init is saved
+#if defined(FEATURE_PART_AUTO) && !defined(FEATURE_SYNTH_OPEN)
+    autoPatchSwapped(part); // the Synth Automation state of the part (Synth_auto_imx.inc) starts over, whatever address the patch has
+#endif
     ENABLE_AUDIO_INTERRUPTS();
     forgetVary();
 #else
@@ -680,6 +735,21 @@ static_assert(imxscratch::kFileOff + imxscratch::kFileBytes <= imxscratch::kAuto
 static_assert(imxscratch::kAutoBytes >= polysynth::open::kPatchFileMax, "a whole patch file fits the field 64 region");
 #endif
 
+#if defined(FF_PSYN_HOST)
+namespace
+{
+// The card access of the .psyn host (PsynSynthVoice.h Io) over the Synth's FileSystem, main thread only (PsynCardIo.h)
+FileSystem* s_psynFs;
+char s_psynDir[32];   // the .psyn folder of the card, resolved for each scan (CardLayout.h kSynths)
+int psynList(const char* dir, char* names, int max) { return polysynth::psynimx::cardList(*s_psynFs, dir, names, max); }
+int32_t psynRead(const char* path, uint32_t off, void* buf, uint32_t cap)
+{
+    return polysynth::psynimx::cardRead(*s_psynFs, path, off, buf, cap);
+}
+int32_t psynWrite(const char* path, const void* buf, uint32_t len) { return polysynth::psynimx::cardWrite(*s_psynFs, path, buf, len); }
+}   // namespace
+#endif
+
 int Synth::scanCardEngines()
 {
     synthtypes::List& list = typeList();
@@ -752,6 +822,15 @@ int Synth::scanCardEngines()
         }
     }
     s_cardEngines = added;
+#if defined(FF_PSYN_HOST)
+    // CE .psyn engines of /System/Synths after our .plg engines (stored 224..255), refused files are named on the Model list
+    if (!plug::safeStart())
+    {
+        s_psynFs = filesystem;
+        cardlayout::dir(filesystem, cardlayout::kSynths, s_psynDir, sizeof s_psynDir);
+        added += polysynth::psynimx::scan(polysynth::psynimx::Io{ psynList, psynRead, psynWrite, s_psynDir }, list);
+    }
+#endif
     return added;
 }
 
@@ -759,6 +838,14 @@ bool Synth::attachCardEngine([[maybe_unused]] int part, int stored)
 {
     synthtypes::List& list = typeList();
     const int ui = list.uiForStored(stored);
+#if defined(FF_PSYN_HOST)
+    if (ui >= 0 && polysynth::psynimx::isStored(stored))
+    {
+        // a .psyn loads into the SDRAM arena, no code slot. Asked every time (not the list's attached flag): an idle .psyn can be evicted
+        // after the scan and fail to load again, the part is then Missing (2.1 delta review finding 15)
+        return !plug::safeStart() && polysynth::psynimx::attachListed(list, stored);
+    }
+#endif
     if (ui < 0 || list.at(ui).builtin >= 0 || list.at(ui).attached)
     {
         return ui >= 0 && list.at(ui).attached;
@@ -819,18 +906,34 @@ bool Synth::attachCardEngine([[maybe_unused]] int part, int stored)
     {
         return false;
     }
-    // the slot's old engine goes: nothing of it may run while its code is overwritten (its parts, if any, are Missing from here)
+    // the slot's old engine goes: nothing of it may run while its code is overwritten (its parts, if any, are Missing from here). Only this
+    // step and the publication of the new engine run with the audio interrupt masked (review 2.1 finding 5): the CRC, the copy, the rebase,
+    // plug_entry, init and the checks run with the audio on, the detached slot plays nothing meanwhile
     if (s_slotUse[slot].stored >= 0)
     {
         list.setAttached(s_slotUse[slot].stored, false);
     }
     s_slotUse[slot] = SlotUse{};
     DISABLE_AUDIO_INTERRUPTS();
-    const int r = polysynth::plugimx::attachFile(slot, buf, uint32_t(n));
+    polysynth::plugimx::detach(slot);
     ENABLE_AUDIO_INTERRUPTS();
+    // the crash marker around the start, as the original's attachMarked (plug_synth.cpp): an engine that faults or hangs in its entry or init
+    // leaves /Plugins/.loading, the next boot is a safe one (plug_host.cpp boot) instead of the same fault at every open of the project
+    const bool hadMarker = plug::loadingMark(s_cardEngineFiles[file]);
+    const int r = polysynth::plugimx::attachFile(slot, buf, uint32_t(n), type, [](bool on) {
+        if (on)
+        {
+            DISABLE_AUDIO_INTERRUPTS();
+        }
+        else
+        {
+            ENABLE_AUDIO_INTERRUPTS();
+        }
+    });
+    plug::loadingUnmark(hadMarker);
     if (r != type)
     {
-        return false; // a load or attach error, or the file says another type than its manifest: Missing
+        return false; // a load or attach error, or the file says another type than its manifest (-8, nothing registered, R2-17): Missing
     }
     s_slotUse[slot] = SlotUse{ stored, type };
     list.setAttached(stored, true);
@@ -1294,6 +1397,76 @@ void Synth::triggerTestNote(int part, int note, bool noteOn)
 
 #include "Synth_bankcopy.inc"
 
+namespace
+{
+// src copied whole to <dst>.tmp, then it takes the place of dst (fileReplace.h): a power cut or a card error leaves dst as it was or the old
+// file at <dst>.bak, which the next read of the file moves back (finding 9). False: dst was not replaced
+[[maybe_unused]] bool copyReplace(FileSystem* fs, const std::string& src, const std::string& dst)
+{
+    const char* const tmp = filereplace::tmpOf(dst.c_str());
+    if (!tmp)
+    {
+        return false;
+    }
+    const std::string t = tmp;   // g_tmp is the name the commit below may not reuse: a copy of it
+    if (cFileTransfer::copyFile(fs, src.c_str(), t.c_str()) && filereplace::commitOn(fs, t.c_str(), dst.c_str()))
+    {
+        return true;
+    }
+    fs->remove(t.c_str());
+    return false;
+}
+
+// A part's patch file from src to dst with the engine id of the other side (engine switch, synth_engineset.h): the Workspace holds the ids
+// of our plugin engines (0x20..0x24), a project folder the stock ones (1 2 4 5 6) so the original and older firmware load it. A file that is
+// not a plain engine patch (other id, too large) is copied as it is. Written through <dst>.tmp and <dst>.bak (copyReplace): an SD error or a
+// power cut leaves dst as it was, or the old file at <dst>.bak for the next read.
+[[maybe_unused]] bool copyPatchAs(FileSystem* fs, const std::string& src, const std::string& dst, bool toStockIds)
+{
+    constexpr size_t kMax = 16384;
+    const size_t size = fs->getFileSize(src.c_str());
+    if (size < 2 || size > kMax)
+    {
+        return copyReplace(fs, src, dst);
+    }
+    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[size]);
+    if (!buf)
+    {
+        return copyReplace(fs, src, dst);
+    }
+    auto [ok, f] = fs->openFile(src.c_str(), FileSystem::FileOpenMode::kRead);
+    if (!ok)
+    {
+        return false;
+    }
+    const size_t n = fs->readFile(buf.get(), size, f);
+    fs->closeFile(f);
+    if (n != size || !engineset::patchRewrite(buf.get(), uint32_t(n), toStockIds))
+    {
+        return copyReplace(fs, src, dst);
+    }
+    const std::string tmp = dst + ".tmp";
+    auto [wok, wf] = fs->openFile(tmp.c_str(), FileSystem::FileOpenMode::kWriteCreateNew);
+    if (!wok)
+    {
+        return false;
+    }
+    const size_t w = fs->writeFile(buf.get(), n, wf);
+    fs->closeFile(wf);
+    if (w != n)
+    {
+        fs->remove(tmp.c_str());
+        return false;
+    }
+    if (filereplace::commitOn(fs, tmp.c_str(), dst.c_str()))
+    {
+        return true;
+    }
+    fs->remove(tmp.c_str());   // never promoted: the old file is dst, or <dst>.bak until the next read
+    return false;
+}
+} // namespace
+
 bool Synth::copyWorkspacePatches(const char* sourceProjectPath, const char* destinationProjectPath, [[maybe_unused]] bool projectOpen)
 {
 #ifdef FEATURE_SYNTH_OPEN
@@ -1318,13 +1491,37 @@ bool Synth::copyWorkspacePatches(const char* sourceProjectPath, const char* dest
     }
     return allCopied;
 #else
+    // Our open engines (engine switch): a project open turns the stock ids of the parts project.mtff names into ours (the Workspace holds ours), a
+    // save writes the stock ids of the parts that play ours. Nothing differs for a project that has none (the mask is 0, plain copies)
+    uint8_t ours = 0;
+#ifdef PLATFORM_IMX
+    if (projectOpen)
+    {
+        ours = ffProjectEngOurs(destinationProjectPath);
+    }
+    else
+    {
+        for (int p = 0; p < kSynthParts; p++)
+        {
+            ours = uint8_t(ours | (engineset::isOurs(mtProject.values.synthPart[p].synthType) ? 1u << p : 0u));
+        }
+    }
+#endif
+    // every copy is counted (finding 9: the save used to end as saved with a patch the card did not take). A source file absent is no copy, a
+    // source left at <src>.bak by an interrupted replace is moved back first (recoverOn)
+    bool allCopied = true;
     for (int part = 0; part < kSynthParts; part++)
     {
+        const bool convert = ((ours >> part) & 1u) != 0;
+        bool partCopied = true;
         std::string srcFile =
           fmt::format("{}\\{}{}", sourceProjectPath, part, polysynth::PatchStore::kFileExtension);
         std::string dstFile = fmt::format(
           "{}\\{}{}", destinationProjectPath, part, polysynth::PatchStore::kFileExtension);
-        cFileTransfer::copyFile(filesystem, srcFile.c_str(), dstFile.c_str());
+        if (filereplace::recoverOn(filesystem, srcFile.c_str()))
+        {
+            partCopied = convert ? copyPatchAs(filesystem, srcFile, dstFile, !projectOpen) : copyReplace(filesystem, srcFile, dstFile);
+        }
 #if defined(FEATURE_SYNTH_PATCHFX)
         // the slot files 1..15 (<P>-n.patch) go with slot 0. Project open also removes the Workspace slot files the project has not got,
         // a slot never survives from the previous project
@@ -1334,21 +1531,211 @@ bool Synth::copyWorkspacePatches(const char* sourceProjectPath, const char* dest
                                                        : fmt::format("{}\\{}{}", sourceProjectPath, part, polysynth::open::kSlotNamesExt);
             const std::string dst = slot < kPatchSlots ? fmt::format("{}\\{}-{}{}", destinationProjectPath, part, slot, polysynth::PatchStore::kFileExtension)
                                                        : fmt::format("{}\\{}{}", destinationProjectPath, part, polysynth::open::kSlotNamesExt);
-            if (filesystem->exists(src.c_str()))
+            if (filereplace::recoverOn(filesystem, src.c_str()))
             {
-                cFileTransfer::copyFile(filesystem, src.c_str(), dst.c_str());
+                const bool copied = convert && slot < kPatchSlots ? copyPatchAs(filesystem, src, dst, !projectOpen) : copyReplace(filesystem, src, dst);
+                partCopied = copied && partCopied;
             }
             else if ((projectOpen || (slot < kPatchSlots && (deletedSlots[part] & (1u << slot)))) && filesystem->exists(dst.c_str()))
             {
                 filesystem->remove(dst.c_str()); // a slot the project has not got (open), a slot the user deleted (save)
             }
         }
-        deletedSlots[part] = 0;
+        // the slot 0 backup of an engine change (<P>-b.patch) goes with the project like a slot file, with the ids of the same side (R2-10), through
+        // <dst>.tmp and <dst>.bak like the others
+        {
+            const std::string src = fmt::format("{}\\{}-b{}", sourceProjectPath, part, polysynth::PatchStore::kFileExtension);
+            const std::string dst = fmt::format("{}\\{}-b{}", destinationProjectPath, part, polysynth::PatchStore::kFileExtension);
+            if (filereplace::recoverOn(filesystem, src.c_str()))
+            {
+                // a save always writes the stock ids (the backup may hold an engine of ours whatever the part plays now), an open converts as the slot files
+                const bool copied = projectOpen && !convert ? copyReplace(filesystem, src, dst) : copyPatchAs(filesystem, src, dst, !projectOpen);
+                partCopied = copied && partCopied;
+            }
+            else if (projectOpen && filesystem->exists(dst.c_str()))
+            {
+                filesystem->remove(dst.c_str()); // a backup of the previous project never survives into this one
+            }
+        }
+        if (partCopied)
+        {
+            deletedSlots[part] = 0;   // a part that failed keeps its deleted slots for the next save, as the open stack does
+        }
 #endif
+        allCopied = partCopied && allCopied;
     }
-    return true;
+    return allCopied;
 #endif
 }
+
+#ifdef FF_USE_OURS
+int Synth::useOurEngines(const char* workspace, int* unavailable, int* kept)
+{
+    uint8_t mask = 0;
+    int missing = 0;
+    int cardFailed = 0;
+    for (int p = 0; p < kSynthParts; p++)
+    {
+        const SynthPartSettings& ps = mtProject.values.synthPart[p];
+        if (!engineset::isStock(ps.synthType) || !engineset::partUsed(p, ps.synthType, ps.patchName))
+        {
+            continue;
+        }
+        // listed is enough: an engine loads when a part picks it (attachCardEngine), so "not attached yet" is not "not on the card"
+        if (typeList().uiForStored(engineset::toOurs(ps.synthType)) < 0 || plug::safeStart())
+        {
+            missing++;   // the engine of ours is not on the card (Plugins/Synth), or safe start loads no plugin
+        }
+        else
+        {
+            mask = uint8_t(mask | (1u << p));
+        }
+    }
+    if (unavailable)
+    {
+        *unavailable = missing;
+    }
+    if (!mask)
+    {
+        return 0;
+    }
+    // what the parts play now is in their Workspace files before the files change (edits of the open slot, dirty patches)
+    for (int p = 0; p < kSynthParts; p++)
+    {
+        if (((mask >> p) & 1u) && !flushPatchSlot(p))
+        {
+            return -1;
+        }
+    }
+    if (!saveDirtyWorkspacePatches())
+    {
+        return -1;
+    }
+    // per part: the files with the ids of ours are staged, the engine attaches, then the files are put in place (engineset::switchPart). A part
+    // that fails keeps its stock engine and its files (R2-18 and the partial copy of review 2.1 r1)
+    struct Ops
+    {
+        Synth& s;
+        const char* ws;
+        int stock = 0;
+        uint16_t committed = 0;   // bit k: slot k holds the ids of ours now
+        std::string file(int p, int slot) const
+        {
+            return slot == 0 ? fmt::format("{}\\{}{}", ws, p, polysynth::PatchStore::kFileExtension)
+                             : fmt::format("{}\\{}-{}{}", ws, p, slot, polysynth::PatchStore::kFileExtension);
+        }
+        bool stage(int p)
+        {
+            for (int slot = 0; slot < kPatchSlots; slot++)
+            {
+                const std::string f = file(p, slot);
+                // a file an earlier replace left at <f>.bak goes back first (finding 9), an absent slot has nothing to stage
+                if (filereplace::recoverOn(s.filesystem, f.c_str()) && !copyPatchAs(s.filesystem, f, f + ".new", false))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        void unstage(int p)
+        {
+            for (int slot = 0; slot < kPatchSlots; slot++)
+            {
+                const std::string n = file(p, slot) + ".new";
+                if (s.filesystem->exists(n.c_str()))
+                {
+                    s.filesystem->remove(n.c_str());
+                }
+            }
+        }
+        void setEngine(int p, int stored)
+        {
+            SynthPartSettings& ps = mtProject.values.synthPart[p];
+            ps.synthType = stored;
+            s.setPartEngine(p, stored);   // attaches the plugin, the part gets its default patch of the new engine
+            s.parts[p].patchName = ps.patchName;
+        }
+        bool attach(int p)
+        {
+            stock = mtProject.values.synthPart[p].synthType;
+            committed = 0;
+            setEngine(p, engineset::toOurs(stock));
+            return !s.parts[p].missing;
+        }
+        void revert(int p)
+        {
+            setEngine(p, stock);
+            if (!s.loadPatchFromWorkspace(p))
+            {
+                s.initSynthPartMacrosValues(p, mtProject.values.synthPart[p]);
+            }
+        }
+        bool commit(int p)
+        {
+            for (int slot = 0; slot < kPatchSlots; slot++)
+            {
+                const std::string f = file(p, slot);
+                const std::string n = f + ".new";
+                if (!s.filesystem->exists(n.c_str()))
+                {
+                    continue;
+                }
+                if (!filereplace::commitOn(s.filesystem, n.c_str(), f.c_str()))
+                {
+                    return false;   // f is as it was (or at <f>.bak, which the next read moves back): finding 9
+                }
+                committed = uint16_t(committed | (1u << slot));
+            }
+            return true;
+        }
+        void rollback(int p)
+        {
+            for (int slot = 0; slot < kPatchSlots; slot++)
+            {
+                if ((committed >> slot) & 1u)
+                {
+                    const std::string f = file(p, slot);
+                    copyPatchAs(s.filesystem, f, f, true);
+                }
+            }
+        }
+    } ops{ *this, workspace };
+    int n = 0;
+    for (int p = 0; p < kSynthParts; p++)
+    {
+        if (!((mask >> p) & 1u))
+        {
+            continue;
+        }
+        const engineset::PartSwitch r = engineset::switchPart(ops, p);
+        if (r == engineset::PartSwitch::kSwitched)
+        {
+            n++;
+            if (!loadPatchFromWorkspace(p))
+            {
+                initSynthPartMacrosValues(p, mtProject.values.synthPart[p]);
+            }
+        }
+        else if (r == engineset::PartSwitch::kAttachFailed)
+        {
+            missing++;   // the engine is listed but did not attach (a damaged file, no code slot): unavailable, the part plays its stock engine
+        }
+        else
+        {
+            cardFailed++;   // the card did not take the part's files: the part keeps its stock engine and its files
+        }
+    }
+    if (unavailable)
+    {
+        *unavailable = missing;
+    }
+    if (kept)
+    {
+        *kept = cardFailed;
+    }
+    return n;
+}
+#endif
 
 bool Synth::isAnyPatchDirty()
 {

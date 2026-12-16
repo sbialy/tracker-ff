@@ -1,11 +1,11 @@
 // gMasterParams.cpp, included where this block was: the Saturation list names without the plugin host and the hooks of the Master screens' drawing. The hooks are statement macros (as in devhooks.h), they expand to the very tokens the inline blocks had. Without the features they are empty
-#if defined(FEATURE_SAT_SOFTKNEE) && !defined(FEATURE_PLUG_HOST) && !defined(FEATURE_FF_DIRT)
+#if defined(FEATURE_SAT_SOFTKNEE) && !defined(FEATURE_PLUG_HOST)
 const char* const saturationListNames[kSatListCount] = { "Hard Clip", "Soft Clip", "Saturate", "Overdrive", "Drive+", "Soft Knee" };
 #endif
 
 #ifdef FEATURE_PLUG_HOST
 // the Master Inserts page's two extra list columns, the page starts closed
-#define FF_GMP_PLUG_INIT_CONTROLS() plugUiInitControls()
+#define FF_GMP_PLUG_INIT_CONTROLS() (plugUiInitControls(), trackUiInitControls())
 // the Saturation list is the built-in entries plus the master insert plugins (synth-open/plug_ui.cpp), the caller returns
 #define FF_GMP_PLUG_SAT_SHOW_OR_RETURN()                              \
     plugUiSatList(&saturationListData);                               \

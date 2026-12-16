@@ -8,12 +8,14 @@
 #                                   --warn-proven only warns. release_gate.sh does the same before the simulator (IMAGE_CHECK_ONLY=1 stops after it)
 # With REAL_IMAGE (a built release .ptf) the same image is also cut so that its last sector holds 0x100 B: the gate must fail on it.
 # The SDRAM floor (SDRAM_MIN 16384 B) has its own block at the end: the figure from SDRAM_FREE or from the BUILD.txt next to the image, RED below the floor.
+# The flash ledger checks (stale row, reserve, declared growth, shared kernels) have their own block at the end, each with a negative control.
 # The positive case of the gate on a real image is the full release_gate.sh run (it takes minutes, the simulator runs).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 bad=0
 export SDRAM_FREE=519416   # the 1.4.0 release image, the SDRAM check of the gate has its own block at the end
+export FLASH_LEDGER=off    # the flash ledger checks have their own block at the end (the test images are not in the committed ledger)
 ok()   { echo "ok   $*"; }
 fail() { echo "FAIL $*"; bad=$((bad+1)); }
 
@@ -145,6 +147,71 @@ printf 'firmware: PolyendTracker_FF_9.9.9.ptf\nfree: 25772\n' > "$bt"
 ( unset SDRAM_FREE; gatep 2 "BUILD.txt without an sdram line (built before the check)" "$tmp/bt/PolyendTracker_FF_9.9.9.ptf" )
 rm -f "$bt"
 ( unset SDRAM_FREE; gatep 2 "no BUILD.txt and no SDRAM_FREE" "$tmp/bt/PolyendTracker_FF_9.9.9.ptf" )
+
+# Flash ledger (flash_ledger.py gate, PLAN.md 4.2): FLASH_LEDGER points at a temporary ledger whose last row is the p_good image (end 0xFB900 = 1030400).
+# Each check has a negative control that goes RED, then the repaired input goes GREEN. FLASH_RC=1 makes the run a release candidate, FLASH_DIFF_FILES the commit's file list.
+H=$'commit\tfeature\tunpadded\ttail_pad\tend\tdelta\tplus_itc_free\tmini_itc_free\tsdram_free'
+ledger() { # <file> <feature> <unpadded> <delta> <plus itc> <mini itc> [end]   (previous row: unpadded 1029800)
+    printf '# test ledger\n%s\naaaaaaa1\tbaseline\t1029800\t100\t1029900\t0\t64\t72\t345792\naaaaaaa2\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t345792\n' "$H" "$2" "$3" "$((1030400 - $3))" "${7:-1030400}" "$4" "$5" "$6" > "$1"
+}
+LG="$tmp/ledger.tsv"
+gatel() { # <expect rc> <label> [env assignments are set by the caller]
+    IMAGE="$tmp/p_good.ptf" IMAGE_CHECK_ONLY=1 FLASH_LEDGER="$LG" "$here/release_gate.sh" > "$tmp/o" 2>&1; local rc=$?
+    if [ "$rc" = "$1" ]; then ok "release_gate ledger: $2 -> $rc"; else fail "release_gate ledger: $2: want $1 got $rc"; sed 's/^/     /' "$tmp/o" | head -8; fi
+}
+ledger "$LG" "small feature" 1030000 200 64 72
+FLASH_RC=1 gatel 0 "last row matches the image, delta +200, reserve ok"
+grep -q "release gate: flash ledger: reserve ok" "$tmp/o" && grep -q "growth ok (+200 B of 512 B, default)" "$tmp/o" && ok "gate prints the reserve and growth lines" || { fail "ledger ok lines"; sed 's/^/     /' "$tmp/o"; }
+ledger "$LG" "small feature" 1030000 200 64 72 1030404
+FLASH_RC=1 gatel 1 "stale row: ends 0xFB904, the image ends 0xFB900 (negative control)"
+grep -q "release gate: FAIL - flash ledger" "$tmp/o" && grep -q "stale ledger" "$tmp/o" && ok "stale message" || { fail "stale message"; sed 's/^/     /' "$tmp/o"; }
+LG="$tmp/missing.tsv"; gatel 2 "no ledger file"; LG="$tmp/ledger.tsv"
+ledger "$LG" "small feature" 1030000 999 64 72
+FLASH_RC=1 gatel 1 "delta column that is not unpadded minus the previous row"
+# reserve: PROVEN_END 0xFC000 = 1032192, unpadded 1030000: 2192 B of room
+ledger "$LG" "small feature" 1030000 200 64 72
+PROVEN_END=0xFC000 FLASH_RC=1 gatel 0 "reserve 2192 B >= 2048"
+PROVEN_END=0xFC000 FLASH_RC=1 FLASH_RESERVE=2193 gatel 1 "reserve 2192 B < 2193 (negative control)"
+grep -q "reserve: 2192 B" "$tmp/o" && ok "reserve message names the room" || { fail "reserve message"; sed 's/^/     /' "$tmp/o"; }
+PROVEN_END=0xFC000 FLASH_RC=0 FLASH_RESERVE=4096 gatel 0 "reserve below the floor but FLASH_RC=0 (not a release candidate)"
+grep -q "reserve not enforced" "$tmp/o" && ok "not-enforced line" || { fail "not enforced line"; sed 's/^/     /' "$tmp/o"; }
+ledger "$LG" "fix(sequencer): a fix merge" 1030000 200 64 72
+PROVEN_END=0xFC000 FLASH_RC=1 FLASH_RESERVE=4096 gatel 0 "reserve below the floor, a fix merge passes"
+PROVEN_END=0xFC000 FLASH_RC=1 FLASH_RESERVE=4096 FLASH_CLASS=feature gatel 0 "a fix feature text passes whatever the class override says"
+ledger "$LG" "small feature" 1030000 200 64 72
+PROVEN_END=0xFC000 FLASH_RC=1 FLASH_RESERVE=4096 FLASH_CLASS=fix gatel 0 "Flash-Class fix passes below the floor"
+# declared growth: default 512, the trailer or FLASH_BUDGET raises it
+# +600 B: the previous row ends 600 B lower than the last one
+printf '# t\n%s\naaaaaaa1\tbaseline\t1029400\t100\t1029500\t0\t64\t72\t345792\naaaaaaa2\tfeature +600\t1030000\t400\t1030400\t600\t64\t72\t345792\n' "$H" > "$LG"
+FLASH_RC=0 gatel 1 "growth +600 B over the default 512 B (negative control)"
+grep -q "growth: row aaaaaaa grew the image by 600 B, the budget is 512 B" "$tmp/o" && ok "growth message names delta and budget" || { fail "growth message"; sed 's/^/     /' "$tmp/o"; }
+FLASH_RC=0 FLASH_BUDGET=600 gatel 0 "growth +600 B within a declared Flash-Budget 600"
+FLASH_RC=0 FLASH_BUDGET=599 gatel 1 "growth +600 B over a declared Flash-Budget 599"
+FLASH_RC=0 FLASH_BUDGET=abc gatel 1 "Flash-Budget that is not a number"
+# the Flash-Budget trailer of the row's commit: a temporary repository with three commits
+R="$tmp/repo"; mkdir -p "$R"; git -C "$R" init -q . && git -C "$R" config user.email t@t && git -C "$R" config user.name t && git -C "$R" config commit.gpgsign false
+echo 1 > "$R/f"; git -C "$R" add f; git -C "$R" commit -q -m "feat: plain"; c1="$(git -C "$R" rev-parse HEAD)"
+echo 2 > "$R/f"; git -C "$R" commit -q -am "feat: declared" -m "body" -m "Flash-Budget: 700"; c2="$(git -C "$R" rev-parse HEAD)"
+echo 3 > "$R/f"; git -C "$R" commit -q -am "feat: bad trailer" -m "Flash-Budget: lots"; c3="$(git -C "$R" rev-parse HEAD)"
+lg2() { printf '# t\n%s\naaaaaaa1\tbaseline\t1029400\t100\t1029500\t0\t64\t72\t345792\n%s\tfeature +600\t1030000\t400\t1030400\t600\t64\t72\t345792\n' "$H" "$1" > "$tmp/l2.tsv"; }
+glg() { python3 -I "$here/flash_ledger.py" gate --ledger "$tmp/l2.tsv" --root "$R" --image-end 0xFB900 --proven 0xFEFFC "$@" > "$tmp/o" 2>&1; }
+lg2 "$c1"; glg; [ $? = 1 ] && ok "no trailer: default 512 B, +600 is RED (negative control)" || { fail "no trailer"; sed 's/^/     /' "$tmp/o"; }
+lg2 "$c2"; glg; [ $? = 0 ] && grep -q "of 700 B" "$tmp/o" && ok "Flash-Budget: 700 trailer read from the commit, +600 passes" || { fail "trailer 700"; sed 's/^/     /' "$tmp/o"; }
+lg2 "$c3"; glg; [ $? = 1 ] && ok "Flash-Budget: lots is RED" || { fail "bad trailer"; sed 's/^/     /' "$tmp/o"; }
+# shared kernels: the commit touched core/AudioEngine, core/libs/Audio or core/source/mtSequencer*: Plus and Mini ITC free are needed in the row
+ledger "$LG" "audio kernel change" 1030000 200 - -
+FLASH_RC=0 FLASH_DIFF_FILES="core/AudioEngine/mtAudioEngine.cpp" gatel 1 "AudioEngine touched, no ITC figures in the row (negative control)"
+grep -q "shared kernels: core/AudioEngine" "$tmp/o" && ok "kernel message names the file" || { fail "kernel message"; sed 's/^/     /' "$tmp/o"; }
+FLASH_RC=0 FLASH_DIFF_FILES="core/libs/Audio/effect.cpp" gatel 1 "core/libs/Audio touched, no ITC figures (negative control)"
+FLASH_RC=0 FLASH_DIFF_FILES="core/source/mtSequencerPlay.cpp" gatel 1 "mtSequencer* touched, no ITC figures (negative control)"
+FLASH_RC=0 FLASH_DIFF_FILES="core/interface/x.cpp synth-open/y.cpp" gatel 0 "no kernel touched, ITC figures not needed"
+ledger "$LG" "audio kernel change" 1030000 200 64 -
+FLASH_RC=0 FLASH_DIFF_FILES="core/AudioEngine/mtAudioEngine.cpp" gatel 1 "AudioEngine touched, Mini ITC missing (negative control)"
+ledger "$LG" "audio kernel change" 1030000 200 64 72
+FLASH_RC=0 FLASH_DIFF_FILES="core/AudioEngine/mtAudioEngine.cpp" gatel 0 "AudioEngine touched, Plus and Mini ITC in the row"
+grep -q "shared kernels ok" "$tmp/o" && ok "kernel ok line" || { fail "kernel ok line"; sed 's/^/     /' "$tmp/o"; }
+# the committed ledger of this tree parses and its last row passes the checks that need no image
+python3 -I "$here/flash_ledger.py" gate --ledger "$here/../flash_ledger.tsv" --root "$here/../.." --proven 0xFEFFC --rc > "$tmp/o" 2>&1 && ok "committed flash_ledger.tsv: last row passes" || { fail "committed ledger"; sed 's/^/     /' "$tmp/o"; }
 # the plugin set: every .plg and .plgi the lock pins has to be in PLG_DIR (the sha256 check of the simulator skips a file that is not there)
 printf '{"sets":{"a":{"files":{"x.plg":"0","x.plgi":"0","x.json":"0"}},"b":{"files":{"alco.plg":"0","alco.plgi":"0","alco.wasm":"0"}}}}\n' > "$tmp/lock.json"
 mkdir "$tmp/pd"; for f in x.plg x.plgi alco.plg alco.plgi; do : > "$tmp/pd/$f"; done
@@ -161,6 +228,23 @@ grep -q "FAIL - plugin set incomplete" "$tmp/o" && grep -q "alco.plg" "$tmp/o" &
 pgate 1 "x.plgi missing (negative control)" "$tmp/pd"
 grep -q "x.plgi" "$tmp/o" && ok "plugin set message names x.plgi" || { fail "plugin set message x.plgi"; sed 's/^/     /' "$tmp/o"; }
 pgate 2 "PLG_DIR that is not a folder" "$tmp/nodir"
+# The SKIP guard (negative controls): a gate that skipped a scenario is not a pass.
+sgate() { # <expect rc> <label> [env...]   release_gate.sh past the image checks, with the stand-in simulator $tmp/sim.sh
+    local want="$1" label="$2"; shift 2
+    env -u EXTERNAL_SRC_EFFECTS_OS IMAGE="$tmp/t0e48.ptf" PLG_DIR="$tmp/pd" EXTERNAL_LOCK="$tmp/lock.json" OLD_REF=HEAD LOG="$tmp/sim.log" RELEASE_GATE_SIM="$tmp/sim.sh" "$@" "$here/release_gate.sh" > "$tmp/o" 2>&1; local rc=$?
+    if [ "$rc" = "$want" ]; then ok "release_gate SKIP guard: $label -> $rc"; else fail "release_gate SKIP guard $label: want $want got $rc"; sed 's/^/     /' "$tmp/o" | head -8; fi
+}
+: > "$tmp/pd/alco.plg"; : > "$tmp/pd/x.plgi"
+printf '#!/usr/bin/env bash\necho "ran" > "%s/sim.ran"\necho "ok    A1 a"\necho "RESULT: GREEN (1 checks)"\n' "$tmp" > "$tmp/sim.sh"; chmod +x "$tmp/sim.sh"
+mkdir -p "$tmp/eos"
+rm -f "$tmp/sim.ran"
+sgate 2 "EXTERNAL_SRC_EFFECTS_OS unset" 
+[ ! -e "$tmp/sim.ran" ] && grep -q "EXTERNAL_SRC_EFFECTS_OS is unset" "$tmp/o" && ok "unset variable stops before the simulator" || { fail "unset variable did not stop before the simulator"; sed 's/^/     /' "$tmp/o" | head -5; }
+sgate 2 "EXTERNAL_SRC_EFFECTS_OS not a folder" EXTERNAL_SRC_EFFECTS_OS="$tmp/nodir"
+sgate 0 "variable set, no SKIP line (positive control)" EXTERNAL_SRC_EFFECTS_OS="$tmp/eos"
+printf '#!/usr/bin/env bash\necho "ok    A1 a"\necho "     SKIP: no insert twin sources (effects-os checkout at the pinned tag)"\necho "RESULT: GREEN (1 checks)"\n' > "$tmp/sim.sh"
+sgate 1 "simulator printed SKIP although the variable is set" EXTERNAL_SRC_EFFECTS_OS="$tmp/eos"
+grep -q "FAIL - the simulator skipped" "$tmp/o" && ok "SKIP message names the guard" || { fail "SKIP message"; sed 's/^/     /' "$tmp/o" | head -5; }
 echo
 [ "$bad" = 0 ] && { echo "release_gate_tail_test: all passed"; exit 0; }
 echo "release_gate_tail_test: $bad failed"; exit 1

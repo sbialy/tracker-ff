@@ -1,5 +1,5 @@
 // Capture, the take logic (ref/capture-move-redesign.md, mtCapture.h). In the release image this file is the Capture tenant of the card module
-// /Plugins/Ext/extras.plg (ext_abi.h EXT_SUB_CAPTURE, synth-open/modit/extras.ld), linked against the exact image, the image reaches it
+// /Plugins/Ext/extras-abi<major>.plg (ext_abi.h EXT_SUB_CAPTURE, synth-open/modit/extras.ld), bound to the extras ABI, the image reaches it
 // through ext_hooks.capture (Sequencer::captureOp). Elsewhere (the ui_shot host, an image without the module) it is linked in.
 // The image's tap writes every played note into the ring (mtSequencer_capture.cpp). Here, from the main loop only:
 //  - the take: the run of notes since the last gap. A note on that comes kCaptureGapSec after the moment no note was held any more starts a

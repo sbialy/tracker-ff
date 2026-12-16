@@ -48,7 +48,7 @@ bool selftestReady()
     }
     if (!ext_hooks.selftest)
     {
-        mtPopups.showInfoPopup("Self test needs extras.plg", line2 && *line2 ? line2 : "Copy extras.plg to Plugins/Ext");
+        mtPopups.showInfoNotice("Self test needs the extras file", line2 && *line2 ? line2 : "Copy it to Plugins/Ext");
         return false;
     }
     if (!s_setup)

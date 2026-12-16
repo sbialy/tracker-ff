@@ -1,0 +1,5 @@
+# Vendored from tracker-ce (Polyend Tracker Community Edition), keep these files a plain copy of upstream.
+repo origin/main 95333a0870c2722c15795f7596425e8e882ec3e1
+psyn_plugin.h          synth/include/PolySynth/psyn_plugin.h  verbatim, PSYN_API_VERSION 1
+psyn_loader_core.h     synth/source/synths/PsynLoader.cpp     lines 30-185, 365-407, 1106-1117 verbatim between the markers
+licence                LICENSE                                 copied to licenses/LICENSE-tracker-ce-psyn-host.txt

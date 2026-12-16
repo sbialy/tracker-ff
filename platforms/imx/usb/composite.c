@@ -197,9 +197,13 @@ void USB_DeviceTaskFn(void* deviceHandle)
 }
 #endif
 
-void USB_DeviceReset()
+// The host is gone or starts over (a bus reset, VBUS lost, our own re-enumeration): the composite is unconfigured, and no note off comes for a
+// note the host held (review 2.1 R2-3). usb_bus_lost is taken by UsbMidiImpl::takeBusLost in the audio interrupt (midiUpdate), which lets
+// go of the USB keys, pedal and bend, the MIDI Remote keys, and re-sends the MPE out zone. The original sets the same flag (usb_dev.c).
+volatile uint8_t usb_bus_lost = 0U;
+
+static void USB_DeviceCompositeBusLost(void)
 {
-    USB_DeviceStop(g_composite.deviceHandle);
     g_composite.attach = 0;
     g_composite.currentConfiguration = 0U;
     g_composite.mscDisk.stop = 0U;
@@ -207,6 +211,13 @@ void USB_DeviceReset()
     g_composite.cdcVcom.attach = 0U;
     USB_DeviceAudioRecorderStatusReset();
     USB_DeviceAudioPlayerStatusReset();
+    usb_bus_lost = 1U;
+}
+
+void USB_DeviceReset()
+{
+    USB_DeviceStop(g_composite.deviceHandle);
+    USB_DeviceCompositeBusLost();
     SDK_DelayAtLeastUs(5000, SDK_DEVICE_MAXIMUM_CPU_CLOCK_FREQUENCY);
     USB_DeviceRun(g_composite.deviceHandle);
 }
@@ -232,13 +243,7 @@ usb_status_t USB_DeviceCallback(usb_device_handle handle, uint32_t event, void* 
     {
         case kUSB_DeviceEventBusReset:
         {
-            g_composite.attach = 0;
-            g_composite.currentConfiguration = 0U;
-            g_composite.mscDisk.stop = 0U;
-            g_composite.audioUnified.attach = 0U;
-            g_composite.cdcVcom.attach = 0U;
-            USB_DeviceAudioRecorderStatusReset();
-            USB_DeviceAudioPlayerStatusReset();
+            USB_DeviceCompositeBusLost();
             error = kStatus_USB_Success;
 #if (defined(USB_DEVICE_CONFIG_EHCI) && (USB_DEVICE_CONFIG_EHCI > 0U)) ||                          \
   (defined(USB_DEVICE_CONFIG_LPCIP3511HS) && (USB_DEVICE_CONFIG_LPCIP3511HS > 0U))
@@ -254,13 +259,7 @@ usb_status_t USB_DeviceCallback(usb_device_handle handle, uint32_t event, void* 
 #if (defined(USB_DEVICE_CONFIG_DETACH_ENABLE) && (USB_DEVICE_CONFIG_DETACH_ENABLE > 0U))
         case kUSB_DeviceEventDetach:
         {
-            g_composite.attach = 0;
-            g_composite.currentConfiguration = 0U;
-            g_composite.mscDisk.stop = 0U;
-            g_composite.audioUnified.attach = 0U;
-            g_composite.cdcVcom.attach = 0U;
-            USB_DeviceAudioRecorderStatusReset();
-            USB_DeviceAudioPlayerStatusReset();
+            USB_DeviceCompositeBusLost();
             error = kStatus_USB_Success;
         }
         break;

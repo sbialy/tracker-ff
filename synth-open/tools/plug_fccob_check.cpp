@@ -1,8 +1,8 @@
-// Host check (NOT firmware) of the FTFE PGM8 data byte order used by synth-open/plug_bench.cpp.
+// Host check (NOT firmware) of the FTFE PGM8 data byte order used by synth-open/plug_nvm.cpp.
 // Models the controller as the RM describes it: FCCOB4..7 = the longword programmed at addr, FCCOB4 = bits 31-24,
 // FCCOB8..B = the longword at addr + 4. The flash is little endian, so a byte read at addr is bits 7-0 of the longword.
-// Builds the real flash text of a .plg (header, rebase table, run address like the bench: textRun = 0x1001E000), runs
-// every 8 byte phrase through pgm8Fccob() (the function the bench uses) and compares the readback with the source.
+// Builds the real flash text of a .plg (header, rebase table, run address like the old bench: textRun = 0x1001E000), runs
+// every 8 byte phrase through pgm8Fccob() (the function plug_nvm.cpp uses) and compares the readback with the source.
 // The pre-fix mapping (FCCOB(4+i) = data8[i], run 2) is run as well and must FAIL with 29 against 09 at +0 for dirt.plg.
 //   usage: plug_fccob_check <dirt.plg> [run address, default 0x1001e000]
 #include "../plug_fccob.h"

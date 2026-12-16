@@ -7,16 +7,23 @@
 #include "PolySynth/sdk/InstrumentVoice.h"
 #include "audio/synth_engine.h"   // synth-open/ot: SynthVoice, SynthParams, SynthNote, SynthSlotScratch (the engines' interface)
 #include "plug_abi.h"
+#include "note_vel.h"   // PLUG_EXT_NOTE: the real note velocity for a plugin engine (ABI 1.6)
 #include "plug_chord.h"   // PLUG_CHORD_COUNT: the 77 chords of the MIDI Chord FX
+#include "sample_slot.h"   // the slot cache rule of PLUG_EXT_SAMPLE, the MK66 host's too
 #include "plug_files_imx.h"   // PLUG_EXT_FILES behind one call: plug::imxFiles (plug_host.cpp on the unit, a trap in the plus sim guest)
 #include "../../source/tapeFx.h"   // the Tape Stop / Start curves, shared with the sample voice and the MK66 synth parts
 #include "../../source/mtTuning.h"   // the project tuning (Project Settings, Scala): the same note pitch as the MK66 shim
+#include "../SynthVaryRule.h"   // synthvary::g_moduleCpuRule (ABI 1.5 cpu_rules)
+#include "plug_cpu_rules.h"     // plug::cpuRulesCopy, cpuRulesFind: the copy and the lookup of the MK66 host (plug_synth.cpp), the same lines
+#include "plug_synth_check.h"   // plug::checkSynthDesc, checkSynthExt: the MK66 checkDesc and checkSynth against the slot (finding 12)
 
 #if !defined(PLUS_SYNTH_HARNESS)
 #include "plug_imx.h"
+#include "cr_section_macros.h"   // __NOINIT: the rule tables sit in SDRAM
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -127,8 +134,8 @@ int h_plug_tag = -1;   // the note id (noteTag) the last note on saw: the lib de
 int h_plug_offs, h_plug_offhit, h_plug_ons, h_plug_reused;
 #endif
 #if defined(PLATFORM_IMX) && !defined(UI_SHOT_HOST)
-// SRAM_OC on IMX (CPU only): its 96 B of initialised .data sat 184 B under the 0x800 boundary that qh_buffer pins .bss to on the Mini,
-// 185 B more would have moved .bss up by 2,048 B (synth-open/tools/imx_sram_cliff.py)
+// SRAM_OC on IMX (CPU only): out of the DTC, whose free room the Mini has little of (the old 0x800 .bss cliff is gone since 294b5897,
+// synth-open/tools/imx_sram_cliff.py prints the DTC free figure)
 __attribute__((section(".data.$RAM3"))) SlotEngine g_slots[kSlots];
 __attribute__((section(".data.$RAM3"))) PendingChord g_pending[kParts];   // 12 B, CPU only, with g_slots out of the DTC
 __attribute__((section(".data.$RAM3"))) NoteTag g_tag;
@@ -179,6 +186,31 @@ __attribute__((section(".bss.$RAM3"))) StatePool g_pool;
 #else
 StatePool g_pool;
 #endif
+
+// ABI 1.5 cpu_rules (plug_abi.h): the rules of the engine in each slot, copied at attach (plug::cpuRulesCopy keeps the entries that pass
+// the checks, the engine's own table may sit anywhere in its code), asked by the Patch Vary through synthvary::g_moduleCpuRule. One table
+// per slot, 3 x 196 B in SDRAM (not SRAM_OC or the DTC: both are nearly full on the Mini). No initial value and no constructor: a table
+// counts only while its slot has an engine, and attach writes it before the engine is registered
+#if defined(PLATFORM_IMX) && !defined(UI_SHOT_HOST) && !defined(PLUS_SYNTH_HARNESS)
+__NOINIT(EXTERNAL_RAM) plug::CpuRuleTable g_cpu[kSlots];
+#else
+plug::CpuRuleTable g_cpu[kSlots];
+#endif
+static_assert(std::is_trivially_default_constructible_v<plug::CpuRuleTable>, "SDRAM: no static constructor");
+
+// synthvary::g_moduleCpuRule: the rules the attached engine of type typeId declares for the parameter `name` (a CAP and a MASK rule of
+// the same parameter both count). False = the module has none for it (an engine of ABI 1.4 and older, or a parameter it does not list),
+// the host table in SynthVaryRule.h answers
+bool moduleCpuRule(int typeId, const char* name, float* cap, uint32_t* mask)
+{
+    for (int i = 0; i < kSlots; i++)
+    {
+        const SlotEngine& s = g_slots[i];
+        if (!s.ext || s.typeId != typeId) continue;
+        return plug::cpuRulesFind(g_cpu[i], s.ext->params, int(s.ext->param_count), name, cap, mask);
+    }
+    return false;
+}
 
 PartState* statePtr(int i) { return std::launder(reinterpret_cast<PartState*>(g_pool.mem[i])); }
 bool keyHeld(int i);   // a live voice plays the key (after PlugVoice)
@@ -292,6 +324,7 @@ class PlugVoice final : public InstrumentVoice
             tuneSt = s->typeId == int(InstrumentTypeId::kChiptuneSynth) ? tuneOff : 0.0f;
             vel = float(event.data.note.velocity) * (1.0f / 127.0f);
             n.velocity = s->ext->volume_param < 0 ? vel : 1.0f;
+            notevel::set(event.data.note.velocity);   // PLUG_EXT_NOTE: the note's own velocity, whatever the engine has for Volume (open_synth.cpp noteOnNow)
             n.reused = reused;
             n.overlap = reused && v.gate;
             // a pending MIDI Chord of the part is for this note on only, any note on of the part clears it (open_synth.cpp noteOn)
@@ -309,6 +342,7 @@ class PlugVoice final : public InstrumentVoice
             // the channel becomes a tail (open_synth.cpp noteOn)
             part = event.channel < kParts ? uint8_t(event.channel) : uint8_t(0);
             st->part = part;
+            v.slot = part;   // SynthVoice.slot is the part (plug_abi.h), as on the MK66 (open_synth.cpp noteOnNow)
             PartCtl& ctl = g_ctl[part];
             if (ctl.reqMode)
                 tapeBegin(ctl);   // the note of the step takes the run (open_synth.cpp noteOn)
@@ -647,27 +681,37 @@ bool waveFileParam(const plug_synth_param& p)
     return p.fmt == PLUG_FMT_INT && p.min == 0.0f && p.max == 1024.0f && n > 5 && !std::strcmp(p.name + n - 5, " File");
 }
 
-// The value text of a wave file parameter (open_cold.cpp waveLabel, no stored path): 0 is "Sine" (ALCO plays its sine for no file), an index past the end of the
-// list "Missing", otherwise the file's name without its folder and .wav, cut to 20 characters keeping the last 10 behind a ~
-std::string waveLabel(long u)
+// The value text of a wave file parameter, open_cold.cpp waveLabel: the pinned path (field 101) wins while it is in force for this param and
+// value, because it is what the part plays (finding 6), else the list entry u - 1. 0 is the engine's word (enum_names[0], OXIDE "None") or
+// "Sine" (ALCO), an index past the end of the list "Missing", a pinned file that is not on the card "? name". Otherwise the file's name without
+// its folder and .wav, cut to 20 characters keeping the last 10 behind a ~. param: the parameter's index, -1 for no pin lookup
+std::string waveLabel(long u, const char* zero, int param)
 {
     constexpr size_t kLabel = 20;
-    if (u <= 0) return "Sine";
     char path[plug::kWavePathBytes];
-    if (plug::imxFiles(plug::kFilesName, uint32_t(u - 1), 0, path, sizeof path, nullptr) < 0) return "Missing";
+    const bool pinned = param >= 0 && u > 0 && u < 4096
+                        && plug::imxFiles(plug::kSamplePin, uint32_t(param) << 8 | uint32_t(u) << 20, plug::kSampleLabel, path, sizeof path, nullptr) > 0;
+    if (!pinned)
+    {
+        if (u <= 0) return zero ? zero : "Sine";
+        if (plug::imxFiles(plug::kFilesName, uint32_t(u - 1), 0, path, sizeof path, nullptr) < 0) return "Missing";
+    }
     const char* base = std::strrchr(path, '/');
     base = base ? base + 1 : path;
     size_t n = std::strlen(base);
     if (n > 4 && base[n - 4] == '.' && (base[n - 3] | 0x20) == 'w' && (base[n - 2] | 0x20) == 'a' && (base[n - 1] | 0x20) == 'v') n -= 4;
-    if (n <= kLabel) return std::string(base, n);
+    const bool gone = pinned && plug::imxFiles(plug::kFilesHas, 0, 0, nullptr, 0, path) == 0;
+    const size_t limit = gone ? kLabel - 2 : kLabel;
+    std::string cut = gone ? "? " : "";
+    if (n <= limit) return cut.append(base, n);
     constexpr size_t kTail = 10;
-    std::string cut(base, kLabel - kTail - 1);
+    cut.append(base, limit - kTail - 1);
     cut += '~';
     cut.append(base + n - kTail, kTail);
     return cut;
 }
 
-std::string formatValue(const plug_synth_param& d, float v)
+std::string formatValue(const plug_synth_param& d, float v, int param = -1)
 {
     char buf[24];
     switch (d.fmt)
@@ -702,7 +746,7 @@ std::string formatValue(const plug_synth_param& d, float v)
         case PLUG_FMT_SEMI: snprintf(buf, sizeof(buf), "%ld st", roundf32(v)); break;
         case PLUG_FMT_CENTS: snprintf(buf, sizeof(buf), "%ld c", roundf32(v)); break;
         case PLUG_FMT_INT:
-            if (waveFileParam(d)) return waveLabel(roundf32(v));   // the MK66 waveLabel for an index with no stored path (a stock patch has none)
+            if (waveFileParam(d)) return waveLabel(roundf32(v), d.enum_names ? d.enum_names[0] : nullptr, param);   // the MK66 waveLabel
             snprintf(buf, sizeof(buf), "%ld", roundf32(v));
             break;
         case PLUG_FMT_RATIO: fixedText(buf, sizeof(buf), 0.25f * float(std::clamp(int(roundf32(v)), 0, 47) + 1), 2, ""); break;
@@ -747,7 +791,7 @@ void makeMetadata(int slot, uint32_t gen, Patch::Metadata& m)
         q.valueFormatter = [d, slot, gen](const Patch&, Patch::paramvalue_t value) -> std::string
         {
             if (!g_slots[slot].ext || g_slots[slot].gen != gen) return {};
-            return formatValue(*d, value);
+            return formatValue(*d, value, int(d - g_slots[slot].ext->params));   // the index: the pin lookup of a wave file row
         };
     }
     Layout layout;
@@ -836,6 +880,7 @@ void registerSlot(int slot)
 void setRegistry(InstrumentTypeRegistry* registry)
 {
     g_registry = registry;
+    synthvary::g_moduleCpuRule = moduleCpuRule;   // a plain pointer, no static constructor
     for (int slot = 0; slot < kSlots; slot++)
         if (g_slots[slot].ext) registerSlot(slot);
 }
@@ -944,7 +989,8 @@ void partNotePress(int part, uint8_t chan, uint8_t press)
 
 #if defined(PLUS_SYNTH_HARNESS)
 // harness only: the part's controls (h2_part_probe, the plugpart poke): 0 voices on, 1 bend range * 100, 2 table transpose * 100, 3 table gain * 100,
-// 4 tape run mode, 5 tape position, 6 tape request mode, 7 tape run total
+// 4 tape run mode, 5 tape position, 6 tape request mode, 7 tape run total, 8 and up the sample slot (smpProbe)
+int smpProbe(int part, int f);
 int partProbe(int part, int f)
 {
     if (part < 0 || part >= kParts) return -1;
@@ -959,7 +1005,7 @@ int partProbe(int part, int f)
         case 5: return int(c.pos);
         case 6: return c.reqMode;
         case 7: return int(c.total);
-        default: return -1;
+        default: return smpProbe(part, f);
     }
 }
 // harness only: voice i of the probe (h2_mpe_voice), field f: 0 on, 1 part, 2 note, 3 member channel, 4 gate, 5 raw member bend, 6 pressure, 7 note id
@@ -1014,6 +1060,74 @@ int32_t filesNextPath(const char* path, char* out, uint32_t cap)
 }
 const plug_ext_files kFiles = { sizeof(plug_ext_files), filesCount, filesName, filesRead, filesWaveRef, filesReadPath, filesNextPath };
 
+// PLUG_EXT_SAMPLE (plug_abi.h): one SDRAM slice per part, the same 3 x 64 KB and cap as the MK66 (plug_synth.cpp). load reads the file the part's
+// pin names while `param` still has the pinned value (patch field 101, Synth_auto_imx.inc), else the list entry of the value (the values
+// service() was handed) and pins that entry's path, as the MK66 does. get is audio context.
+// frames goes to 0 before a new read and is set last, one aligned store each. The card side is plug::imxFiles kSampleLoad / kSampleInfo.
+#if defined(PLATFORM_IMX) && !defined(UI_SHOT_HOST) && !defined(PLUS_SYNTH_HARNESS)
+#define PSV_SDRAM __NOINIT(EXTERNAL_RAM)
+#else
+#define PSV_SDRAM
+#endif
+PSV_SDRAM int16_t g_smpData[kParts][PLUG_SAMPLE_FRAMES];
+PSV_SDRAM plug_sample g_smp[kParts];
+PSV_SDRAM char g_smpKey[kParts][plug::kWavePathBytes];   // the path (or "#<value>" past the list) the slice holds
+PSV_SDRAM int32_t g_smpStatus[kParts];
+PSV_SDRAM uint16_t g_smpCalls[kParts];   // sample_slot.h: cache hits since a NONE or CARD answer
+PSV_SDRAM int g_svcType;   // the type id of the engine whose service runs (kSampleEngine), set before every service, read only inside one
+#undef PSV_SDRAM
+bool g_smpUp;
+uint32_t g_smpSerial;
+const float* g_svcValues;
+uint32_t g_svcCount;
+const plug_sample kNoSample = {};
+int32_t smpLoad(uint32_t part, uint32_t param)
+{
+    if (!g_inService) return PLUG_FILES_E_CONTEXT;
+    if (part >= uint32_t(kParts) || !g_svcValues || param >= g_svcCount) return PLUG_FILES_E_NONE;
+    if (!g_smpUp)
+    {
+        std::memset(g_smp, 0, sizeof g_smp);
+        std::memset(g_smpKey, 0, sizeof g_smpKey);
+        std::memset(g_smpStatus, 0, sizeof g_smpStatus);
+        std::memset(g_smpCalls, 0, sizeof g_smpCalls);
+        g_smpUp = true;
+    }
+    if (g_svcType >= 0) plug::imxFiles(plug::kSampleEngine, uint32_t(g_svcType), 0, nullptr, 0, nullptr);   // field 101 is this engine's
+    const int idx = int(g_svcValues[param] + 0.5f);
+    char key[plug::kWavePathBytes] = {};
+    const uint32_t pin = part | param << 8 | uint32_t(idx) << 20;   // plug_files_imx.h kSamplePin
+    const bool byPath = plug::imxFiles(plug::kSamplePin, pin, 0, key, sizeof key, nullptr) > 0;
+    if (!byPath && idx > 0 && plug::imxFiles(plug::kFilesName, uint32_t(idx - 1), 0, key, sizeof key, nullptr) < 0) snprintf(key, sizeof key, "#%d", idx);
+    const plug::SlotAct act = plug::sampleSlotAct(key, g_smpKey[part], g_smpStatus[part], g_smpCalls[part]);
+    if (act == plug::SlotAct::kKeep)
+    {   // a patch loaded since with the same file and no pin of its own gets the pin too (the key alone would skip it, finding 8)
+        if (!byPath && key[0] && key[0] != '#' && g_smpStatus[part] > 0) plug::imxFiles(plug::kSamplePin, pin, 1, nullptr, 0, key);
+        return g_smpStatus[part];
+    }
+    plug_sample& out = g_smp[part];
+    *static_cast<volatile uint32_t*>(&out.frames) = 0;
+    if (act == plug::SlotAct::kRetry) plug::imxFiles(plug::kSampleQuiet, 0, 0, nullptr, 0, nullptr);   // a retry fails without the popup
+    const int32_t r = idx > 0 ? plug::imxFiles(plug::kSampleLoad, uint32_t(idx - 1), 0, g_smpData[part], PLUG_SAMPLE_FRAMES, byPath ? key : nullptr) : 0;
+    if (act == plug::SlotAct::kLoad || r > 0) out.serial = ++g_smpSerial;   // a retry that fails again changes nothing the engine sees
+    if (r > 0)
+    {
+        const uint32_t info = uint32_t(plug::imxFiles(plug::kSampleInfo, 0, 0, nullptr, 0, nullptr));
+        out.data = g_smpData[part];
+        out.rate = info & 0xFFFFFFu;
+        out.base_note = info >> 24;
+        std::atomic_signal_fence(std::memory_order_release);   // data, rate and base note are in place before frames says so (finding 9)
+        *static_cast<volatile uint32_t*>(&out.frames) = uint32_t(r);
+        // the patch keeps the file itself (field 101 on the next save): it plays the same WAV on a card whose list differs
+        if (!byPath && key[0] != '#') plug::imxFiles(plug::kSamplePin, pin, 1, nullptr, 0, key);
+    }
+    std::memcpy(g_smpKey[part], key, sizeof key);
+    g_smpStatus[part] = r;
+    return r;
+}
+const plug_sample* smpGet(uint32_t part) { return g_smpUp && part < uint32_t(kParts) ? &g_smp[part] : &kNoSample; }
+const plug_ext_sample kSample = { sizeof(plug_ext_sample), smpLoad, smpGet };
+
 // The host the engines see: the loader's host with a query that also offers PLUG_EXT_FILES (the unit's host and the sim guest's answer nothing
 // for it). A copy that stays: an engine may keep the pointer
 const plug_host* g_hostIn;
@@ -1025,15 +1139,32 @@ plug_host g_host;
 const void* hostQuery(uint32_t id)
 {
     if (id == PLUG_EXT_FILES) return &kFiles;
+    if (id == PLUG_EXT_SAMPLE) return &kSample;
     return g_hostIn && g_hostIn->query ? g_hostIn->query(id) : nullptr;
 }
 }   // namespace
+#if defined(PLUS_SYNTH_HARNESS)
+// harness only, PLUG_EXT_SAMPLE slot of the part: 8 frames, 9 load status, 10 serial, 11 first sample, 12 cache hits since a failed load
+int smpProbe(int part, int f)
+{
+    if (!g_smpUp) return f == 8 || f == 10 ? 0 : -1;
+    switch (f)
+    {
+        case 8: return int(g_smp[part].frames);
+        case 9: return g_smpStatus[part];
+        case 10: return int(g_smp[part].serial);
+        case 11: return g_smp[part].frames ? g_smpData[part][0] : 0;
+        case 12: return g_smpCalls[part];
+        default: return -1;
+    }
+}
+#endif
 
-int attach(int slot, uint32_t entryAddr, const plug_host* host)
+int attach(int slot, uint32_t entryAddr, const plug_host* host, const plug::Span* span, int32_t wantType, void (*guard)(bool))
 {
     if (host && host->struct_size <= sizeof(plug_host) && host->query)
     {
-        // the engines get the loader's host with the files query added (the same struct, level 2: PLUG_HOST_LEVEL)
+        // the engines get the loader's host with the files query added (the same struct, level 3: PLUG_HOST_LEVEL)
         g_hostIn = host;
         std::memcpy(&g_host, host, host->struct_size);
         g_host.query = hostQuery;
@@ -1041,36 +1172,45 @@ int attach(int slot, uint32_t entryAddr, const plug_host* host)
     }
     if (!g_registry) return -1;
     if (slot < 0 || slot >= kSlots) return -2;
-    detach(slot);
+    SlotEngine& s = g_slots[slot];
+    if (s.ext || s.work) detach(slot);   // the image's caller detached it already, under the audio lock (Synth::attachCardEngine)
+    const plug::Span none{};
+    const plug::Span& sp = span ? *span : none;
     const auto entry = reinterpret_cast<plug_entry_fn>(uintptr_t(entryAddr));
     const plug_desc* d = entry ? entry(host, (uint32_t(PLUG_ABI_MAJOR) << 16) | PLUG_ABI_MINOR) : nullptr;
-    if (!d || d->kind != PLUG_KIND_SYNTH || !d->query) return -3;
+    if (plug::checkSynthDesc(d, sp) != plug::kSynthOk) return -3;
     alignas(8) static uint8_t inst[16];   // a synth engine keeps its state in its own bss, the instance is unused (plug_desc 8 B)
     if (d->instance_size > sizeof inst) return -4;
     std::memset(inst, 0, sizeof inst);
     if (d->init && d->init(inst, host) != 0) return -6;
     const auto* x = static_cast<const plug_ext_synth*>(d->query(PLUG_EXT_SYNTH));
-    if (!x || x->struct_size < offsetof(plug_ext_synth, service) || !x->note_on || !x->note_off || !x->render || !x->params) return -4;
-    if (x->layout != kLayout) return -5;
-    SlotEngine& s = g_slots[slot];
+    // every table the editor, the patch files and the voices read, inside the slot, the manifest's type and the work cap (findings 12, 5, R2-17):
+    // nothing is registered for a file that says another type, a stock id included
+    constexpr plug::SynthLimits kLimits{ kLayout, uint32_t(ot::audio::kSynthParamMax), 10u, plug::kSynthWorkMax, 0u, 8u, 256u };
+    const plug::SynthCheck ck = plug::checkSynthExt(x, sp, kLimits, wantType);
+    if (ck != plug::kSynthOk) return int(ck);
     if (x->work_bytes)
     {
-        s.work = ::operator new(x->work_bytes, std::nothrow);
+        s.work = ::operator new(x->work_bytes, std::nothrow);   // at most kSynthWorkMax: the IMX malloc traps on a null (R2-1)
         if (!s.work) return -7;
         std::memset(s.work, 0, x->work_bytes);
         if (x->set_work) x->set_work(s.work, x->work_bytes);
     }
-    s.ext = x;
-    s.typeId = x->type_id;
+    plug::cpuRulesCopy(g_cpu[slot], x, plug::cpuRulesInSpan(x, sp));
     const auto* c = static_cast<const plug_ext_chord*>(d->query(PLUG_EXT_CHORD));
-    if (chordOk(c, x))
+    if (c && plug::spanInAny(sp, c) && chordOk(c, x))
     {
         s.chord = int8_t(c->param_index);
         s.mode = int8_t(c->mode_param);
         s.strum = chordStrum(c, x);
         s.last = uint8_t(x->params[c->param_index].max);
     }
+    // published last, with the caller's guard (the audio interrupt on the unit): the type, then the slot pointer, then the registry entry
+    if (guard) guard(true);
+    s.typeId = x->type_id;
+    s.ext = x;
     registerSlot(slot);
+    if (guard) guard(false);
     return x->type_id;
 }
 
@@ -1081,22 +1221,39 @@ uint32_t service(int typeId, uint32_t part, const float* values, uint32_t count)
         if (s.ext && s.typeId == typeId && PLUG_HAS(s.ext, plug_ext_synth, service) && s.ext->service)
         {
             g_inService = true;
+            g_svcValues = values;
+            g_svcCount = count;
+            g_svcType = typeId;
             r = s.ext->service(part, values, count);
             g_inService = false;
+            g_svcValues = nullptr;
             break;
         }
     return r;
 }
 
 #if !defined(PLUS_SYNTH_HARNESS)
-int attachFile(int slot, const uint8_t* file, uint32_t len)
+int attachFile(int slot, const uint8_t* file, uint32_t len, int32_t wantType, void (*guard)(bool))
 {
     if (slot < 0 || slot >= kSlots) return -2;
-    detach(slot);   // the voices of the slot's engine stop before its code is overwritten
+    if (g_slots[slot].ext || g_slots[slot].work)
+    {   // the voices of the slot's engine stop before its code is overwritten (Synth::attachCardEngine did it already, under the audio lock)
+        if (guard) guard(true);
+        detach(slot);
+        if (guard) guard(false);
+    }
     uint32_t entryAddr = 0;
-    const plug::Err e = plug::imx::load(file, len, PLUG_KIND_SYNTH, slot, entryAddr);
+    plug::Span span;
+    const plug::Err e = plug::imx::load(file, len, PLUG_KIND_SYNTH, slot, entryAddr, &span);
     if (e != plug::kOk) return -100 - int(e);
-    return attach(slot, entryAddr, plug::imx::host());
+    const int r = attach(slot, entryAddr, plug::imx::host(), &span, wantType, guard);
+    if (r < 0 && (g_slots[slot].ext || g_slots[slot].work))
+    {
+        if (guard) guard(true);
+        detach(slot);
+        if (guard) guard(false);
+    }
+    return r;
 }
 #endif
 

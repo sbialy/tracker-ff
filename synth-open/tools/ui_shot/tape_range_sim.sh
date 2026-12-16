@@ -13,6 +13,9 @@
 # linear: 10 bins of the run read within 0.03 of the model), synth stop 15 ms (the part ends its voices a few blocks after the run), synth
 # start 25 ms or 10 % (the ACD tone has harmonics, its crossings are noisy). On top of the length: the lengths of 1..64 must grow with the
 # value and so must those of 65..128 (no dead zone, no repeat), 0 must equal 1 and 129 200 255 must equal 128 (clamps).
+# The level of the run is checked too (tape_curve_check.py, tapeFx.h gainFor): the sample voice of a long Stop (16 32 64) and a long Start (80 96 128)
+# reads 0.8 / 0.5 / 0.2 and 0.25 / 0.5 / 0.75 of the full level at 60 / 75 / 90 % and 25 / 50 / 75 % of the run, and the level is full again at half of a Start's run. The lengths above cannot see a fade that
+# starts at the wrong speed (mutant_check.sh tape_gain), they only need the run to end where it should.
 # BIN overrides the ui_shot binary (default: the plain build of this tree, build/ui-shot). Host only. Ends with RESULT: GREEN/RED.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -26,6 +29,7 @@ if [ -z "${BIN:-}" ]; then   # the plain ui_shot of this tree (build/ui-shot, th
     [ -n "${UI_SHOT_BIN:-}" ] || make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" ${SAN:+SAN=$SAN} >"$WORK/make.log" 2>&1 || { tail -30 "$WORK/make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "tape_range_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 [ -n "$EVID" ] && mkdir -p "$EVID"
 KEEP="${EVID:-$WORK}"
 JOBS="${JOBS:-$(sh "$HERE/../jobs.sh" n 4)}"
@@ -108,6 +112,10 @@ done < <(grep '^MONO' <<<"$res")
 while read -r _ kind fx t c0 c129 c200 c255; do
     check "$kind tempo $t: value 0 reads as 1 and 129 200 255 read as 128 (clamps)" "$(awk -v a="$c0" -v b="$c129" -v c="$c200" -v e="$c255" 'BEGIN {m = 2.0; ok = 1; split(a " " b " " c " " e, x, " "); for (i = 1; i <= 4; i++) {y = x[i] < 0 ? -x[i] : x[i]; if (y > m) ok = 0}; print ok ? "ok" : "differs: " a " " b " " c " " e}')"
 done < <(grep '^CLAMP' <<<"$res")
+for v in 16 32 64 80 96 128; do
+    mode=stop; [ "$v" -gt 64 ] && mode=start
+    check "sample $mode value $v: the level follows gainFor over the run (tape_curve_check.py)" "$(python3 -I "$HERE/tape_curve_check.py" "$mode" "$KEEP/sample-50-$v-t120.blk" "$(awk -v v="$v" 'BEGIN {if (v > 64) v -= 64; print v * 0.25 * 125}')")"
+done
 echo
 echo "$checks checks ($nruns runs, table: $KEEP/table.txt)"
 if [ "$fails" -eq 0 ]; then echo "RESULT: GREEN"; exit 0; fi

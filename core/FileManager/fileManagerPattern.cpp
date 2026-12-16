@@ -10,6 +10,13 @@
 
 #include "polyassert.h"
 #include "fx34_io.h"
+#include "fileReplace.h"
+
+namespace filereplace
+{
+__NOINIT(EXTERNAL_RAM) char g_bak[kPathMax];   // fileReplace.h: written before every use
+__NOINIT(EXTERNAL_RAM) char g_tmp[kPathMax];
+} // namespace filereplace
 
 #include "convertOldFileVersionVolume.h"
 
@@ -85,6 +92,7 @@ void cFileManager::loadPatternFromWorkspace(uint8_t index)
     snprintf(patternFilename, PATCH_SIZE, cWorkspacePatternFileFormat, index);
     loadedPattern = index;
 
+    filereplace::recoverOn(fileSystem, patternFilename); // a save cut between its two renames left the old file at <pattern>.bak
     uint8_t loadStatus = fileTransfer.loadFileToMemory(patternFilename,
                                                        (uint8_t*)&fileManagerPatternBuffer,
                                                        sizeof(Sequencer::strPattern),
@@ -197,8 +205,19 @@ void cFileManager::savePatternToWorkspace()
       patternToSave, PATCH_SIZE, cWorkspacePatternFileFormat, mtProject.values.actualPattern);
 
     const fx34io::Guard sidecarGuard = fx34io::before(patternToSave);
-    uint8_t saveStatus = fileTransfer.saveMemoryToFile(
-      (uint8_t*)&fileManagerPatternBuffer, patternToSave, sizeof(Sequencer::strPattern));
+    // written whole to <pattern>.tmp, then in place of the old file (fileReplace.h): a power cut never leaves an empty pattern (finding 20)
+    const char* const patternTmp = filereplace::tmpOf(patternToSave);
+    uint8_t saveStatus = patternTmp ? fileTransfer.saveMemoryToFile(
+                                        (uint8_t*)&fileManagerPatternBuffer, patternTmp, sizeof(Sequencer::strPattern))
+                                    : uint8_t(fileTransferError);
+    if (saveStatus == fileTransferEnd && !filereplace::commitOn(fileSystem, patternTmp, patternToSave))
+    {
+        saveStatus = fileTransferError;
+    }
+    if (saveStatus != fileTransferEnd && patternTmp && fileSystem->exists(patternTmp))
+    {
+        fileSystem->remove(patternTmp);
+    }
 
     if (saveStatus == fileTransferEnd)
     {
@@ -250,7 +269,7 @@ bool cFileManager::loadWorkspacePatternNow(uint8_t index)
     preloadedPattern = 0;
     Sequencer::strPattern* destPattern = sequencer.getPatternToLoadFromFile();
 
-    if (!fileSystem->exists(patternToLoad))
+    if (!filereplace::recoverOn(fileSystem, patternToLoad)) // a save cut between its two renames left the old file at <pattern>.bak
     {
         report(" load patern now - file no exist ", patternToLoad);
         fx34io::clearSet(destPattern);
@@ -342,7 +361,7 @@ bool cFileManager::readWorkspacePatternTo(uint8_t index, Sequencer::strPattern* 
 {
     char p[PATCH_SIZE];
     snprintf(p, PATCH_SIZE, cWorkspacePatternFileFormat, index);
-    if (!fileSystem->exists(p))
+    if (!filereplace::recoverOn(fileSystem, p))
     {
         return false;
     }
@@ -359,29 +378,42 @@ bool cFileManager::writeWorkspacePatternFrom(uint8_t index, Sequencer::strPatter
 bool cFileManager::writePatternFile(const char* filePath, Sequencer::strPattern* sourcePattern)
 {
     const fx34io::Guard sidecarGuard = fx34io::before(filePath);
-    fileSystem->remove(filePath);
+    // written whole to <pattern>.tmp, then in place of the old file (fileReplace.h, finding 20): the old pattern stays until the new one is complete
+    const char* const tmpPath = filereplace::tmpOf(filePath);
 
     sequencer.setPatternHeader(sourcePattern);
 
     sourcePattern->crc = crcCalculator->calculate32bitCrc(
       (uint8_t*)sourcePattern, sizeof(Sequencer::strPattern) - sizeof(uint32_t));
 
-    auto [isOpen, file] = fileSystem->openFile(filePath, FileSystem::FileOpenMode::kWriteCreateNew);
+    if (tmpPath == nullptr)
+    {
+        report("write pattern file - path too long ", filePath);
+        return false;
+    }
+    if (fileSystem->exists(tmpPath))
+    {
+        fileSystem->remove(tmpPath);
+    }
+    auto [isOpen, file] = fileSystem->openFile(tmpPath, FileSystem::FileOpenMode::kWriteCreateNew);
 
     if (isOpen)
     {
         int32_t written;
         written = fileSystem->writeFile(sourcePattern, sizeof(Sequencer::strPattern), file);
+        fileSystem->closeFile(file);
 
-        if (written == static_cast<int32_t>(sizeof(Sequencer::strPattern)))
+        if (written == static_cast<int32_t>(sizeof(Sequencer::strPattern)) && filereplace::commitOn(fileSystem, tmpPath, filePath))
         {
-            fileSystem->closeFile(file);
             fx34io::after(filePath, fx34::setOf(sourcePattern), sourcePattern->crc, sidecarGuard);
             report("write pattern file - success ", filePath);
             return true;
         }
 
-        fileSystem->closeFile(file);
+        if (fileSystem->exists(tmpPath))
+        {
+            fileSystem->remove(tmpPath);
+        }
     }
 
     report("write pattern file - write error ", filePath);
@@ -409,6 +441,7 @@ bool cFileManager::readPatternFile(const char* filePath, Sequencer::strPattern* 
     memset(destPattern, 0, sizeof(Sequencer::strPattern));
     fx34io::clearSet(destPattern);
 
+    filereplace::recoverOn(fileSystem, filePath); // a save cut between its two renames left the old file at <pattern>.bak
     // na końcu struktury jest crc
     auto [loadStatus, file] = fileSystem->openFile(filePath);
 
@@ -744,7 +777,7 @@ bool cFileManager::loadPerformanceTrackToBuffer(uint8_t pattIndex, uint8_t track
 
     // A read that fails leaves zeroed or partly read steps behind, and a zeroed step is a
     // note of the first instrument, not an empty step.
-    if (!fileSystem->exists(patternToLoad) ||
+    if (!filereplace::recoverOn(fileSystem, patternToLoad) || // the .bak of a cut save first, as readPatternFile does
         !readPatternFile(patternToLoad, sequencer.getPatternToLoadFromFile()))
     {
         sequencer.clearPattern(patternFrom);

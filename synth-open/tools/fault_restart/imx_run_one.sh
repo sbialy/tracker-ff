@@ -1,17 +1,21 @@
 #!/bin/bash
-# imx_run_one.sh <axf> <plus|mini> <outdir> [fault|wdog]   (axf and outdir absolute paths)
+# imx_run_one.sh <axf> <plus|mini> <outdir> [fault|wdog|warm]   (axf and outdir absolute paths)
 # Fault restart row of Tracker+ and Mini (the IMX twin of run_one.sh): boots the real IMX image under Renode (poly-devtools renode-gate, the
 # imx platform with the SAI and eDMA models, AUDIO=1), forces a cause twice from a test-only hook and prints the facts imx_verdict.py judges.
 #   fault: a loud I2S buffer + PC on a udf instruction (imx_trap_hook.py), the HardFault reaches ffImxFault through the start-up trampoline
 #   wdog:  the WDOG1 interrupt line is raised (Renode has no WDOG1 counter, the Python stub takes the register writes, so the counter and the
 #          reset 0.5 s later are NOT exercised, only the interrupt path ffImxWdogTrip and what it records)
+#   warm:  the fault row with a warm reset (machine Reset, what a console reboot or firmware hand-over does) between the restart's boot
+#          and the second trap (review 2.1 finding 8): the second trap is the first fault of a boot no fault restart began, so it restarts
+#          once more and audio comes back. The old rule (a valid record and uptime < 60 s) halted it.
 # Expected: base FAIL (no restart, the buffer replays loud), branch PASS. env: DEVTOOLS, SD_IMG (FAT32 card image), PH (virtual seconds per
 # phase, default 0.6: the rows pass only at 0.6 under load), TOOLCHAIN. Run it under heavy-slot.sh run test. Then: python3 -I imx_verdict.py <outdir> <mode>
+# Off StoreCI (review 2.1 round 8): set TOOLCHAIN to an internal 12.3 prefix (the default is agt/ on StoreCI) and SD_IMG to an internal card image, NM is exported from TOOLCHAIN for mkresc_imx.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-A=$1; M=$2; W=$3; MODE=${4:-fault}; mkdir -p $W
+A=$1; M=$2; W=$3; MODE=${4:-fault}; mkdir -p $W; echo $M > $W/variant   # imx_verdict.py skips the Mini-only marker row on plus
 H=${DEVTOOLS:-$HOME/prj/poly-devtools/.wt/main}/tools/renode-gate/speed
-TC=${TOOLCHAIN:-$HOME/prj/poly/agt/12.3.rel1/bin/arm-none-eabi-}; NM=${TC}nm; OD=${TC}objdump
+TC=${TOOLCHAIN:-$HOME/prj/poly/agt/12.3.rel1/bin/arm-none-eabi-}; export NM=${TC}nm; OD=${TC}objdump   # NM is exported: mkresc_imx.sh (poly-devtools renode-gate) defaults it to agt/ on StoreCI, a run without it hangs there
 RENODE=$(ls $HOME/.cache/poly-renode/1.17.1/Renode.app/Contents/MacOS/renode 2>/dev/null || ls $HOME/.cache/poly-renode/1.17.1/renode_*/renode | head -1)
 addr() { $NM -C $A | awk -v s="$1" '$3==s{print $1; exit}'; }
 UPD=$(addr 'TrackerImpl::update()'); RES=$(addr ResetISR); FLT=$(addr ffImxFault); WDT=$(addr ffImxWdogTrip); TAKE=$(addr ffFaultRestartTake)
@@ -46,6 +50,7 @@ def trap(tag):
 body = ['python "import time; print(\'WALL_START %f\' % time.time())"',
         'emulation RunFor "%s"' % PH, 'sysbus.sai1 Status', 'echo "PHASE trap1"'] + trap('trap1') + \
        ['emulation RunFor "0.3"', 'sysbus.sai1 Status', 'emulation RunFor "%s"' % PH, 'echo "PHASE after-restart-boot"', 'sysbus.sai1 Status'] + \
+       (['echo "PHASE warm-reset"', 'machine Reset', 'emulation RunFor "%s"' % PH, 'sysbus.sai1 Status'] if mode == 'warm' else []) + \
        trap('trap2') + ['emulation RunFor "0.3"', 'sysbus.sai1 Status', 'emulation RunFor "%s"' % PH, 'echo "PHASE end"', 'sysbus.sai1 Status',
         'python "from Antmicro.Renode.Core import EmulationManager; from Antmicro.Renode.Logging import Logger, LogLevel; m=list(EmulationManager.Instance.CurrentEmulation.Machines)[0]; b=m.SystemBus; Logger.Log(LogLevel.Error, \'RECORD end %%s\' %% \' \'.join(\'%%08x\' %% b.ReadDoubleWord(0x%s + 4*i) for i in range(7)))"' % fs,
         'sysbus.sai1 WavClose', 'cpu PC', 'quit']

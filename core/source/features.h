@@ -11,7 +11,7 @@ class Platform;
 
 namespace features
 {
-constexpr int kMax = 10;         // features listed (features-140: 8 built-ins with idea-ui and idea-skipback, two left for a module)
+constexpr int kMax = 12;         // features listed (features-140: 8 built-ins with idea-ui and idea-skipback, two left for a module, m8g-render +1 built-in and +1 spare)
 constexpr int kMaxParams = 8;    // params per feature page
 constexpr int kMaxState = 64;    // opaque state bytes per feature
 constexpr int kFileMax = 384;    // one .cfg file

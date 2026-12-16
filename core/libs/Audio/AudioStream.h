@@ -52,9 +52,16 @@
 
 // SYNTH_OPEN images: a NULL input block means a block of silence, not a missing one. Idle voices transmit nothing (effect_envelope.cpp),
 // and every consumer behaves exactly as if it had received a block of zeros: the same output and the same state (gain ramps, filter,
-// limiter, meters, export taps), see synth-open/README.md, Audio CPU. Stock builds keep the old code paths.
-#ifdef FEATURE_SYNTH_OPEN
+// limiter, meters, export taps), see synth-open/README.md, Audio CPU. Tracker+ / Mini take the same rule (upstream CE 1.1 7482cc8c does it on
+// every platform). The closed synth library never sees an audio block, the PolySynth bridge (synth_PolySynth.cpp) does. Stock builds keep
+// the old code paths.
+#if defined(FEATURE_SYNTH_OPEN) || defined(PLATFORM_IMX)
 #define AUDIO_NULL_IS_SILENCE 1
+#endif
+// FX mute sleep (fx_mute_gate.h): a muted reverb or delay and its send mixer leave update_all. Only needs a NULL block read as nothing by
+// the mixers behind the FX (stock mixers do), not the whole NULL is silence rule: SYNTH_OPEN images (MK66) and Tracker+ / Mini.
+#if defined(AUDIO_NULL_IS_SILENCE) || defined(PLATFORM_IMX)
+#define AUDIO_FX_MUTE 1
 #endif
 #define AUDIO_SAMPLE_RATE_EXACT 44117.64706f // 48 MHz / 1088, or 96 MHz * 2 / 17 / 256
 #define AUDIO_SAMPLE_RATE       AUDIO_SAMPLE_RATE_EXACT
@@ -98,6 +105,29 @@ class AudioConnection
         isConnected = false;
         connect();
     }
+    // m8g-modfx: made but not connected (connect() later). A path that is idle in most projects stays out of the graph until it is used,
+    // so its destination holds no reference to the source blocks (the other destinations keep writing them in place, the pool use is
+    // the same as without the path)
+    AudioConnection(AudioStream* source,
+                    unsigned char sourceOutput,
+                    AudioStream* destination,
+                    unsigned char destinationInput,
+                    bool connectNow)
+      : src(source)
+      , dst(destination)
+      , src_index(sourceOutput)
+      , dest_index(destinationInput)
+      , next_dest(NULL)
+    {
+        isConnected = false;
+        if (connectNow)
+            connect();
+    }
+    bool connected() const { return isConnected; }
+    // m8g-modfx: point a connected connection at another destination (the master mix into the ModFX stream at its first use). It stays
+    // in the source's destination list where it is, so the source transmits in the same order. A block already queued in the old
+    // destination stays there and that stream takes it in its next update. Never call it with interrupts disabled (it enables them)
+    void retarget(AudioStream* destination, unsigned char destinationInput);
     friend class AudioStream;
     ~AudioConnection() { disconnect(); }
     void disconnect(void);
@@ -158,7 +188,11 @@ class AudioStream
     }
     static void initialize_memory(audio_block_t* data, unsigned int num);
     bool isActive(void) { return active; }
-#ifdef AUDIO_NULL_IS_SILENCE
+    // m8g-djf: one stream out of update_all, wherever it is in the list (detachTail takes only the last two), returns the stream before
+    // it (nullptr: not in the list or the first one, left as is). rejoinOneAfter(prev, a) puts it back after prev, its construction place
+    static AudioStream* detachOne(AudioStream* a);
+    static void rejoinOneAfter(AudioStream* prev, AudioStream* a);
+#ifdef AUDIO_FX_MUTE
     // FX mute (fx_mute_gate.h), audio interrupt: out of update_all, the input blocks in the queue released. transmit() drops blocks for
     // an inactive stream, so nothing reaches the queue until wakeStream().
     void sleepStream();
@@ -169,6 +203,11 @@ class AudioStream
     static uint16_t memory_used_max;
     static bool renderMode;
     static void update_all(void);
+    // m8g-modfx: a path built but not used yet. detachTail(a, b) takes a and b, the last two streams constructed (a then b), out of
+    // update_all and returns the stream before them (nullptr: not the tail, left as is). rejoinAfter(prev, a, b) puts them back after
+    // prev, at the place their construction gave them, so their update order towards every other stream is the same
+    static AudioStream* detachTail(AudioStream* a, AudioStream* b);
+    static void rejoinAfter(AudioStream* prev, AudioStream* a, AudioStream* b);
 #ifdef PLATFORM_IMX
     static void setUsbAudio(UsbAudio* usbAudio) { AudioStream::usbAudio = usbAudio; }
 #endif

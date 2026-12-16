@@ -32,6 +32,42 @@
                     }
                     break;
 #endif
+                case fx.FX_TYPE_DJF:
+                    // m8g-djf: the knob of the DJ filter on the master bus, from any track. It counts as an FX of the step (atLeastOneFx), so a
+                    // step without a note does not send it on to a sample track. Stop gives the filter back to the MIDI knob
+                    killFxOnSlot(row, fxIndex);
+                    atLeastOneFx = 1;
+                    djf::setSeq(uint8_t(_fx.value));
+                    break;
+                case fx.FX_TYPE_XDT:
+                case fx.FX_TYPE_XDF:
+                case fx.FX_TYPE_XRS:
+                case fx.FX_TYPE_XRD:
+                case fx.FX_TYPE_XRZ:
+                case fx.FX_TYPE_VMX:
+                case fx.FX_TYPE_VDE:
+                case fx.FX_TYPE_VRE:
+                    // gapfill-g12: the send effect FX, from any track, counted like DJF. Stop puts the project's values back (send_fx.h)
+                    killFxOnSlot(row, fxIndex);
+                    atLeastOneFx = 1;
+                    sendfx::step(_fx.type, uint8_t(_fx.value));
+                    break;
+#ifdef FEATURE_FF_CORE
+                // the flow FX act on the step change (HOP, RMX) or on the next track (INS), see mtSequencer_flow.inc. Like Snap they do not count as an FX of the step
+                // (atLeastOneFx): the other slot of a step with no note still goes to the voice
+                case fx.FX_TYPE_HOP:
+                    killFxOnSlot(row, fxIndex);
+                    flowHop(row, _fx.value);
+                    break;
+                case fx.FX_TYPE_RMX:
+                    killFxOnSlot(row, fxIndex);
+                    flowRmx(row, _fx.value);
+                    break;
+                case fx.FX_TYPE_INS:
+                    killFxOnSlot(row, fxIndex);
+                    flowIns(row, _fx.value, stepToSend);
+                    break;
+#endif
 #ifdef FEATURE_FF_CORE
                 case fx.FX_TYPE_SNAP:
                     // latches the scale snap mode of the track from this step (its own note included, the note goes out below) until the
@@ -58,6 +94,15 @@
                             atLeastOneFx = 1;
                         }
                     }
+                    break;
+#endif
+#ifdef FEATURE_FF_CORE
+                case fx.FX_TYPE_GRV:
+                    // the groove of the track from this step (0 none, 1..16), until the next GRV FX or the end of the pass. The step's own
+                    // length already follows it. Like Snap it does not count as an FX of the step (atLeastOneFx)
+                    killFxOnSlot(row, fxIndex);
+                    playerRow.grvFx = _fx.value > grooves::kFxValueMax ? 0 : _fx.value;
+                    grooveSync(row);
                     break;
 #endif
 #if defined(FEATURE_SYNTH) && defined(FEATURE_SYNTH_OPEN)

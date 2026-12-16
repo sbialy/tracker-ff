@@ -42,9 +42,13 @@ PlatformImpl::PowerButtonCallback PlatformImpl::getPowerButtonCallback()
     return powerButtonCallback;
 }
 
+extern "C" void ffCleanShutdown(void); // core/source/Tracker.cpp
+
+// The clean reset (the reset key combo, the console's reboot, a firmware hand-over): the insert and module start markers of this session
+// are not a crash (review 2.1 R2-16, the original's resetMCU does the same). Faults restart through FaultRestart.cpp and keep them.
 void PlatformImpl::resetMCU()
 {
-
+    ffCleanShutdown();
     getDisplayDriver()->setPowerState(false);
 
     __NVIC_SystemReset();
@@ -83,7 +87,7 @@ void PlatformImpl::runBootloader(char* fileName)
         fileSystem.closeFile(fileHandle2);
     }
 
-    resetMCU();
+    resetMCU(); // a clean reset: no start marker stays behind
 }
 
 extern "C" bool ffFaultRestartTake(); // FaultRestart.cpp

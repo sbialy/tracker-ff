@@ -59,6 +59,63 @@ static void duckEdit(int field, int16_t value, bool toDefault);
         return;                                  \
     }
 
+// The Master screen the key press started on, for the release of a hold (returnToScreen): the Track Settings overview is a screen of its own
+static bool s_trackBeforeMasterPress;
+#define FF_MP_TRK_SNAPSHOT() s_trackBeforeMasterPress = trackUiActive()
+#define FF_MP_TRK_RETURN() \
+    if (s_trackBeforeMasterPress) \
+        trackUiOpen(true);
+
+// Shift + Master opens the Track Settings overview from anywhere (original Tracker and Tracker+, the Mini has no Master key: Menu > Master has the entry)
+#ifndef TRACKER_MINI
+#define FF_MP_TRK_SHIFT_HELD() (buttons->isButtonPressed(interfaceButtonShift))
+static bool s_trackShiftMaster;   // Shift was down when the Master key went down on a Master screen
+#define FF_MP_TRK_SHIFT_PRESS() s_trackShiftMaster = MP->buttons->isButtonPressed(interfaceButtonShift)
+#define FF_MP_TRK_SHIFT_RELEASE_OR_RETURN() \
+    if (s_trackShiftMaster)                 \
+    {                                       \
+        s_trackShiftMaster = false;         \
+        MP->switchToMaster();               \
+        trackUiOpen();                      \
+        return;                             \
+    }
+#else
+#define FF_MP_TRK_SHIFT_HELD() false
+#define FF_MP_TRK_SHIFT_PRESS()
+#define FF_MP_TRK_SHIFT_RELEASE_OR_RETURN()
+#endif
+
+// start(): the Master page the module was left on opens again (the Track Settings overview), Shift + Master opens it, the Mini Menu popup's mode 5 opens it
+#define FF_MP_TRK_START_DECL(mode) const bool trackPage = (mode) == 0 && (trackUiWasUp() || FF_MP_TRK_SHIFT_HELD())
+#ifdef TRACKER_MINI
+#define FF_MP_TRK_START_OPEN(mode) if (trackPage || (mode) == 5) trackUiOpen()
+#else
+#define FF_MP_TRK_START_OPEN(mode) if (trackPage) trackUiOpen()
+#endif
+
+// the Master key cycle: Global Mixer is followed by the Track Settings overview (synth-open/track_ui.cpp), built on top of the Master values screen, the caller returns
+#define FF_MP_TRK_CYCLE_OR_RETURN() \
+    switchToMaster();                \
+    trackUiOpen();                   \
+    return;
+
+// a Master tap on the Track Settings overview goes on to the Inserts page (while there is one), else back to the Master values, the caller returns
+#define FF_MP_TRK_NEXT_OR_RETURN()                                                                                  \
+    if (trackUiActive())                                                                                             \
+    {                                                                                                                \
+        FF_MP_PLUG_CYCLE_INSERTS_OR_RETURN();                                                                        \
+        switchToMaster();                                                                                            \
+        return;                                                                                                      \
+    }
+
+// a key or the encoder while the Track Settings overview is up: the page takes it (`call`) and the caller returns
+#define FF_MP_TRK_OR_RETURN(call) \
+    if (trackUiActive())           \
+    {                              \
+        call;                      \
+        return;                    \
+    }
+
 // the Master key cycle, last screen: the Inserts page, built on top of the Master values screen, the caller returns
 #define FF_MP_PLUG_CYCLE_INSERTS_OR_RETURN() \
     if (plugUiInCycle())                      \
@@ -72,11 +129,45 @@ static void duckEdit(int field, int16_t value, bool toDefault);
 #define FF_MP_PLUG_SAT_OR_RETURN(pos)
 #define FF_MP_PLUG_SHIFT_SATURATION_OR_RETURN()
 #define FF_MP_PLUG_CYCLE_INSERTS_OR_RETURN()
+#define FF_MP_TRK_START_DECL(mode)
+#define FF_MP_TRK_START_OPEN(mode)
+#define FF_MP_TRK_SNAPSHOT()
+#define FF_MP_TRK_SHIFT_HELD() false
+#define FF_MP_TRK_SHIFT_PRESS()
+#define FF_MP_TRK_SHIFT_RELEASE_OR_RETURN()
+#define FF_MP_TRK_RETURN()
+#define FF_MP_TRK_CYCLE_OR_RETURN()
+#define FF_MP_TRK_NEXT_OR_RETURN()
+#define FF_MP_TRK_OR_RETURN(call)
 #endif
+
+// DJ filter and ModFX (the limiter screen's third page): a limiter value key or encoder on it edits the field, and the caller returns.
+// Fields 0 DJ Filter, 1 DJ Res, 2 DJ Type, 3 ModFX Type, 4 ModFX Send (the places of the limiter screen, column 3 is the meter column elsewhere)
+static void mfxEdit(int field, int16_t value, bool toDefault);
+#define FF_MP_MFX_EDIT_OR_RETURN(field, value, toDefault) \
+    if (MP->fxPage)                                        \
+    {                                                      \
+        mfxEdit(field, value, toDefault);                  \
+        return;                                            \
+    }
+// column 3 of the limiter screen: the ModFX Type on the DJ+ModFX page, nothing on the limiter and ducking pages
+#define FF_MP_MFX_PLACE3(value, toDefault) \
+    if (MP->fxPage)                         \
+        mfxEdit(3, value, toDefault);
+// the button under the ModFX Send column on that page only selects it
+#define FF_MP_MFX_SELECT_OR_RETURN()  \
+    if (MP->fxPage)                    \
+    {                                  \
+        MP->selectedPlaceLimiter = 4;  \
+        MP->refreshLimiterFrame();     \
+        return;                        \
+    }
 
 // cMasterParams::update on the limiter screen: the ducking page shows its own meter. False: the gain reduction meter
 FF_MP_HOOK bool ffMpDuckMeter(cMasterParams* mp)
 {
+    if (mp->fxPage)
+        return true;   // the DJ filter and ModFX page has no meter
 #ifdef FEATURE_SEND_DUCK
     if (mp->duckPage)
     {
@@ -91,6 +182,7 @@ FF_MP_HOOK bool ffMpDuckMeter(cMasterParams* mp)
 // back on the first limiter page (switching screens)
 FF_MP_HOOK void ffMpDuckPageOff(cMasterParams* mp)
 {
+    mp->fxPage = false;
 #ifdef FEATURE_SEND_DUCK
     mp->duckPage = false;
 #else
@@ -113,6 +205,7 @@ FF_MP_HOOK void ffMpPlugUpdate(Platform* platform)
 {
 #ifdef FEATURE_PLUG_HOST
     plugUiUpdate(platform->getTimer()->millis());
+    trackUiUpdate();
 #else
     (void)platform;
 #endif
@@ -123,6 +216,7 @@ FF_MP_HOOK void ffMpPlugLeave()
 {
 #ifdef FEATURE_PLUG_HOST
     plugUiLeave();
+    trackUiLeave();
 #endif
 }
 #undef FF_MP_HOOK

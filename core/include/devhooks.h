@@ -28,7 +28,8 @@
 #define DEVHOOKS_CAP_STALL 0x02u     // SITE, SPIN_BEGIN, SPIN_STEP (hook set 2)
 #define DEVHOOKS_CAP_USB_RESET 0x04u // USB_LINE_CODING, USB_SOF (hook set 3)
 #define DEVHOOKS_CAP_TRACE 0x08u     // TRACE (hook set 4)
-#define DEVHOOKS_CAPS 0x0F
+#define DEVHOOKS_CAP_LEDS 0x10u      // LEDS_PUBLIC: the console reads the pad LED state (console verb `ui`)
+#define DEVHOOKS_CAPS 0x1F
 
 #define DEVHOOK_STR_(x) #x
 #define DEVHOOK_STR(x) DEVHOOK_STR_(x)
@@ -90,6 +91,13 @@
 #define DEVHOOK_USB_LINE_CODING(baud)
 #define DEVHOOK_USB_SOF()
 
+#endif
+
+// platforms/mk66/source/LedsImpl.h (DEVHOOKS_CAP_LEDS): a console that knows the bit adds a const reader of the pad LED state here (its verb `ui`
+// reports the lit pads). Read only, no member data, so the class layout and every image stay as they are. Empty for a default or release image and
+// for a console from before the bit, which is why it is defined after the three branches above.
+#ifndef DEVHOOK_LEDS_PUBLIC
+#define DEVHOOK_LEDS_PUBLIC
 #endif
 
 #endif /* DEVHOOKS_H_ */

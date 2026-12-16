@@ -7,6 +7,7 @@
 #pragma once
 
 #include "plug_index.h"
+#include "plug_synth_check.h"   // Span
 
 namespace plug
 {
@@ -26,11 +27,13 @@ constexpr uint32_t kImxCodeSlotsBytes = kImxSynthSlots * kImxSynthSlotBytes + kI
 //   void invalidateICache()                        drop stale code lines of an earlier plugin in the same slot
 //   void barrier()                                 DSB then ISB
 // The caller stops the audio calls into the slot before a load (an unload never runs beside a render, as on the MK66).
+// span (optional): on kOk where the text and the rw of the image run, the bounds the attach checks the engine's tables against (finding 12)
 template <class Ops>
 Err loadImage(const uint8_t* file, uint32_t fileLen, uint32_t wantKind, uint8_t* slot, uint32_t slotLen, uint32_t slotAddr,
-              uint32_t& entryAddr, Ops& ops)
+              uint32_t& entryAddr, Ops& ops, Span* span = nullptr)
 {
     entryAddr = 0;
+    if (span) *span = Span{};
     plug_file_header h;
     if (fileLen < sizeof(h)) return kHeader;
     memcpy(&h, file, sizeof(h));
@@ -61,6 +64,11 @@ Err loadImage(const uint8_t* file, uint32_t fileLen, uint32_t wantKind, uint8_t*
     ops.invalidateICache();
     ops.barrier();
     entryAddr = (slotAddr + h.entry_offset) | 1u;
+    if (span)
+    {
+        const uint32_t rwOff = h.rw_offset ? h.rw_offset : h.image_size;
+        *span = Span{slotAddr, rwOff, slotAddr + rwOff, h.image_size - rwOff + h.bss_size};
+    }
     return kOk;
 }
 

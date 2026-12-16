@@ -2,6 +2,7 @@
 #ifdef FEATURE_PLUG_HOST
 
 #include "plug_host.h"
+#include "plug_desc_check.h"
 #include "ff_seams.h"
 #include "plug_defer.h"
 #ifdef PLATFORM_IMX
@@ -22,6 +23,7 @@
 #endif
 #include "fx34_io.h"
 #include "strum_depth.h"
+#include "note_vel.h"
 
 #include "FileSystemAdapter.h"
 #include "Platform.h"
@@ -38,14 +40,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef PLATFORM_IMX
+extern "C" void* _malloc_r(struct _reent* r, size_t sz);   // newlib: malloc without the image's null guard (PlatformTrackerIMX.cpp)
+#endif
 
 extern const char* const saturationListTexts[kSaturationTypeEnd];   // gMasterParams.cpp
 static_assert(plug::kSatSoftClip == SaturationType::kSoftClip, "mixer stage values are saturationType values");
 #ifdef FEATURE_SAT_SOFTKNEE
 static_assert(plug::kSatSoftKnee == SaturationType::kSoftKnee, "mixer stage values are saturationType values");
-#endif
-#ifdef FEATURE_FF_DIRT
-static_assert(plug::kSatDirtFirst == SaturationType::kDirtSoft && plug::kSatDirtLast == SaturationType::kDirtCrush, "Dirt values");
 #endif
 
 namespace plug
@@ -139,7 +141,12 @@ void* hostAlloc(uint32_t bytes, uint32_t flags)
         return p;
     }
     if (s.nHeap >= 4) return nullptr;
+#ifdef PLATFORM_IMX
+    // the IMX malloc spins for good on a null (enableMallocCheck), and a plugin may ask for more than is free (review 2.1 R2-1)
+    void* p = _malloc_r(nullptr, bytes);
+#else
     void* p = malloc(bytes);   // SRAM heap, may fail (never an exception on MK66)
+#endif
     if (!p) return nullptr;
     memset(p, 0, bytes);
     s.heap[s.nHeap++] = p;
@@ -151,12 +158,14 @@ uint32_t hostCycles()
     return *ffhw::reg(0xE0001004);   // DWT_CYCCNT
 }
 
-// host level 2: PLUG_EXT_FILES (plug_synth.cpp), PLUG_EXT_STRUM (the project's Strum ramp depth, live), NULL for every other id
+// host level 3 (2: PLUG_EXT_FILES, 3: 2.1.0 with the 35,840 B engine stage and PLUG_EXT_NOTE): PLUG_EXT_FILES and PLUG_EXT_SAMPLE (plug_synth.cpp, MK66), PLUG_EXT_STRUM (the project's Strum ramp depth, live), PLUG_EXT_NOTE (the note velocity, live, ABI 1.6), NULL for every other id
 const void* hostQuery(uint32_t id)
 {
 #ifndef PLATFORM_IMX
     if (id == PLUG_EXT_FILES) return filesQuery();   // the wave list of plug_synth.cpp (MK66 engine host)
+    if (id == PLUG_EXT_SAMPLE) return sampleQuery();   // a sample slot's sample per part (plug_synth.cpp, firmware 2.1.0)
 #endif
+    if (id == PLUG_EXT_NOTE) return &notevel::g_note;   // the real velocity of the note being started (ABI 1.6, note_vel.h)
     return id == PLUG_EXT_STRUM ? &strumramp::g_depth : nullptr;   // strum depth: plug_abi.h
 }
 
@@ -203,6 +212,14 @@ void path(char* out, int cap, const char* dir, const char* name)
 }
 
 }   // namespace
+
+#if defined(__arm__) && !defined(PLATFORM_IMX)
+// LTO renames the file static s_host to "<mangled>.lto_priv.N", and the tools that read the host table from the image by symbol
+// (tools/bridge_check through poly-engines image_libm.py, emu_parity/fx_ref.py) look for the plain mangled name. This exported copy of
+// the table (68 B, same contents) carries exactly that name, so they find it with and without LTO.
+extern const plug_host s_hostSym __asm__("_ZN4plug12_GLOBAL__N_1L6s_hostE");
+__attribute__((used)) const plug_host s_hostSym = s_host;
+#endif
 
 void useFs(FileSystem* fs)
 {
@@ -477,39 +494,11 @@ void syncCode()
 }
 #endif
 
-Err checkDesc(const plug_desc* d, uintptr_t base, uint32_t size, uint32_t wantKind)
+// Out of line under its own name: the Unicorn bridge tests (tools/ui_shot/host_ucbridge.cpp) call plug::checkDesc in the image by symbol,
+// a one line wrapper would be folded into its callers by the link time optimiser
+__attribute__((noinline)) Err checkDesc(const plug_desc* d, uintptr_t base, uint32_t size, uint32_t wantKind)
 {
-    if (!d || !inImage(uintptr_t(d), base, size)) return kDesc;
-    if (d->struct_size < offsetof(plug_desc, query) || d->kind != wantKind) return kDesc;
-    const uintptr_t fns[] = {uintptr_t(d->init), uintptr_t(d->process)};
-    for (uintptr_t f : fns)
-        if (!f || !(f & 1u) || !inImage(f & ~1u, base, size)) return kDesc;
-    if (d->set_param && !inImage(uintptr_t(d->set_param) & ~1u, base, size)) return kDesc;
-    if (d->num_params > uint32_t(kMaxParams) ||
-        (d->num_params && (!inImage(uintptr_t(d->params), base, size) ||
-                           !inImage(uintptr_t(d->params + d->num_params) - 1u, base, size))))
-        return kDesc;
-    for (uint32_t i = 0; i < d->num_params; i++)
-    {
-        const plug_param& pp = d->params[i];
-        if (!inImage(uintptr_t(pp.name), base, size) || pp.max < pp.min) return kDesc;
-        if (pp.unit && !inImage(uintptr_t(pp.unit), base, size)) return kDesc;
-        if (pp.enum_count &&
-            (!pp.enum_names || !inImage(uintptr_t(pp.enum_names), base, size) ||
-             !inImage(uintptr_t(pp.enum_names + pp.enum_count) - 1u, base, size)))
-            return kDesc;
-        for (uint32_t e = 0; e < pp.enum_count; e++)
-            if (!inImage(uintptr_t(pp.enum_names[e]), base, size)) return kDesc;
-        // a numeric parameter that names its ends (PLUG_PARAM_NAME_*): the names must be in the image like an enum's
-        const uint32_t nn = plug_param_name_count(&pp);
-        if (nn && (!pp.enum_names || !inImage(uintptr_t(pp.enum_names), base, size) ||
-                   !inImage(uintptr_t(pp.enum_names + nn) - 1u, base, size)))
-            return kDesc;
-        for (uint32_t e = 0; e < nn; e++)
-            if (!inImage(uintptr_t(pp.enum_names[e]), base, size)) return kDesc;
-    }
-    if (d->instance_size > 16384) return kDesc;
-    return kOk;
+    return descOk(d, base, size, wantKind, uint32_t(kMaxParams)) ? kOk : kDesc;   // plug_desc_check.h (review 2.1 finding 24)
 }
 
 const plug_ext_tempo* tempoExt(const plug_desc* d, uintptr_t base, uint32_t size)
@@ -819,11 +808,26 @@ bool safeMode()
     return s_safe;
 }
 
-#ifdef PLATFORM_IMX   // the IMX core asks (core/synth/Synth.cpp), the original image keeps its bytes
+// The IMX core asks (core/synth/Synth.cpp), and the original's synth engine host (plug_synth.cpp loadEngine, review 2.1 R2-4: Shift at power
+// on stopped the inserts but the synth plugins still installed and ran)
 bool safeStart()
 {
     if (!s_safe && s_windowOpen && plugUiShiftHeld()) enterSafe("Safe mode: Shift at power on");
     return s_safe;
+}
+
+#ifdef PLATFORM_IMX
+bool loadingMark(const char* what)
+{
+    if (!s_fs) return true;   // no card: nothing to write, nothing to remove
+    const bool had = s_fs->exists(kMarker);
+    if (!had) writeText(kMarker, what, int(strlen(what)));
+    return had;
+}
+
+void loadingUnmark(bool had)
+{
+    if (!had && s_fs) s_fs->remove(kMarker);
 }
 #endif
 
@@ -874,7 +878,6 @@ void projectLoaded(const char* dir, bool newProject)
     s_note[0] = 0;
     if (sidecarBlocked(s_sideState))
         snprintf(s_note, sizeof(s_note), "%s not read (card error): inserts empty, the file is kept", kSidecarName);
-#ifndef FEATURE_FF_DIRT
     {   // a project saved with a built-in Dirt entry of an FF build: Inserts with Insert 1 = Dirt, or Hard Clip without dirt.plg
         uint8_t& sat = mtProject.values.saturationType;
         const int was = sat - kSatDirtFirst;
@@ -888,7 +891,6 @@ void projectLoaded(const char* dir, bool newProject)
             s_on = r == 1;   // in memory now, the project file and its sidecar change at the next save
         }
     }
-#endif
     // the mixer stage under Inserts comes from the sidecar (loadProjectValues set the type before it was read)
     engine.setSaturationType(SaturationType(mtProject.values.saturationType));
     for (int k = 0; k < kSlots; k++)
@@ -986,9 +988,6 @@ void boot(Platform* platform)
     memset(s_slots, 0, sizeof(s_slots));
     memset(&s_pair, 0, sizeof(s_pair));
     memset(&s_scan, 0, sizeof(s_scan));
-#ifdef FEATURE_PLUG_BENCH
-    if (fs->exists("/plugbench.plg")) bench(fs);
-#endif
     if (fs->exists(kMarker))
     {   // the last session died with a plugin starting: this one loads none on its own and says which
         char name[kNameLen] = {};
@@ -1053,6 +1052,16 @@ void tick()
 #endif
 }
 
+// A clean reboot (the console's reboot, resetMCU) or the power off: the marker of a staggered insert start that this session still
+// holds (kMarkerMs = 3 s after the start, and the starts are spread over seconds after a project load) is not a crash, the next
+// boot would read it as one and enter safe mode. A fault or an emergency restart never gets here, its marker stays.
+void cleanShutdown()
+{
+    if (!s_fs || !s_markerSet) return;
+    s_fs->remove(kMarker);
+    s_markerSet = false;
+}
+
 }   // namespace plug
 
 #ifndef FEATURE_SYNTH_OPEN
@@ -1062,9 +1071,17 @@ void tick()
 
 namespace plug
 {
+#ifdef PLATFORM_IMX
+void imxWavesBoot();
+void sampleStateReset();   // below: the sample engine types and the quiet flag (SDRAM, so never constructed)
+#endif
 void synthBoot(FileSystem* fs)
 {
     useFs(fs);
+#ifdef PLATFORM_IMX
+    imxWavesBoot();   // review 2.1 R2-2: the wave list is SDRAM noinit, its `built` was garbage after a cold boot and stale after a warm one
+    sampleStateReset();
+#endif
 }
 
 bool synthView(const polysynth::open::EngineDef*, const float*, int, int8_t*, int)
@@ -1115,6 +1132,22 @@ struct ImxWaveFs
     void close() { s_fs->closeFile(f); }
 };
 
+#if defined(UI_SHOT_HOST)
+WavePin s_pin[3];
+#else
+__attribute__((section(".data.$RAM3"))) WavePin s_pin[3] = {};   // 156 B, out of the DTC (Mini has 48 B left there)
+#endif
+
+}   // namespace
+
+// synthBoot: the list is built again at its first use this session (the MK66 clears its own in plug_synth.cpp synthBoot)
+void imxWavesBoot()
+{
+    s_imxWaves.clear();
+}
+
+namespace
+{
 const WaveList* imxWaves()
 {
     if (!s_imxWaves.built)
@@ -1126,8 +1159,98 @@ const WaveList* imxWaves()
 }
 }   // namespace
 
+WavePin* imxWavePin(int part) { return part >= 0 && part < 3 ? &s_pin[part] : nullptr; }
+
+namespace
+{
+// SDRAM (the Mini has a few bytes of SRAM_DTC left), never constructed: synthBoot clears them before the synth starts
+__NOINIT(EXTERNAL_RAM) int16_t s_sampleTypes[8];   // kSampleEngine: the engine types that load samples this session, 0 = free (no type id 0)
+__NOINIT(EXTERNAL_RAM) bool s_sampleQuiet;         // kSampleQuiet: the next failing kSampleLoad stays quiet
+}   // namespace
+
+void sampleStateReset()
+{
+    for (int16_t& t : s_sampleTypes)
+    {
+        t = 0;
+    }
+    s_sampleQuiet = false;
+}
+
+// Synth_auto_imx.inc has the real one (the Patch FX bank), a build without it never holds a pin
+__attribute__((weak)) bool imxPinHeld(int)
+{
+    return false;
+}
+
+bool imxSampleType(int typeId)
+{
+    for (int16_t t : s_sampleTypes)
+        if (t && t == typeId) return true;
+    return false;
+}
+
 int32_t imxFiles(uint32_t op, uint32_t a, uint32_t b, void* buf, uint32_t n, const char* path)
 {
+    if (op == kSampleEngine)
+    {
+        for (int16_t& t : s_sampleTypes)
+        {
+            if (t == int16_t(a)) return 0;
+            if (!t)
+            {
+                t = int16_t(a);
+                return 0;
+            }
+        }
+        return 0;
+    }
+    if (op == kSampleQuiet)
+    {
+        s_sampleQuiet = true;
+        return 0;
+    }
+    if (op == kSamplePin)
+    {   // no card access: the pin is the patch's (field 101), the read is kSampleLoad's
+        const int param = int((a >> 8) & 0xFFFu), value = int(a >> 20);
+        if (b == kSampleLabel)
+        {
+            // the part on screen first (the patch editor formats the values of mtProject's last used instrument): two parts with the same
+            // value pinned to two files each name their own file. Then any part, for a page that formats another part's patch
+            const int shown = int(mtProject.values.lastUsedInstrument) - int(SYNTH_INSTRUMENTS_START_IDX);
+            for (int k = -1; k < 3; k++)
+            {
+                const int part = k < 0 ? shown : k;
+                const WavePin* p = imxWavePin(part);
+                if (!p) continue;
+                if (value > 0 && p->path[0] && p->param == param && p->index == value && buf && n > strlen(p->path))
+                {
+                    strcpy(static_cast<char*>(buf), p->path);
+                    return int32_t(strlen(p->path));
+                }
+            }
+            return PLUG_FILES_E_NONE;
+        }
+        WavePin* p = imxWavePin(int(a & 0xFFu));
+        if (!p) return PLUG_FILES_E_NONE;
+        const bool held = imxPinHeld(int(a & 0xFFu));
+        if (b == 1)
+        {
+            if (held || !path || !path[0] || strlen(path) >= sizeof p->path) return PLUG_FILES_E_NONE;
+            p->param = int16_t(param);
+            p->index = int16_t(value);
+            strcpy(p->path, path);
+            return 0;
+        }
+        if (value > 0 && p->path[0] && p->param == param && p->index == value && buf && n > strlen(p->path))
+        {
+            strcpy(static_cast<char*>(buf), p->path);
+            return int32_t(strlen(p->path));
+        }
+        if (p->param == param && !held) p->path[0] = 0;   // the value moved on: the stored path is out of date (MK66 open_cold.cpp)
+        return PLUG_FILES_E_NONE;
+    }
+    if (op == kSampleLoad && b == 0 && !s_fs) s_sampleQuiet = false;
     if (!s_fs) return op == kFilesAbsent ? 1 : PLUG_FILES_E_CARD;
     switch (op)
     {
@@ -1155,6 +1278,25 @@ int32_t imxFiles(uint32_t op, uint32_t a, uint32_t b, void* buf, uint32_t n, con
             return waveNext(fs, s_imxWaves.name, path, static_cast<char*>(buf), n);
         }
         case kFilesAbsent: return imxWaves()->n == 0 ? 1 : 0;
+        case kFilesHas: return path && waveListHas(*imxWaves(), path) ? 1 : 0;
+        case kSampleLoad:
+        case kSampleInfo:
+        {   // PLUG_EXT_SAMPLE on IMX (PlugSynthVoice.cpp holds the slices): the stored path `path` (field 101, /Waves then the CE root) or else the
+            // list entry `a`, with the sample cap, the rate and base note kept for kSampleInfo (the MK66 does the same in plug_synth.cpp smpLoad)
+            static uint32_t info;
+            const WaveList* w = imxWaves();
+            if (op == kSampleInfo) return int32_t(info);
+            const char* src = path && path[0] ? path : a < uint32_t(w->n) ? w->at(int(a)) : nullptr;
+            int32_t r = PLUG_FILES_E_NONE;
+            uint32_t rate = 0;
+            ImxWaveFs fs;
+            if (src == path) r = waveReadPath(fs, path, b, static_cast<int16_t*>(buf), n, kWavesDir, PLUG_SAMPLE_FRAMES, &rate);
+            else if (src) r = waveRead(fs, *w, a, b, static_cast<int16_t*>(buf), n, PLUG_SAMPLE_FRAMES, &rate);
+            if (r > 0) info = (rate ? rate : 44100u) | sampleBaseNote(src) << 24;
+            else if (b == 0 && !s_sampleQuiet) sampleTell(r, src ? src : "Tape file");
+            if (b == 0) s_sampleQuiet = false;
+            return r;
+        }
         default: return PLUG_FILES_E_NONE;
     }
 }

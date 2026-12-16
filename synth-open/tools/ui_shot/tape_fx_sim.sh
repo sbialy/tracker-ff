@@ -10,6 +10,10 @@
 #   5-8  Poly synth part: the same
 #   9    a Tape Stop on a part that sounds nothing does not touch the next note
 #   10   grid letters and labels of the one FX (W for 1-64, Z for 65-128, the cell text), the retired id 51 is a hole
+#   11   the level curve of the run on the sample voice, measured against the model of tapeFx.h gainFor (full to half speed, then a straight fade):
+#        the block levels at 60 / 75 / 90 % of a Stop run and at 25 / 50 / 75 % of a Start run read as 0.8 / 0.5 / 0.2 and 0.25 / 0.5 / 0.75 of the
+#        full level (the window rows above are far too wide to see a fade that starts at the wrong speed or has the wrong slope)
+# A gainFor that fades from 0.25 instead of 0.5 stayed GREEN before row 11, now RED: mutant_check.sh tape_gain (tape_gain2 too).
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED (n failing)". SAN=address,undefined: the sanitizer build.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -93,6 +97,13 @@ expect "synth start over a ringing note: normal after the run" "$WORK/y4.txt" 29
 # 9. a Tape Stop on a part that sounds nothing is dropped: the note of step 8 plays normally
 play y5 1500 "instr 64; setstep 0 2 -1 64 50 8 0 0; setstep 0 8 60 64 0 0 0 0;" mix > "$WORK/y5.txt"
 expect "idle part: the Tape Stop does not touch the next note" "$WORK/y5.txt" 360 420 4500 8000 220 300
+# 11. the level curve of a run (tapeFx.h gainFor: speed >= 0.5 full level, below it 2 x speed). Stop: E = the block where the level is gone, the level
+# at 60, 75 and 90 % of E is 0.8, 0.5 and 0.2 of the start level (the run is linear in time, so the speed there is 1 - fraction). Start: F = the block
+# where the level is full again (half the run), the level at 25, 50 and 75 % of F is 0.25, 0.5 and 0.75 of the full level. The expected values are
+# the spec, the measured ones the sample voice's own blocks (s1 and s2 above): +-0.12.
+curve() { python3 -I "$HERE/tape_curve_check.py" "$1" "$2" "$3"; }   # the spec and the tolerance are in that file
+check "sample stop: the level fades as gainFor says (0.8 / 0.5 / 0.2 at 60 / 75 / 90 % of the run)" "$(curve stop "$WORK/s1.txt" 250)"
+check "sample start: the level rises as gainFor says (0.25 / 0.5 / 0.75 at 25 / 50 / 75 % of the first half)" "$(curve start "$WORK/s2.txt" 250)"
 # 10. grid: the one FX, id 50 (list entry "W - Tape"): the letter follows the value (W 1-64 Stop, Z 65-128 Start), the cell text is the run length
 # (value, or value - 64 for a Start, right aligned in 3 characters). Values above 128 are reserved and read as 128. The retired id 51 is not in the list: a hole ("----").
 out=$(ASAN_OPTIONS=detect_leaks=0 "$BIN" "$WORK/grid" "wait 500; instr 64; setstep 0 0 60 64 50 8 0 0; setstep 0 1 60 64 50 70 0 0; setstep 0 2 60 64 50 1 0 0; setstep 0 3 60 64 50 64 0 0; setstep 0 4 60 64 50 65 0 0; setstep 0 5 60 64 50 128 0 0; setstep 0 6 60 64 50 200 0 0; setstep 0 7 60 64 51 8 0 0; step 0 0; step 0 1; grid 0 0; grid 0 1; grid 0 2; grid 0 3; grid 0 4; grid 0 5; grid 0 6; grid 0 7; tap Pattern; wait 300; ${PNG_DIR:+shot $PNG_DIR/tape-grid.png;} wait 1" 2>/dev/null | grep -E '^(step|grid)')

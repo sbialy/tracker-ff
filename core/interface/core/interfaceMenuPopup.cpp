@@ -37,8 +37,8 @@ InterfaceMenuPopup::ModuleModes instrumentParamModes = { 4, instrumentParamOptio
 uint8_t miniInstrumentPageCount(); // fIinstrEdit.cpp
 #ifdef FEATURE_PLUG_HOST
 // mode 4: the Master Inserts page (plug_ui.cpp), the Mini has no Shift + Saturation route on the stock panel layout of the popup
-uint32_t masterOptions[4] = { (1 << 8), (2 << 8), (3 << 8), (4 << 8) };
-InterfaceMenuPopup::ModuleModes masterModes = { 4, masterOptions, { 4, 0 } };
+uint32_t masterOptions[5] = { (1 << 8), (2 << 8), (3 << 8), (4 << 8), (5 << 8) };   // mode 5: the Track Settings overview (synth-open/track_ui.cpp)
+InterfaceMenuPopup::ModuleModes masterModes = { 5, masterOptions, { 5, 0 } };
 #else
 uint32_t masterOptions[3] = { (1 << 8), (2 << 8), (3 << 8) };
 InterfaceMenuPopup::ModuleModes masterModes = { 3, masterOptions, { 3, 0 } };

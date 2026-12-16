@@ -30,6 +30,7 @@ if [ -z "${BIN:-}" ]; then   # the tree's own binary is built, a BIN given is us
     make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" ${SAN:+SAN=$SAN} >"$BUILD.make.log" 2>&1 || { tail -30 "$BUILD.make.log"; exit 2; }
 fi
 [ -x "$BIN" ] || { echo "sample_loader_browse_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}"
 
 fails=0

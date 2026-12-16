@@ -26,6 +26,7 @@ extern Sequencer sequencer;
 //   synth P             the synth part P: the value of every source of the panning and the delay send, and the one that plays
 //   partauto P          the pan, delay send, reverb send and gain of the synth part P with every source (the Auto one is the synth automation, part_auto_sim.sh)
 //   slots T             the 4 FX ranks of the step track T started last (stepToSend)
+//   sent T              the 4 FX ranks of the step track T sent last (stepSent, after a roll retrigger the copy the roll rewrote)
 //   custom T            Performance mode on, track T in custom play mode 15: the Performance FX of every step is a Roll (id 3)
 extern "C" void hostPokeFx34(const char* args, std::string* out)
 {
@@ -47,6 +48,10 @@ extern "C" void hostPokeFx34(const char* args, std::string* out)
                  p.trackControlParameter[(int)playerEngine::controlType::sequencerMode][pan],
                  p.trackControlParameter[(int)playerEngine::controlType::sequencerMode2][pan], (int)p.currentSeqModValues.panning,
                  (unsigned)p.currentSeqModValues.delaySend, (unsigned)p.currentSeqModValues.volume, (double)p.currentSeqModValues.filterCutoff);
+        // appended after the old fields (the sims match the line up to the cutoff): the reverb send the sequencer holds, its hold mask, and the delay send mask
+        const int rev = (int)playerEngine::parameterList::reverbSend;
+        const size_t n = strlen(buf);
+        snprintf(buf + n, sizeof buf - n, " rev %u rmask %u", (unsigned)p.currentSeqModValues.reverbSend, p.seqHoldMask[rev]);
     }
     else if (!strcmp(what, "synth"))
     {
@@ -114,6 +119,12 @@ extern "C" void hostPokeFx34(const char* args, std::string* out)
     {
         const auto& s = sequencer.player.track[a].stepToSend; // the step the track started last
         snprintf(buf, sizeof buf, "slots %ld %u:%u %u:%u %u:%u %u:%u", a, s.fx[0].type, s.fx[0].value, s.fx[1].type, s.fx[1].value, s.fx[2].type,
+                 s.fx[2].value, s.fx[3].type, s.fx[3].value);
+    }
+    else if (!strcmp(what, "sent"))
+    {   // the step the track sent last: after a roll retrigger this is the copy the roll rewrote (stepContRoll)
+        const auto& s = sequencer.player.track[a].stepSent;
+        snprintf(buf, sizeof buf, "sent %ld %u:%u %u:%u %u:%u %u:%u", a, s.fx[0].type, s.fx[0].value, s.fx[1].type, s.fx[1].value, s.fx[2].type,
                  s.fx[2].value, s.fx[3].type, s.fx[3].value);
     }
     else if (!strcmp(what, "custom"))

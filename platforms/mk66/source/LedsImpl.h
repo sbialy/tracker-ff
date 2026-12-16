@@ -1,6 +1,7 @@
 #ifndef SOURCE_LEDSIMPL_H_
 #define SOURCE_LEDSIMPL_H_
 #include "Platform.h"
+#include "devhooks.h"
 #include "mtLED.h"
 
 class LedsImpl : public Leds
@@ -11,6 +12,7 @@ class LedsImpl : public Leds
     void init(void (*restI2C)(void));
     bool update();
     void turnOff();
+    DEVHOOK_LEDS_PUBLIC
 
   private:
     mtLED leds;

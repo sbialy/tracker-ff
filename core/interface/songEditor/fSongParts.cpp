@@ -35,6 +35,7 @@
 
 #include "core/interface.h"
 #include "core/interfacePopups.h"
+#include "ff_host_seam.h"
 #include "fileManager.h"
 #include "mtPadBoard.h"
 #include "mtPadsBacklight.h"
@@ -169,6 +170,7 @@ void edited()
 void key()
 {
     s_ui.lastKeyMs = now();
+    SE->songTapArmed = false; // a Parts key or encoder turn while Song is held: not a tap
 }
 
 // The 16 tracks as the grid shows them: the follower of a linked stereo pair has no column (its Part cells stay in the list untouched), the
@@ -243,26 +245,38 @@ bool insertParts(int at, int from, int n)
         return false;
     }
     if (at > l.count) at = l.count;
-    memmove(&l.part[at + n], &l.part[at], size_t(l.count - at) * sizeof(parts::Part));
-    memmove(l.start[at + n], l.start[at], size_t(l.count - at) * parts::kTracks);
-    l.count = uint16_t(l.count + n);
-    for (int i = 0; i < n; i++)
+    // what the new Parts of Insert from the pattern on screen hold is read before the lock (no pattern walk with the interrupts off)
+    bool noNotes[parts::kTracks] = {};
+    if (from < 0)
+        for (int t = 0; t < parts::kTracks; t++) noNotes[t] = !trackHasNotes(t);
     {
-        parts::Part& p = l.part[at + i];
-        if (from < 0)
+        parts::ListLock lock;   // the audio interrupt reads part[] and tsp[] of the playing Part: the move and the new records are one step to it
+        memmove(&l.part[at + n], &l.part[at], size_t(l.count - at) * sizeof(parts::Part));
+        FF_HOST_PREEMPT(FF_PREEMPT_PARTS_MOVE);
+        memmove(l.start[at + n], l.start[at], size_t(l.count - at) * parts::kTracks);
+        memmove(l.tsp[at + n], l.tsp[at], size_t(l.count - at) * parts::kTracks);
+        l.count = uint16_t(l.count + n);
+        parts::moved(at, n);
+        for (int i = 0; i < n; i++)
         {
-            parts::partInit(p, mtProject.values.actualPattern);
-            memset(l.start[at + i], 0, parts::kTracks);
-            for (int t = 0; t < parts::kTracks; t++)
-                if (!trackHasNotes(t)) p.src[t] = 0;
-        }
-        else
-        {
-            int k = from + i;
-            if (k >= at) k += n;   // the source moved down with the insert
-            p = l.part[k];
-            memcpy(l.start[at + i], l.start[k], parts::kTracks);
-            p.baked = 0;
+            parts::Part& p = l.part[at + i];
+            if (from < 0)
+            {
+                parts::partInit(p, mtProject.values.actualPattern);
+                memset(l.start[at + i], 0, parts::kTracks);
+                memset(l.tsp[at + i], 0, parts::kTracks);
+                for (int t = 0; t < parts::kTracks; t++)
+                    if (noNotes[t]) p.src[t] = 0;
+            }
+            else
+            {
+                int k = from + i;
+                if (k >= at) k += n;   // the source moved down with the insert
+                p = l.part[k];
+                memcpy(l.start[at + i], l.start[k], parts::kTracks);
+                memcpy(l.tsp[at + i], l.tsp[k], parts::kTracks);
+                p.baked = 0;
+            }
         }
     }
     setSongLoop(loop);
@@ -277,9 +291,15 @@ void deleteParts()
     if (!selectionValid()) return;
     const int at = s_ui.sel, n = rangeRows();
     const bool loop = parts::songLoops(l);
-    memmove(&l.part[at], &l.part[at + n], size_t(l.count - at - n) * sizeof(parts::Part));
-    memmove(l.start[at], l.start[at + n], size_t(l.count - at - n) * parts::kTracks);
-    l.count = uint16_t(l.count - n);
+    {
+        parts::ListLock lock;   // as in insertParts
+        memmove(&l.part[at], &l.part[at + n], size_t(l.count - at - n) * sizeof(parts::Part));
+        FF_HOST_PREEMPT(FF_PREEMPT_PARTS_MOVE);
+        memmove(l.start[at], l.start[at + n], size_t(l.count - at - n) * parts::kTracks);
+        memmove(l.tsp[at], l.tsp[at + n], size_t(l.count - at - n) * parts::kTracks);
+        l.count = uint16_t(l.count - n);
+        parts::moved(at, -n);
+    }
     setSongLoop(loop);
     s_ui.copyCount = 0;
     select(at < l.count ? at : l.count - 1);
@@ -340,6 +360,21 @@ void setStart(uint16_t mask, int v, bool rel)
                 if (st > parts::kMaxStart) st = parts::kMaxStart;
                 if (st < 0) st = 0;
                 L().start[r][t] = uint8_t(st);
+            }
+}
+
+// The transpose of the tracks in `mask` while the selected Parts play (m8g-tsp, -48..48 semitones). rel: v from now, else v is the value. A track
+// that is Off has none. The Mini has no call (its Shift + Up / Down is the start step), the other trackers do
+[[maybe_unused]] void setTsp(uint16_t mask, int v, bool rel)
+{
+    for (int r = s_ui.sel; r < s_ui.sel + rangeRows(); r++)
+        for (int t = 0; t < parts::kTracks; t++)
+            if ((mask & (1u << t)) && L().part[r].src[t])
+            {
+                int x = (rel ? L().tsp[r][t] : 0) + v;
+                if (x > parts::kMaxTsp) x = parts::kMaxTsp;
+                if (x < -parts::kMaxTsp) x = -parts::kMaxTsp;
+                L().tsp[r][t] = int8_t(x);
             }
 }
 
@@ -585,11 +620,15 @@ void upDown(int d)
     if (build() && s_ui.held && selectionValid() && shift())
     {   // the Mini has no encoder: held tracks + Shift + Up / Down is the start step of those tracks, -1 / +1 per press (the encoder path above)
         setStart(s_ui.held, d, true);
+#else
+    if (build() && s_ui.held && selectionValid() && shift())
+    {   // held tracks + Shift + Up / Down: the transpose of those tracks in the selected Part, +-1 semitone (Up is higher)
+        setTsp(s_ui.held, -d, true);
+#endif
         s_ui.heldUsed |= s_ui.held;
         edited();
         return;
     }
-#endif
     if (shift())
     {   // a range for Copy / Delete: grows down from the selected Part
         int rows = s_ui.selRows + d;
@@ -1017,6 +1056,7 @@ void cSongEditor::partsReadList()
     d.rec = l.part[0].src;
     d.stride = sizeof(parts::Part);
     d.start = l.start[0];
+    d.tsp = l.tsp[0];
     d.patLen = s_ui.patLen;
     display.setControlData(partsTableControl, &d);
 }
@@ -1241,10 +1281,12 @@ const char* partsSnapshotFromPerformance()
     const bool loop = parts::songLoops(l);
     memmove(&l.part[at + 1], &l.part[at], size_t(l.count - at) * sizeof(parts::Part));
     memmove(l.start[at + 1], l.start[at], size_t(l.count - at) * parts::kTracks);
+    memmove(l.tsp[at + 1], l.tsp[at], size_t(l.count - at) * parts::kTracks);
     l.count++;
     parts::Part& p = l.part[at];
     parts::partInit(p, mtProject.values.actualPattern);
     memset(l.start[at], 0, parts::kTracks);
+    memset(l.tsp[at], 0, parts::kTracks);
     for (int t = 0; t < parts::kTracks; t++)
     {
         const bool muted = t < kSampleTracks ? mtProject.values.trackMute[t] > 0 : mtProject.values.midiTrackMute[t - kSampleTracks] > 0;

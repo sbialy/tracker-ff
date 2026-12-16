@@ -1,6 +1,7 @@
 #ifndef INTERFACE_CONFIGEDITOR_CONFIGMENUDEFS_H_
 #define INTERFACE_CONFIGEDITOR_CONFIGMENUDEFS_H_
 
+#include "extrasTexts.h"
 #include "mtStructs.h"
 #include "scales.h"
 #include <stdint.h>
@@ -32,7 +33,7 @@ struct strItemTypeValue8
     uint8_t min;
     uint8_t max;
     uint8_t interval; // narazie nie uzywane
-    uint8_t dev;
+    int8_t dev;
 };
 
 struct strItemTypeListValues
@@ -41,7 +42,7 @@ struct strItemTypeListValues
     uint8_t min;
     uint8_t max;
     uint8_t interval; // narazie nie uzywane
-    uint8_t dev;
+    int8_t dev;       // shown value = stored value + dev (the Transpose row: -48 for 0..96)
     void (*funct1)(void) = nullptr;     // called after a new value is applied (like the text list with action)
     const char* zeroText = nullptr;     // shown instead of the number 0 (the Random seed row: Off)
 };
@@ -88,6 +89,13 @@ const char* const ptrEmptyName = emptyName;
 const char* const onOffStateTexts[2] = {
     "Off",
     "On",
+};
+
+// Config > MIDI > Program in (mtConfig.midi.programIn, kProgramIn*)
+const char* const programInModeTexts[kProgramInModes] = {
+    "Off",
+    "Synth slot",
+    "Pattern",
 };
 
 // general
@@ -220,6 +228,12 @@ const char* const clockIn[3] = {
     "MIDI In jack",
 };
 
+const char* const midiGlideModeTexts[kMidiGlideModes] = {
+    "Off",
+    "Legato",
+    "Bend",
+};
+
 const char* const midiOut[4] = {
     "Off",
     "USB",
@@ -286,9 +300,7 @@ const char recNotesDesc[] = {
     "to record velocity. "
 };
 
-const char recJoinDesc[] = {
-    "On: notes you play together while recording join one step as a MIDI Chord when they form an exact chord on a synth or MIDI instrument, every other note goes to the next armed free track. Drum kits (PERC, T-Type) and sample instruments never join. Off: no chords are built, notes go to the next armed free track as before 2.0."
-};
+const char recJoinDesc[] = EXTRAS_TEXT_REF(EXTRAS_TEXT_H_REC_JOIN);   // the text is in extrasTextsData.cpp
 
 const char recModeDesc[] = {
     "Overdub records into empty steps only and keeps what is there. Replace clears the steps of the armed tracks as the playhead passes while you record, so a take overwrites the old content (one undo step undoes the take)."
@@ -316,13 +328,9 @@ const char scaleDesc[] = {
 
 const char rootNoteDesc[] = { "Defines the note at the bottom-left of the Note popup." };
 
-const char padLayDesc[] = {
-    "For the first (leftmost) column in the Note popup, this value sets how many semitones higher "
-    "should each note in the row above be compared to the row below. For example, "
-    "a value of 3 will make the note above the Root the 4th note of the scale (1 + 3), "
-    "the note two rows above the Root the 7th note (1 + 3 + 3), and so on. "
-    "Use this setting to customise your Note popup for more convenient note selection. "
-};
+// The long help texts of these two rows are in the text tenant of extras.plg (core/source/extrasTexts.h): the row holds a reference that
+// cConfigEditor::itemEditorOpen resolves, blank when the file is missing
+const char padLayDesc[] = EXTRAS_TEXT_REF(EXTRAS_TEXT_PADLAY);
 
 const char antialDesc[] = { "Disabling anti-aliasing gives the vintage feeling. The samples are "
                             "harsher when detuned heavily. " };
@@ -342,12 +350,7 @@ const char headroomDesc[] = {
     "at the source to avoid clipping and improve overall dynamic range."
 };
 
-const char randomSeedDesc[] = {
-    "Makes the random decisions of the sequencer repeat. With a seed (1 to 255) the Chance, Random note, "
-    "Random value, Random volume, Random instrument, random Roll and Arp direction and Random play mode "
-    "decisions are the same on every playback from the same position. Off: every playback differs. "
-    "The seed is saved with the project."
-};
+const char randomSeedDesc[] = EXTRAS_TEXT_REF(EXTRAS_TEXT_H_RANDOM_SEED);   // the text is in extrasTextsData.cpp
 
 const char rerollSeedDesc[] = {
     "Picks another random seed (1 to 255) for a new take. It counts from the next Play."
@@ -360,21 +363,13 @@ const char snapToZeroDesc[] = {
     "marker color."
 };
 
-const char hexModeDesc[] = { "Enable the throwback hex goodness: pattern step numbers start with "
-                             "00 and use sixteen digits (A means 10, B means 11, and so "
-                             "on all the way to F which means 15). This allows for easy alignment "
-                             "with music: your music bars will always start with pattern "
-                             "steps 00, 10, 20, 30, ... Each bar's quarternote beat steps end with "
-                             "the digits ..0, ..4, ..8, and ..C. " };
+const char hexModeDesc[] = EXTRAS_TEXT_REF(EXTRAS_TEXT_HEXMODE);
 
 const char patternArraDesc[] = { "Pattern arrangement type" };
 
 const char patternInfo[] = { "Pattern info" };
 
-const char patternVmDesc[] = {
-    "Marks: the volume and micro-move of a step show as a small bar and tick in the cell and as numbers in the title bar for the cursor step, four tracks stay on screen. "
-    "Columns: V and m get their own columns in every track, three tracks fit on screen. Both are read only here, edit them in the Mic/Vol view (press Note twice)."
-};
+const char patternVmDesc[] = EXTRAS_TEXT_REF(EXTRAS_TEXT_H_PATTERN_VM);   // the text is in extrasTextsData.cpp
 
 const char lineInChannelDesc[] = {
 #ifdef PLATFORM_IMX

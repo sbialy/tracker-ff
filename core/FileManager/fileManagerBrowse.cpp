@@ -11,6 +11,7 @@
 #include "fileManager.h"
 #include "fileTransfer.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -46,12 +47,41 @@ void cFileManager::updateBrowseGames()
     }
 }
 
+// One std::sort for every name list of this file (a folder or file name list, a firmware or project list): the lambda of each call site was
+// a std::sort instantiation of its own (about 500 B each). descending only turns the two names round, the order of equal names is the same.
+static void sortNames(char** first, char** last, bool descending)
+{
+    std::sort(first, last, [descending](char* a, char* b) { return descending ? compareStrings(b, a) : compareStrings(a, b); });
+}
+
 static bool folderExists(FileSystem* fileSystem, const char* path, int pathLength, const char* name)
 {
     char fullPath[PATCH_SIZE];
     int length = snprintf(fullPath, sizeof(fullPath), "%.*s%s", pathLength, path, name);
 
     return length < (int)sizeof(fullPath) && fileSystem->exists(fullPath);
+}
+
+// Reads "(first-last" the way sscanf(start, "(%hd-%hd") did: both numbers may carry white space and a sign, the closing bracket and
+// anything after it is not looked at. true = both numbers were read, first gets the first one. The scanf family is this one call's
+// only user in the image (about 1.7 KB of newlib), strtol is linked anyway.
+static bool parsePageRange(const char* s, uint16_t* first)
+{
+    if (*s != '(')
+        return false;
+
+    char* end = nullptr;
+    const long a = strtol(s + 1, &end, 10);
+    if (end == s + 1 || *end != '-')
+        return false;
+
+    const char* second = end + 1;
+    strtol(second, &end, 10);
+    if (end == second)
+        return false;
+
+    *first = static_cast<uint16_t>(static_cast<int16_t>(a));
+    return true;
 }
 
 // A folder with more files than the list can hold is listed as several entries, "name (1-100)",
@@ -64,8 +94,6 @@ void parseFolderName(FileSystem* fileSystem,
                      uint16_t* offset)
 {
     const char* start = strrchr(input, '(');
-    uint16_t dummy;
-    int items;
 
     if (start == NULL)
     {
@@ -74,9 +102,7 @@ void parseFolderName(FileSystem* fileSystem,
         return;
     }
 
-    items = sscanf(start, "(%" SCNd16 "-%" SCNd16 ")", offset, &dummy);
-
-    if (items == 2 && !folderExists(fileSystem, path, name - path, input))
+    if (parsePageRange(start, offset) && !folderExists(fileSystem, path, name - path, input))
     {
         strncpy(name, input, start - input);
         name[start - input] = '\0';
@@ -205,10 +231,14 @@ char* cFileManager::getExplorerPath()
     return explorerCurrentPath;
 }
 
-uint8_t cFileManager::getBrowsedFilesList(char*** list, uint32_t** memoryList)
+uint8_t cFileManager::getBrowsedFilesList(char*** list, uint32_t** memoryList, bool** stereoList)
 {
     *list = explorerList;
     *memoryList = currentFolderMemoryFileUsage;
+    if (stereoList != nullptr)
+    {
+        *stereoList = currentFolderMemoryFileStereo;
+    }
 
     return explorerListLength;
 }
@@ -281,9 +311,7 @@ void cFileManager::listOnlyFolderNames()
         strcpy(explorerList[0], "/..");
     }
 
-    std::sort(&explorerList[parentFolder],
-              &explorerList[parentFolder] + allFoldersNum - parentFolder,
-              [](char* a, char* b) { return compareStrings(a, b); });
+    sortNames(&explorerList[parentFolder], &explorerList[parentFolder] + allFoldersNum - parentFolder, false);
 
     explorerListLength += allFoldersNum;
 }
@@ -374,9 +402,7 @@ void cFileManager::listOnlyWavFromActualPath()
     {
         if (openCalcStart < explorerListLength - 1)
         {
-            std::sort(explorerList + openCalcStart,
-                      explorerList + explorerListLength,
-                      [](char* a, char* b) { return compareStrings(a, b); });
+            sortNames(explorerList + openCalcStart, explorerList + explorerListLength, false);
         }
 
         openCurrentPos = openCalcStart;
@@ -398,14 +424,17 @@ void cFileManager::processDirFileSizes() // wykonywalne w petli
     strcat(filePath, explorerList[openCurrentPos]);
 
     // if its wav file get size after conversion
+    bool isStereo = false;
     currentFolderMemoryFileUsage[openCurrentPos] =
-      getWaveSizeAfterConversion(filePath, stereoSampleMode);
+      getWaveSizeAfterConversion(filePath, stereoSampleMode, &isStereo);
 
     // if its instrument file get pti sample data size
     if (currentFolderMemoryFileUsage[openCurrentPos] == 0)
     {
-        currentFolderMemoryFileUsage[openCurrentPos] = getInstrumentSampleSizeIfValid(filePath);
+        currentFolderMemoryFileUsage[openCurrentPos] =
+          getInstrumentSampleSizeIfValid(filePath, &isStereo);
     }
+    currentFolderMemoryFileStereo[openCurrentPos] = isStereo;
 
     openCurrentPos++;
 
@@ -458,9 +487,7 @@ void cFileManager::browseFirmwaresLocation()
         return;
     }
 
-    std::sort(firmwaresList,
-              firmwaresList + locationFileCount,
-              [](char* a, char* b) { return compareStrings(b, a); });
+    sortNames(firmwaresList, firmwaresList + locationFileCount, true);
 
     firmwaresListLength = locationFileCount;
 
@@ -505,9 +532,7 @@ void cFileManager::browseGamesLocation()
         return;
     }
 
-    std::sort(projectsList,
-              projectsList + gamesfoundCount,
-              [](char* a, char* b) { return compareStrings(a, b); });
+    sortNames(projectsList, projectsList + gamesfoundCount, false);
 
     // usuwanie koncówek .nes: cut at the first ".nes" in any case, scanned in place (names run to 255 characters,
     // the old 50 byte lower-case copy was overrun by a longer one)
@@ -575,10 +600,10 @@ void cFileManager::createProjectsAndModFolders()
     }
 }
 
-void cFileManager::createPatchesFolder()
+void cFileManager::createPatchesFolder(const char* dir)
 {
-    if (!fileSystem->exists(cDefaultPatchesPath))
+    if (!fileSystem->exists(dir))
     {
-        fileSystem->mkdir(0, cDefaultPatchesPath);
+        fileSystem->mkdir(0, dir);
     }
 }

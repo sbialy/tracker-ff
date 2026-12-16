@@ -18,9 +18,10 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 PRODUCT="${PRODUCT:-plus}"
 PLG_DIR="${PLG_DIR:?PLG_DIR=<dir with alco.plg>}"
 if [ -z "${BIN:-}" ] && [ -z "${DEVTOOLS_DIR:-}" ]; then
-  for d in "/Volumes/StoreCI/prj/poly-devtools/.wt/rel-200-int" "$HOME/prj/poly-devtools/.wt/rel-200-int" "$HOME/prj/poly-devtools/.wt/main" "$HOME/prj/poly-devtools"; do
-    grep -q UISHOT_PLUS "$d/firmware/include/UsbTest.h" 2>/dev/null && { DEVTOOLS_DIR="$d"; break; }
-  done
+  # the devtools checkout that has main (smoke_defaults.sh): the console bridge hooks follow the firmware, rel-200-int still hooks the
+  # coprocessor display path that the MCU display lists removed (updateStep, controlsRamStartAddress)
+  . "$HERE/smoke_defaults.sh"
+  DEVTOOLS_DIR="$(smoke_devtools_dir || true)"
   [ -n "${DEVTOOLS_DIR:-}" ] || { echo "plug_nna_page_sim: SKIP (no devtools checkout with the UISHOT_PLUS guards, set DEVTOOLS_DIR)"; exit 0; }
 fi
 W="${OUT:-$ROOT/build/plug_nna_page_$PRODUCT}"

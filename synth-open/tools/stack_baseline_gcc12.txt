@@ -7,20 +7,15 @@ frame	1312	dynamic	core/FileManager/fileManagerExportToMod.cpp	void cFileManager
 frame	1160	static	synth-open/open_synth.cpp	void polysynth::{anonymous}::OpenInstrument::render(float*, float*, bool)
 frame	1016	static	synth-open/ot/audio/engines/wtfm.cpp	virtual bool ot::audio::wtfm::{anonymous}::WtfmEngine::render(ot::audio::SynthVoice&, const ot::audio::SynthParams&, float, float, float*, float*)
 frame	944	static	synth-open/ot/audio/engines/vap.cpp	virtual bool ot::audio::vap::{anonymous}::VapEngine::render(ot::audio::SynthVoice&, const ot::audio::SynthParams&, float, float, float*, float*)
-frame	928	static	core/source/mtSliceDetector.cpp	uint32_t mtSliceDetector::preciseDetect(uint32_t)
 frame	792	static	synth-open/ot/audio/engines/acd.cpp	virtual bool ot::audio::{anonymous}::AcdEngine::render(ot::audio::SynthVoice&, const ot::audio::SynthParams&, float, float, float*, float*)
 frame	688	static	core/FileManager/fileManagerImportIt.cpp	void cFileManager::importItFile_LoadSamples()
 frame	624	static	core/libs/Audio/mixer.cpp	void AudioMixerBase::mix(int, int32_t*, int32_t*, SaturationType)
-frame	584	static	platforms/mk66/source/FileSystemImpl.cpp	virtual void FileSystemImpl::listDirContents(const char*, FileSystem::DirContentType, std::function<bool(const char*)>, char*, int, int, int&, char**)
 frame	568	static	core/FileManager/fileManagerExportToMod.cpp	void cFileManager::exportItFile_ProcessWaves()
-frame	560	static	platforms/mk66/3rdparty/SD/SD.cpp	bool SdCard::removeOnlyDirFiles(const char*)
-frame	552	static	platforms/mk66/3rdparty/SD/SD.cpp	bool SdCard::removeDirWithFiles(const char*)
 frame	512	static	synth-open/open_synth.cpp	void polysynth::open::OpenPatch::effective(float*, const float*) const
 frame	320	dynamic	core/FileManager/fileManagerImportMod.cpp	void cFileManager::importModFile_Patterns()
 frame	32	dynamic	core/FileManager/fileManagerImportIt.cpp	uint32_t cFileManager::getFileVariable(uint32_t, uint32_t, uint8_t)
 frame	32	dynamic	core/FileManager/fileManagerImportMod.cpp	void cFileManager::importModFile_GetInstrumentData()
 frame	32	dynamic	core/FileManager/fileManagerImportMod.cpp	void cFileManager::importModFile_SongInit()
-frame	24	dynamic	core/source/mtSequencer_patternEdit.cpp	uint8_t Sequencer::changeInstrumentInSpecificOrder(int8_t, int16_t, bool)
 vla	core/FileManager/fileManagerExportToMod.cpp	buffInstruments	1
 vla	core/FileManager/fileManagerExportToMod.cpp	buffPatterns	1
 vla	core/FileManager/fileManagerExportToMod.cpp	buffPlaylist	1

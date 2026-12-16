@@ -69,11 +69,13 @@ class envelopeGenerator
 
     void syncTrackerSeq(uint32_t val, float seqSpeed);
     void setSync(uint8_t state);
+    bool isOnce() const;   // an LFO (loop 1) with the Once flag (instrMods.h)
     void calcSyncSeq();
     void setSyncStartStep(uint16_t n);
     void setPhaseNumbers(int8_t n1, int8_t n2);
     void setSyncRate(float sync);
     void setIsRandom(bool value);
+    void setLfoVariant(uint8_t v) { lfoVar = v; }   // instrMods.h Var: 1 Exp up, 2 Exp down, 3 Drunk, on an LFO (loop 1) only
     void setWavetableParams(uint8_t shape, uint8_t bend, uint8_t sust)
     {
         wtShape = shape;
@@ -86,6 +88,9 @@ class envelopeGenerator
     }
 
   private:
+    uint8_t lfoVar = 0;
+    bool onceDone = false;   // an LFO Once played its period
+    void drawRandom();
     uint8_t wtShape = 0;
     uint8_t wtBend = 0;
     uint8_t wtSust = 0;

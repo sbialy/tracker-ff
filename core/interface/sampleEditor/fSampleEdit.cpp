@@ -9,10 +9,17 @@
 #include "mtSequencer.h"
 #include "sampleEditor/sampleEditor.h"
 #include "ptfx_manager.h"
+#include "Platform.h"
+#include "TrackerImpl.h"
+#include "ptfx_paths.h"
 #include "mtEffectOscPrep.h"
 #include "util_math.h"
 
 #include <cr_section_macros.h>
+#include <cstring>
+#include <strings.h>
+
+static const char* getModularTextParamDefault(const PtfxHeader& header, uint8_t idx);
 
 __NOINIT(EXTERNAL_RAM) strTrackerSpectrum cSampleEditor::spectrumData[2];
 __NOINIT(EXTERNAL_RAM) strEffectDisplayParams cSampleEditor::effectDisplayParamsToAdjust[editorEffectMax];
@@ -142,7 +149,7 @@ void cSampleEditor::start([[maybe_unused]] uint32_t options)
     songTimer.hide();
     lastEffect = nullptr;
 
-    PtfxManager::scanEffects();
+    PtfxManager::initEffectList();
     effectListData.length = PtfxManager::getTotalEffectListCount();
     effectListData.data = PtfxManager::getEffectListNames();
 
@@ -439,6 +446,9 @@ void cSampleEditor::update()
 void cSampleEditor::stop()
 {
     moduleRefresh = 0;
+#ifdef PLATFORM_IMX
+    abandonOverlay();
+#endif
     if (!avoidStop)
     {
         engine.unblockDelayRefresh();
@@ -606,6 +616,10 @@ bool cSampleEditor::isParametersScreen()
 
 bool cSampleEditor::canApplyCurrentEffect() const
 {
+    if (screenType == mainScreen && PtfxManager::isLoadEffectListIndex(selectedEffectListIdx))
+    {
+        return true; // the button opens the picker
+    }
     if (currentEffectIdx == editorEffectModular && !sampleEditorModular.hasPlugin())
     {
         return false; // the .ptfx of this row is not on the card, or did not load
@@ -1044,7 +1058,7 @@ void cSampleEditor::prepareDisplayDataParamsScreen()
         snprintf(paramsScreenLabel, 40, "Sample Editor %s",
                  selectedEffectListIdx < kBuiltInEffectsCount
                    ? effectNamesLabels[selectedEffectListIdx]
-                   : PtfxManager::getPluginDisplayName(currentModularPluginIdx));
+                   : PtfxManager::getActivePluginDisplayName());
     }
     else
     {
@@ -1064,6 +1078,32 @@ void cSampleEditor::reloadParameterValueText(uint8_t idx)
     const auto& params = getCurrentEffectDisplayParams();
     if (idx >= params.paramsNumber)
     {
+        return;
+    }
+
+    if (params.displayType[idx] == 't' || params.displayType[idx] == 'w' || params.displayType[idx] == 's')
+    {
+        // text: the text itself, file: the file name, nothing chosen yet: what the button does
+        const char* cur = PtfxLoader::getSelectedFilePath(idx);
+        if (cur != nullptr && cur[0] != '\0')
+        {
+            const char* name = cur;
+#ifdef PLATFORM_IMX
+            if (params.displayType[idx] != 't')
+            {
+                const char* slash = strrchr(cur, '/');
+                name = (slash != nullptr) ? (slash + 1) : cur;
+            }
+#endif
+            snprintf(parameterFileText[idx], sizeof(parameterFileText[idx]), "%s", name);
+            snprintf(parameterValueLabelPtr[idx], sizeof(parameterValueLabel[0]), "%s", name);
+        }
+        else
+        {
+            parameterFileText[idx][0] = '\0';
+            strcpy(parameterValueLabelPtr[idx],
+                   params.displayType[idx] == 't' ? "Edit..." : (params.displayType[idx] == 's' ? "Save..." : "Select..."));
+        }
         return;
     }
 
@@ -1162,7 +1202,13 @@ void cSampleEditor::refreshEffectList()
     display.setControlValue(effectList, selectedEffectListIdx);
     showEffectList();
 
-    if (SE->isParametersScreen())
+    if (PtfxManager::isLoadEffectListIndex(selectedEffectListIdx))
+    {
+        display.setControlText(label[5], "Load");
+        display.setControlText2(label[5], "effect");
+        display.setControlValue(label[5], 1);
+    }
+    else if (SE->isParametersScreen())
     {
         display.setControlText(label[5], "Apply");
         display.setControlText2(label[5], "");
@@ -1355,9 +1401,10 @@ void cSampleEditor::resetZoom()
     needRefreshSpectrum = 1;
 }
 
-// Makes the effect of the selected list row the current one. A built in row selects its class. A row that lives on the card (an
-// extra .ptfx, or a moved built in slot with FW_SE_PTFX) goes through the modular effect. When the file cannot be loaded the
-// modular effect holds no plugin and no parameters, canApplyCurrentEffect() is then false (the row reads "Missing: <name>").
+// Makes the effect of the selected list row the current one. A built in row selects its class. A row that lives on the card (the
+// effect picked with Load Effect, or a moved built in slot with FW_SE_PTFX) goes through the modular effect. When the file cannot be
+// loaded the modular effect holds no plugin and no parameters, canApplyCurrentEffect() is then false (the row reads "Missing: <name>").
+// The "Load Effect..." row holds no plugin either: Apply opens the picker.
 void cSampleEditor::selectListedEffect()
 {
     if (selectedEffectListIdx < kBuiltInEffectsCount && !PtfxManager::isMovedSlot(selectedEffectListIdx))
@@ -1369,26 +1416,60 @@ void cSampleEditor::selectListedEffect()
 
     currentEffectIdx = editorEffectModular;
     currentEffect = sampleEditorEffect[editorEffectModular];
-    bool loaded;
-#ifdef FW_SE_PTFX
+    bool loaded = false;
     if (selectedEffectListIdx < kBuiltInEffectsCount)
     {
         loaded = PtfxManager::loadMoved(selectedEffectListIdx, sampleEditorModular);
     }
-    else
-#endif
+    else if (PtfxManager::isLoadedPluginListIndex(selectedEffectListIdx))
     {
-        currentModularPluginIdx = selectedEffectListIdx - kBuiltInEffectsCount;
-        loaded = PtfxManager::loadPlugin(currentModularPluginIdx, sampleEditorModular);
+        loaded = PtfxManager::loadListedPlugin(selectedEffectListIdx, sampleEditorModular);
+        if (!loaded)
+        {
+            mtPopups.show(0, PtfxManager::lastError()[0] != '\0' ? PtfxManager::lastError() : "Effect did not load");
+#ifdef PLATFORM_IMX
+            // the file is gone or damaged: the row is dropped, the list shows "Load Effect..." only
+            effectListData.length = PtfxManager::getTotalEffectListCount();
+            effectListData.data = PtfxManager::getEffectListNames();
+            selectedEffectListIdx = PtfxManager::getLoadEffectListIndex();
+#endif
+        }
+    }
+    else
+    {
+        sampleEditorModular.unloadPlugin();
     }
     if (loaded)
     {
+#ifdef PLATFORM_IMX
+        restoreModularFiles(); // the code buffer was rewritten: the secondary sample is decoded again from the chosen file
+#endif
         loadModularEffectUI(PtfxManager::getActiveHeader());
     }
     else
     {
         s_modularEffectParams.paramsNumber = 0;
     }
+}
+
+// the selected list row changed: the effect behind it becomes the current one, on the sample selection
+void cSampleEditor::onEffectRowChanged()
+{
+    selectListedEffect();
+    reloadCurrentEffect();
+
+    currentEffect->clearProcessedData();
+    currentEffect->setBaseSampleLength(editorInstrument->sample.length);
+    currentEffect->changeSelectionRange(selection.startPoint, selection.endPoint);
+
+    for (uint8_t idx = 0; idx < getCurrentEffectDisplayParams().paramsNumber; idx++)
+    {
+        currentEffect->setParameter(
+          effectDisplayParamsToAdjust[currentEffectIdx].parameter[idx], idx);
+    }
+
+    refreshEffectList();
+    previewState = previewStatePreview;
 }
 
 void cSampleEditor::modSelectedEffect(int16_t val)
@@ -1409,21 +1490,7 @@ void cSampleEditor::modSelectedEffect(int16_t val)
 
     if (selectedEffectListIdx != lastSelectedIdx)
     {
-        selectListedEffect();
-        reloadCurrentEffect();
-
-        currentEffect->clearProcessedData();
-        currentEffect->setBaseSampleLength(editorInstrument->sample.length);
-        currentEffect->changeSelectionRange(selection.startPoint, selection.endPoint);
-
-        for (uint8_t idx = 0; idx < getCurrentEffectDisplayParams().paramsNumber; idx++)
-        {
-            currentEffect->setParameter(
-              effectDisplayParamsToAdjust[currentEffectIdx].parameter[idx], idx);
-        }
-
-        refreshEffectList();
-        previewState = previewStatePreview;
+        onEffectRowChanged();
     }
 }
 
@@ -1491,6 +1558,10 @@ void cSampleEditor::setDefaultZoom()
 void cSampleEditor::modParameter(int16_t value, uint8_t idx)
 {
     const auto& params = getCurrentEffectDisplayParams();
+    if (fileOrTextType(idx) != 0)
+    {
+        return; // chosen in the picker or with the keyboard, not turned
+    }
     float localParam = effectDisplayParamsToAdjust[currentEffectIdx].parameter[idx];
     float localVal = (value * params.changeStep[idx]);
 
@@ -1506,6 +1577,24 @@ void cSampleEditor::modParameter(int16_t value, uint8_t idx)
     refreshParameter(idx);
 }
 
+// the default text of a text parameter sits in the code payload at the offset in unit[0..1], bounded by the code size
+static const char* getModularTextParamDefault(const PtfxHeader& header, uint8_t idx)
+{
+    if (idx >= header.num_params || header.params[idx].display_type != PARAM_TEXT)
+        return "";
+    const PtfxParamDef& p = header.params[idx];
+    uint16_t textOffset = (uint16_t)((uint8_t)p.unit[0] | ((uint16_t)(uint8_t)p.unit[1] << 8));
+    if (textOffset >= header.code_size)
+        return "";
+    const char* strPtr = reinterpret_cast<const char*>(PtfxLoader::getCodeBuffer() + textOffset);
+    for (uint32_t i = 0, maxLen = header.code_size - textOffset; i < maxLen; i++)
+    {
+        if (strPtr[i] == '\0')
+            return strPtr;
+    }
+    return "";
+}
+
 void cSampleEditor::setDefaultParameter(uint8_t idx)
 {
     if (currentEffectIdx == editorEffectModular)
@@ -1513,8 +1602,35 @@ void cSampleEditor::setDefaultParameter(uint8_t idx)
         const PtfxHeader& header = PtfxManager::getActiveHeader();
         if (idx < header.num_params)
         {
-            effectDisplayParamsToAdjust[currentEffectIdx].parameter[idx] =
-              header.params[idx].default_val;
+            const uint8_t dt = header.params[idx].display_type;
+#ifndef PLATFORM_IMX
+            if (dt == PARAM_TEXT || dt == PARAM_FILE || dt == PARAM_SAVE_FILE)
+            {
+                // the original has no keyboard and no picker: the text keeps its default and no file is chosen, nothing to reset
+            }
+            else
+#else
+            if (dt == PARAM_TEXT)
+            {
+                const char* defText = getModularTextParamDefault(header, idx);
+                PtfxLoader::setSelectedFilePath(idx, defText);
+                effectDisplayParamsToAdjust[currentEffectIdx].parameter[idx] = (defText[0] != '\0') ? 1.0f : 0.0f;
+            }
+            else if (dt == PARAM_FILE || dt == PARAM_SAVE_FILE)
+            {
+                PtfxLoader::setSelectedFilePath(idx, "");
+                if (dt == PARAM_FILE)
+                {
+                    restoreModularFiles(); // the secondary sample of another file parameter stays, or is gone with the last one
+                }
+                effectDisplayParamsToAdjust[currentEffectIdx].parameter[idx] = 0.0f;
+            }
+            else
+#endif
+            {
+                effectDisplayParamsToAdjust[currentEffectIdx].parameter[idx] =
+                  header.params[idx].default_val;
+            }
         }
     }
     else
@@ -1539,13 +1655,28 @@ int cSampleEditor::getParamsPagesCount()
     if (getCurrentEffectDisplayParams().paramsNumber == 0)
         return 0;
 
-    return ((getCurrentEffectDisplayParams().paramsNumber - 1) /
-            kEffectPageParams) +
-           1;
+    const int pages = ((getCurrentEffectDisplayParams().paramsNumber - 1) / kEffectPageParams) + 1;
+#ifdef PLATFORM_IMX
+    return currentEffectIdx == editorEffectModular ? pages + 1 : pages; // the presets page comes last
+#else
+    return pages;
+#endif
 }
+
+#ifdef PLATFORM_IMX
+bool cSampleEditor::isModularPresetPage() const
+{
+    if (currentEffectIdx != editorEffectModular || getCurrentEffectDisplayParams().paramsNumber == 0)
+        return false;
+    return effectScreenPage >= ((getCurrentEffectDisplayParams().paramsNumber - 1) / kEffectPageParams) + 1;
+}
+#endif
 
 int cSampleEditor::getCurrentPageParams()
 {
+    if (isModularPresetPage())
+        return 0;
+
     assert((int)effectScreenPage * kEffectPageParams <=
            (int)getCurrentEffectDisplayParams().paramsNumber);
 
@@ -1686,6 +1817,21 @@ static void functMiniMiddle(uint8_t state)
 
 static void functPads(uint8_t pad, uint8_t state, [[maybe_unused]] int16_t velo)
 {
+#ifdef PLATFORM_IMX
+    if (SE->keyboardManager.getState())
+    {
+        if (state == buttonPress || state == buttonHold)
+        {
+            SE->keyboardManager.onPadChange(pad, state);
+        }
+        return;
+    }
+    if (SE->pickerActive)
+    {
+        return;
+    }
+#endif
+
     if (SE->screenType != cSampleEditor::enScreenType::mainScreen)
     {
         return;
@@ -1891,6 +2037,14 @@ static void functUndo()
 
 static void functApply()
 {
+    if (PtfxManager::isLoadEffectListIndex(SE->selectedEffectListIdx))
+    {
+#ifdef PLATFORM_IMX
+        SE->openLoadEffectPicker();
+#endif
+        return;
+    }
+
     if (!SE->canApplyCurrentEffect())
     {
         return;
@@ -1910,6 +2064,8 @@ static void functApply()
 // Parameter screen functions
 static void functParamsScreenLeft()
 {
+    if (SE->isModularPresetPage())
+        return;
     if (SE->selectedPlace[cSampleEditor::effectScreen] > 0)
         SE->selectedPlace[cSampleEditor::effectScreen]--;
     SE->showFrame();
@@ -1917,6 +2073,8 @@ static void functParamsScreenLeft()
 
 static void functParamsScreenRight()
 {
+    if (SE->isModularPresetPage())
+        return;
     if (SE->selectedPlace[cSampleEditor::effectScreen] < (SE->frameData.placesCount - 1))
         SE->selectedPlace[cSampleEditor::effectScreen]++;
     SE->showFrame();
@@ -1924,6 +2082,8 @@ static void functParamsScreenRight()
 
 static void functParamsScreenUp()
 {
+    if (SE->isModularPresetPage())
+        return;
     int idx = SE->getSelectedParameterIdx();
     if (SE->isParameterList(idx))
         SE->modParameter(-1, idx);
@@ -1933,6 +2093,8 @@ static void functParamsScreenUp()
 
 static void functParamsScreenDown()
 {
+    if (SE->isModularPresetPage())
+        return;
     int idx = SE->getSelectedParameterIdx();
     if (SE->isParameterList(idx))
         SE->modParameter(1, idx);
@@ -1942,6 +2104,8 @@ static void functParamsScreenDown()
 
 static void functParamsScreenEncoder(int16_t value)
 {
+    if (SE->isModularPresetPage())
+        return;
     int idx = SE->getSelectedParameterIdx();
     if (SE->isParameterList(idx))
         SE->modParameter(interfaceGlobals.invertValForList ? -value : value, idx);
@@ -1951,6 +2115,8 @@ static void functParamsScreenEncoder(int16_t value)
 
 static void functParamsScreenDelete()
 {
+    if (SE->isModularPresetPage())
+        return;
     SE->setDefaultParameter(SE->getSelectedParameterIdx());
 }
 
@@ -1969,9 +2135,41 @@ static void functParamsScreenMore()
 
 static void functSelectParameter(uint8_t button)
 {
+#ifdef PLATFORM_IMX
+    if (SE->isModularPresetPage())
+    {
+        switch (button)
+        {
+            case 0: SE->openModularPresetLoad(); break;
+            case 1: SE->openModularPresetSave(); break;
+            case 2: SE->resetModularEffectParams(); break;
+            default: break;
+        }
+        return;
+    }
+#endif
     if (button >= SE->getCurrentPageParams())
     {
         return;
+    }
+
+    {
+        const int target = SE->effectScreenPage * cSampleEditor::kEffectPageParams + button;
+        const char kind = SE->fileOrTextType(target);
+        if (kind != 0)
+        {
+            SE->selectedPlace[cSampleEditor::effectScreen] = button;
+            SE->showFrame();
+#ifdef PLATFORM_IMX
+            if (kind == 't')
+                SE->openModularParamTextKeyboard(target);
+            else
+                SE->openParamFilePicker(target);
+#else
+            mtPopups.show(0, "Needs a Tracker+ or Mini"); // the original has no picker and no keyboard, the text keeps its default
+#endif
+            return;
+        }
     }
 
     if (SE->selectedPlace[cSampleEditor::effectScreen] == button)
@@ -2365,10 +2563,50 @@ void cSampleEditor::loadModularEffectUI(const PtfxHeader& header)
             s_modularDownConstrain[i] = p.min_val;
             s_modularChangeStep[i] = p.step;
             s_modularDisplayMult[i] = 1.0f;
-            s_modularDisplayType[i] = (p.display_type == PARAM_INT) ? 'd' : 'f';
+            const bool isFileOrText =
+              p.display_type == PARAM_FILE || p.display_type == PARAM_SAVE_FILE || p.display_type == PARAM_TEXT;
+            s_modularDisplayType[i] = isFileOrText ? (char)p.display_type : ((p.display_type == PARAM_INT) ? 'd' : 'f');
+            if (p.display_type == PARAM_TEXT)
+            {
+                // a text parameter shows no unit, its default text is in the code payload
+                s_modularUnitStorage[i][0] = '\0';
+                s_modularUnits[i] = nullptr;
+            }
+            else if (isFileOrText)
+            {
+                s_modularUnits[i] = nullptr; // the extension filter is not a unit
+            }
         }
 
         effectDisplayParamsToAdjust[editorEffectModular].parameter[i] = p.default_val;
+#ifdef PLATFORM_IMX
+        if (p.display_type == PARAM_TEXT)
+        {
+            // the text a plug-in starts with, kept where the host hands it back (get_text_param) unless the user typed one already
+            const char* cur = PtfxLoader::getSelectedFilePath(i);
+            if (cur[0] == '\0')
+            {
+                PtfxLoader::setSelectedFilePath(i, getModularTextParamDefault(header, i));
+            }
+            effectDisplayParamsToAdjust[editorEffectModular].parameter[i] =
+              (PtfxLoader::getSelectedFilePath(i)[0] != '\0') ? 1.0f : 0.0f;
+        }
+        else if (p.display_type == PARAM_FILE || p.display_type == PARAM_SAVE_FILE)
+        {
+            effectDisplayParamsToAdjust[editorEffectModular].parameter[i] =
+              (PtfxLoader::getSelectedFilePath(i)[0] != '\0') ? 1.0f : 0.0f;
+        }
+#else
+        {
+            // no picker and no keyboard: every slot starts over, a text at the default its plug-in carries and any other empty, so the
+            // text of the effect before (Speech Gen) cannot show as the file of this one (Convolution Reverb IR)
+            const bool isText = p.display_type == PARAM_TEXT;
+            const char* def = isText ? getModularTextParamDefault(header, i) : "";
+            PtfxLoader::setSelectedFilePath(i, def);
+            if (isText)
+                effectDisplayParamsToAdjust[editorEffectModular].parameter[i] = (def[0] != '\0') ? 1.0f : 0.0f;
+        }
+#endif
     }
     s_modularDisplayType[count] = '\0';
 
@@ -2398,6 +2636,20 @@ bool cSampleEditor::isParameterList(uint8_t paramIdx) const
     return params.displayType[paramIdx] == 'l' && getParameterListCount(paramIdx) > 0;
 }
 
+char cSampleEditor::fileOrTextType(uint8_t paramIdx) const
+{
+    const auto& params = getCurrentEffectDisplayParams();
+    if (paramIdx >= params.paramsNumber || params.displayType == nullptr)
+        return 0;
+    const char c = params.displayType[paramIdx];
+    return (c == 't' || c == 'w' || c == 's') ? c : 0;
+}
+
+const char* cSampleEditor::getParameterFileText(uint8_t paramIdx) const
+{
+    return paramIdx < kMaxParametersInEffect ? parameterFileText[paramIdx] : "";
+}
+
 uint8_t cSampleEditor::getParameterListCount(uint8_t paramIdx) const
 {
     if (currentEffectIdx == editorEffectModular && paramIdx < kMaxParametersInEffect)
@@ -2415,4 +2667,3 @@ char** cSampleEditor::getParameterListItems(uint8_t paramIdx) const
     }
     return nullptr;
 }
-

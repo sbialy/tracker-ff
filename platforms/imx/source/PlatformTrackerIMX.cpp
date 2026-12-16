@@ -15,6 +15,7 @@
 #include "Tracker.h"
 
 #include "config.h"
+#include <new>
 #include <stdio.h>
 
 #define BLINK_LED_ENABLED
@@ -70,9 +71,10 @@ extern "C" void ffWdogKick();  // FaultRestart.cpp
 
 bool enableMallocCheck = false;
 
-// A failed allocation after start-up stops the unit here (no caller of new or nothrow new on IMX copes with a null). Before it stops,
-// the failure is written down so a frozen unit or a Renode run can tell what failed: the size, the return address, a copy of the
-// stack above it (the caller of operator new or nothrow new is in there) and the free list of newlib-nano (bytes, pieces, the largest).
+// A failed allocation after start-up stops the unit here (no caller of malloc or of the plain new on IMX copes with a null, nothrow new
+// below returns the null instead). Before it stops, the failure is written down so a frozen unit or a Renode run can tell what failed:
+// the size, the return address, a copy of the stack above it (the caller of operator new is in there) and the free list of newlib-nano
+// (bytes, pieces, the largest).
 // SRAM_ITC .noinit: not cleared at boot, nothing else writes it. magic kMallocFailMagic marks a record (count: failures seen).
 struct MallocFailRecord
 {
@@ -131,6 +133,21 @@ void* malloc(size_t size)
         }
     }
     return ptr;
+}
+
+// new (std::nothrow) (review 2.1 R2-1): null when the heap has no room, never the guard of malloc above. Without these the toolchain's
+// libstdc++ versions call the plain operator new (cpp_config.cpp, malloc with the guard), so every `new (std::nothrow)` null check of
+// the core (the card engine work buffer, the engine scan buffer, the patch copy) was dead code and a short heap froze the unit until
+// the watchdog restarted it. The original does the same (teensy_core/new.cpp). malloc and the plain forms keep the guard: no caller of
+// those copes with a null.
+void* operator new(size_t size, const std::nothrow_t&) noexcept
+{
+    return _malloc_r(0, size);
+}
+
+void* operator new[](size_t size, const std::nothrow_t&) noexcept
+{
+    return _malloc_r(0, size);
 }
 
 void updateBuffers(void* bufLeft, void* bufRight)

@@ -4,16 +4,19 @@
 #   T2  a hung job is killed with its children after the timeout, logged HANG twice, rc 124
 #   T3  a job that hangs once and passes on the retry logs FLAKY and rc 0
 #   T4  a job that fails (rc 3) is not retried, a passing job runs once
+#   T6  the 300 s floor grows with the load at the job start: x max(1, load1 / cores), at most 6. Only the floor: 5 x the own time, the slow floor,
+#       the no history limit and a fixed JOB_TIMEOUT stay. JOB_TIMEOUT_LOAD=0 turns it off, an unreadable load counts as a quiet box
 # Prints "run_tests_timeout_test: PASS" or the failed rows and exits 1.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/rt_to.XXXXXX")
 trap 'if [ -s "$W/child.pid" ]; then kill -KILL "$(cat "$W/child.pid")" 2> /dev/null; fi; rm -rf "$W"' EXIT
 T=$W; export T
-awk '/^job_timeout\(\) \{/ { on = 1 } /^job\(\) \{/ { on = 0 } on' "$HERE/run_tests.sh" > "$W/fn.sh"
+awk '/^job_timeout_load\(\) \{/ { on = 1 } /^job\(\) \{/ { on = 0 } on' "$HERE/run_tests.sh" > "$W/fn.sh"
 [ -s "$W/fn.sh" ] || { echo "run_tests_timeout_test: RED (no functions cut out)"; exit 1; }
 now() { echo "${EPOCHREALTIME:-$(date +%s)}"; }
-load1() { echo 0; }
+load1() { echo "${FAKE_LOAD-0}"; }      # a quiet box unless a row sets FAKE_LOAD
+rt_ncpu() { echo "${FAKE_CPUS-10}"; }
 secs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
 # shellcheck disable=SC1091
 . "$HERE/rt_make_lock.sh"   # run_once frees the make lock of a killed job (no lock in this test, a no-op)
@@ -32,6 +35,27 @@ rm "$T/prev_timings.tsv"; chk T1-nohist "$(job_timeout slow)" 3600
 printf 'secs\tname\tkind\n' > "$T/prev_timings.tsv"
 chk T1-env "$(JOB_TIMEOUT=7 job_timeout x)" 7
 chk T1-off "$(JOB_TIMEOUT=0 job_timeout x)" 0
+# T6: the load factor of the floor (10 cores)
+printf 'secs\tname\tkind\n100\tjob:slow\tsim\n10\tjob:fast\tsim\n300\tjob:long\tsim\n15\tjob:capture_sim\tsim\n' > "$T/prev_timings.tsv"
+chk T6-quiet "$(FAKE_LOAD=9.5 job_timeout fast)" 300              # under one runnable job per core: the plain floor
+chk T6-load25 "$(FAKE_LOAD=25 job_timeout fast)" 750              # 300 x 2.5
+chk T6-load25-own "$(FAKE_LOAD=25 job_timeout slow)" 750          # 5 x 100 = 500 is under the scaled floor
+chk T6-load15-own "$(FAKE_LOAD=15 job_timeout slow)" 500          # 300 x 1.5 = 450 is under 5 x 100: the own time is not scaled
+chk T6-cap "$(FAKE_LOAD=249 job_timeout fast)" 1800               # 24.9 is cut to 6
+chk T6-cap-own "$(FAKE_LOAD=249 job_timeout long)" 1800           # 5 x 300 = 1500, the scaled floor wins
+chk T6-capenv "$(FAKE_LOAD=249 JOB_TIMEOUT_LOAD_CAP=2 job_timeout fast)" 600
+chk T6-off "$(FAKE_LOAD=249 JOB_TIMEOUT_LOAD=0 job_timeout fast)" 300
+chk T6-minenv "$(FAKE_LOAD=25 JOB_TIMEOUT_MIN=100 job_timeout fast)" 250
+chk T6-slowfloor "$(FAKE_LOAD=249 job_timeout capture_sim)" 1800  # the slow floor is not scaled
+chk T6-nohist "$(FAKE_LOAD=249 job_timeout nosuch)" 3600          # the no history limit is not scaled
+chk T6-fixed "$(FAKE_LOAD=249 JOB_TIMEOUT=7 job_timeout fast)" 7  # a fixed JOB_TIMEOUT is used as given
+chk T6-fixedoff "$(FAKE_LOAD=249 JOB_TIMEOUT=0 job_timeout fast)" 0
+chk T6-noload "$(FAKE_LOAD= job_timeout fast)" 300                # no load reading: factor 1
+chk T6-badload "$(FAKE_LOAD=x job_timeout fast)" 300
+chk T6-nocpus "$(FAKE_LOAD=249 FAKE_CPUS=0 job_timeout fast)" 300
+chk T6-badcap "$(FAKE_LOAD=249 JOB_TIMEOUT_LOAD_CAP=x job_timeout fast)" 300
+chk T6-factor "$(FAKE_LOAD=25 job_timeout_load)" 2.50
+printf 'secs\tname\tkind\n' > "$T/prev_timings.tsv"
 # The hang rows (T2, T3) wait for the timeout on purpose, so it is the one short limit. It scales with the host: the time of a plain
 # job_run (no watchdog) is measured first, the limit is 50 x that, at least 5 s and at most 60 s, so a loaded host (forks that take
 # seconds) cannot make the quick rows (the retry that must pass, the pid file write) overrun it.

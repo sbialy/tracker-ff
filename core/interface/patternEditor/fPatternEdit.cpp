@@ -36,6 +36,10 @@ cPatternEditor::strFill cPatternEditor::fillData[6];
 cPatternEditor patternEditor;
 static cPatternEditor* PTE = &patternEditor;
 
+// Config > Features > Render to instrument (m8g-render): on, the right Render button of the Render Selection screen also loads the WAV into the
+// next free instrument and the left one only writes the WAV. Off is the stock layout (left Render & Load, right Render Selection)
+bool renderLoadOn = true;
+
 extern strMtProject mtProject;
 
 // Only the 48 sample instruments have a play mode. lastUsedInstrument also holds MIDI (48..) and
@@ -206,7 +210,7 @@ void cPatternEditor::update()
     // an edit that did not fit the 256 extra FX of the pattern (fx34.h): said, never dropped silently
     if (fx34::takeRefusal())
     {
-        mtPopups.showInfoPopup("No room for more FX3 / FX4", "256 a pattern, what did not fit was not stored");
+        mtPopups.showInfoNotice("No room for more FX3 / FX4", "256 a pattern, what did not fit was not stored");
     }
 
     if (actualActionButtonsPage == 2 && trackerPattern.actualTrack != followShownTrack)
@@ -248,7 +252,7 @@ void cPatternEditor::update()
     {
         ip->unblockAllInputs();
         newFileManager.clearStatus();
-        start(0);
+        start(0);   // an autosave or Save that failed: Interface::commonThingsUpdate says so (R2-11)
     }
 
     // cala reszta  wymagajaca odwiezania -----------------------------------
@@ -881,6 +885,14 @@ void cPatternEditor::refreshPattern()
                                                       seqStep.volume,
                                                       Sequencer::fxValLabelAlign_right);
                 }
+                else if (seqStep.volume == Sequencer::STEP_VELO_OFF)
+                {
+                    row.fx[1][0] = '!';
+                    row.fx[1][1] = 'O';
+                    row.fx[1][2] = 'F';
+                    row.fx[1][3] = 'F';
+                    row.fx[1][4] = 0;
+                }
                 else
                 {
                     row.fx[1][0] = 'V';
@@ -1253,8 +1265,8 @@ void cPatternEditor::setKeyboardExportFunctions()
     ip->setButtonObj(interfaceButton0, buttonPress, functEnterKeyExport);
     ip->setButtonObj(interfaceButton1, buttonPress, functAutoNameKeyboard);
     ip->setButtonObj(interfaceButton5, buttonPress, functCancelKeyboard);
-    ip->setButtonObj(interfaceButton6, buttonPress, functConfirmExportLoad);
-    ip->setButtonObj(interfaceButton7, buttonPress, functConfirmExport);
+    ip->setButtonObj(interfaceButton6, buttonPress, renderLoadOn ? functConfirmExport : functConfirmExportLoad);
+    ip->setButtonObj(interfaceButton7, buttonPress, renderLoadOn ? functConfirmExportLoad : functConfirmExport);
 
     ip->setButtonObj(interfaceButtonDelete, buttonPress, functDeleteKeyboard);
     ip->setButtonObj(interfaceButtonInsert, buttonPress, functInsertKeyboard);
@@ -1665,7 +1677,7 @@ void cPatternEditor::setPlayheadRangeFromSelection()
 
 void cPatternEditor::changeFillData(int16_t value, bool rollListOver)
 {
-    if (fillPlace < 0 && fillPlace > 5)
+    if (fillPlace < 0 || fillPlace > 5)
         return;
 
     int16_t* ptrVal;
@@ -2088,6 +2100,22 @@ void cPatternEditor::startExportSelection()
         // PE->ip->blockAllInputsExcept(interfaceButton7);
         PTE->ip->blockAllInputs();
     }
+    else
+    {
+        isLoadAfterSave = false;   // refused (the file manager is busy): a later WAV only render must not load
+    }
+}
+
+int8_t cPatternEditor::firstFreeInstrument()
+{
+    for (uint8_t i = 0; i < kSampleInstrumentsCount; i++)
+    {
+        if (!mtProject.instrument[i].isActive)
+        {
+            return int8_t(i);
+        }
+    }
+    return -1;
 }
 
 void cPatternEditor::endExportSelection()
@@ -2109,15 +2137,7 @@ void cPatternEditor::endExportSelection()
         else
         {
             // check if there is free instrument slot
-            PTE->firstFreeInstrumentSlotFound = -1;
-            for (uint8_t i = 0; i < kSampleInstrumentsCount; i++)
-            {
-                if (!mtProject.instrument[i].isActive)
-                {
-                    PTE->firstFreeInstrumentSlotFound = i;
-                    break;
-                }
-            }
+            PTE->firstFreeInstrumentSlotFound = firstFreeInstrument();
 
             if (PTE->firstFreeInstrumentSlotFound == -1)
             {
@@ -3245,7 +3265,7 @@ static void functRecAction(uint8_t state)
             else if (!PTE->editMode && sequencer.isPerformanceImageMixed() && sequencer.isPerformanceMode())
             {
                 // Performance still runs (it turns off at the end of the pattern): an edit would land in its mixed tracks
-                mtPopups.showInfoPopup("Performance tracks are switched", "edit after the pattern ends");
+                mtPopups.showInfoNotice("Performance tracks are switched", "edit after the pattern ends");
             }
             else
             {
@@ -4085,12 +4105,15 @@ static void functCancelKeyboard()
     PTE->hideKeyboardExport();
     PTE->refreshEditState();
     PTE->keyboardManager.deactivateKeyboard();
+    PTE->isLoadAfterSave = false;
 }
 
-// Zatwierdzenie nazwy - rozpoczęcie exportu
-static void functConfirmExport()
+// Zatwierdzenie nazwy - rozpoczęcie exportu. load: the WAV goes into the next free instrument when the render ends
+static void confirmRender(bool load)
 {
     char localPatch[255];
+
+    PTE->isLoadAfterSave = load;
 
     sprintf(localPatch, "Export/%s/Selection", newFileManager.getCurrentProjectName());
 
@@ -4117,11 +4140,22 @@ static void functConfirmExport()
     }
 }
 
+// the WAV only
+static void functConfirmExport()
+{
+    confirmRender(false);
+}
+
 // Zatwierdzenie nazwy - rozpoczęcie exportu - po nim zaladowanie instrumentu
 static void functConfirmExportLoad()
 {
-    functConfirmExport();
-    PTE->isLoadAfterSave = true;
+    // said before the render, not after it: a full list would cost the whole render and leave the user at the pattern with a WAV they did not ask for
+    if (cPatternEditor::firstFreeInstrument() < 0)
+    {
+        mtPopups.show(2, "Instrument list is full", "Render WAV only instead");
+        return;
+    }
+    confirmRender(true);
 }
 
 // Zatwierdzenie znaku w klawiaturze
@@ -4296,7 +4330,7 @@ static void functMoveVmFx()
     snprintf(line, sizeof(line), "%u moved, %u left as they are", moved, skipped);
     PTE->refreshPattern();
     PTE->showActualParamOnBar(true);
-    mtPopups.showInfoPopup("V / m FX to the step fields", line);
+    mtPopups.showInfoNotice("V / m FX to the step fields", line);
 }
 
 static void functNameTrack()
@@ -4944,6 +4978,17 @@ static void functMiniMiddle(uint8_t state)
     }
 }
 
+// The pad board has more pads than there are FX; the last pads select nothing.
+static void setSelectionFxTypeFromPad(uint8_t fxIndex, uint8_t pad)
+{
+    if (pad >= FX_COUNT)
+    {
+        return;
+    }
+
+    sequencer.setSelectionFxType(fxIndex, interfaceGlobals.fxIDs[pad]);
+}
+
 static void functPads(uint8_t pad, uint8_t state, int16_t velo)
 {
     (void)velo;
@@ -5192,7 +5237,7 @@ static void functPads(uint8_t pad, uint8_t state, int16_t velo)
                     {
                         PTE->fxBankTogglePending = false;
                         PTE->dontShowPopupsUntilButtonRelease = 1;
-                        sequencer.setSelectionFxType(fx_index, interfaceGlobals.fxIDs[pad]);
+                        setSelectionFxTypeFromPad(fx_index, pad);
                     }
                     else
                     {

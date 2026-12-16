@@ -29,7 +29,9 @@
 //   UISHOT_IMX_HEAP_EXACT=N     blocks of N bytes and more are charged exactly (byte buffers: the 53,248 B .plg buffer). Default 512.
 //   UISHOT_IMX_HEAP_TRACE=1     a `imxheap:` stats line on stderr every sim second the heap changed (free total, pieces, largest)
 //   UISHOT_FREEZE_SECS=N        the stall watchdog: the main loop made no sim time progress for N wall seconds while the main thread kept
-//                               the CPU busy (a spin, not a wait for the console): FREEZE verdict. Default 5, 0 = off.
+//                               the CPU busy (a spin, not a wait for the console): FREEZE verdict. Default 5, 0 = off. N is stretched by the
+//                               machine load like the job timeout floor of run_tests.sh: max(1, load1 / cores), at most JOB_TIMEOUT_LOAD_CAP (6),
+//                               taken again at every check. JOB_TIMEOUT_LOAD=0 keeps N as given.
 // A FREEZE prints one verdict line on stderr and stdout and ends the process with exit code 86:
 //   FREEZE: malloc guard, size N, free F, pieces P, largest L, caller A < B < C
 //   FREEZE: main loop stopped for N s, backtrace A < B < C
@@ -45,6 +47,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -492,6 +495,25 @@ uint64_t threadCpuUs(pthread_t t)
     return uint64_t(info.user_time.seconds + info.system_time.seconds) * 1000000u + uint64_t(info.user_time.microseconds + info.system_time.microseconds);
 }
 
+// The factor of run_tests.sh job_timeout_load: max(1, load1 / cores), at most JOB_TIMEOUT_LOAD_CAP (default 6), JOB_TIMEOUT_LOAD=0 or an unreadable load: 1
+double loadFactor()
+{
+    const char* off = getenv("JOB_TIMEOUT_LOAD");
+    if (off && strcmp(off, "0") == 0) return 1.0;
+    double cap = 6.0;
+    if (const char* c = getenv("JOB_TIMEOUT_LOAD_CAP"))
+    {
+        char* end = nullptr;
+        const double v = strtod(c, &end);
+        cap = (end != c && *end == '\0' && v >= 1.0) ? v : 1.0;
+    }
+    double l[1];
+    int ncpu = 0;
+    size_t len = sizeof ncpu;
+    if (getloadavg(l, 1) != 1 || sysctlbyname("hw.ncpu", &ncpu, &len, nullptr, 0) != 0 || ncpu <= 0) return 1.0;
+    return std::max(1.0, std::min(cap, l[0] / ncpu));
+}
+
 std::atomic<int> g_stallSecs { 0 };
 void onStallSignal(int)
 {
@@ -517,7 +539,7 @@ void watchdog(int secs)
             continue;
         }
         const double wall = std::chrono::duration<double>(now - since).count();
-        if (wall < secs) continue;
+        if (wall < secs * loadFactor()) continue;
         const double cpu = double(threadCpuUs(g_main) - cpu0) / 1e6;
         if (cpu > 0.6 * wall)   // busy, not blocked in a read of the console
         {

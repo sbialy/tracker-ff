@@ -39,9 +39,9 @@ Not real:
 - **Master insert plugins** are Thumb code. Their own sources are compiled natively (`host_twins.cpp`, `host_dirt.cpp`, the Makefile),
   and the loader asks for the descriptor of the twin where it would jump into the file. They show real names, parameters, ranges and
   values, but no audio runs. The file is still read and CRC checked by the real loader.
-  Console and Tube are our own private modules: their twin source is read from the pinned tag of a local checkout of the private
+  Console, Tube, Glue and OTT are our own private modules: their twin source is read from the pinned tag of a local checkout of the private
   repository `tracker-effects` (`engines/external.lock.json`, `engines/external.py source`, `$EXTERNAL_SRC_EFFECTS`), without it a stub
-  stands in and the two inserts fail to load.
+  stands in and those inserts fail to load.
 - **Synth engine plugins** are listed with their card logos, but no engine installs (the host has no FlexNVM bank, `synthEnsure` is
   cut short): a part that picks one says `Missing: <name>`. The built-in engines run as built.
   The emulator bridge build (`BRIDGE=1`, `bridge_env.sh`) installs and attaches the card's real `.plg` bytes under Unicorn, and

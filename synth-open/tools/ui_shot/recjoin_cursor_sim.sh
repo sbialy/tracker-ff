@@ -17,7 +17,7 @@
 # Everything is armed with the keys of the device run (Shift + Rec, F1..F8 on both track pages), never with the "arm" shortcut.
 #
 # Sections:  R exact chords on the cursor track   N cursor track not armed   S one armed = several armed for a chord   T notes that do not join spread   P Instr pads
-#            X no approximate chord, a note nobody played is never written   W a triad played note by note   1 one armed track keeps the stock drop
+#            X no approximate chord, a note nobody played is never written   W a triad played note by note   C a roll across a step boundary   1 one armed track keeps the stock drop
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED (n failing of m)". SAN=address,undefined: the sanitizer build.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -140,6 +140,19 @@ expect "W1 C E G 50 ms apart, all armed: one step with maj on track 3, E's own s
 expect "W2 the same with ONE armed track (E was dropped, G pulls it into the chord)" "3:5=60/14:5 3:8=-4" "$(scen w2 "$CURSOR" "$ARM_3_ONLY" "" "$WIN")"
 expect "W3 the same on a sample instrument: no join, three tracks" "3:5=60 3:8=-4 4:5=64 4:8=-4 5:6=67 5:8=-4" "$(scen w3 "$CURSOR_S" "" "" "$WIN")"
 expect "W4 C E 50 ms apart (never an exact chord), then G after the window: E stays on track 4, G on 5" "3:5=60 3:9=-4 4:5=64 4:a=-4 5:7=67 5:a=-4" "$(scen w4 "$CURSOR" "" "" "padon 12 50; padon 16 200; padon 19 300; padoff 12 5; padoff 16 5; padoff 19 150")"
+
+# ---- C. a rolled triad crosses a step boundary: the notes of one chord land on two steps (the 2.0.0 fix ce51ac5c, 163d456a on 2.1). The step
+# boundary of this scenario falls between 80 and 100 ms after the start of the input (probe: the first note lands on step 5 up to a lead-in of 80 ms,
+# on step 6 from 100 ms), so lead-ins of 20 ms (C E on step 5, G on 6) and 60 ms (C on 5, E and G on 6) put the boundary inside the roll. The
+# note that landed on the next step waits as a pending note of the group and the note that completes the chord pulls it back: one step on the
+# FIRST note's step with maj, the next step is empty again, OFF after the last release. C2 and C4 go RED without the fix (E stays alone on 3:6),
+# C1 and C3 are guards (they pass without it)
+echo "-- C: a roll across a step boundary"
+ROLL="padon 12 40; padon 16 40; padon 19 300; padoff 12 5; padoff 16 5; padoff 19 150"
+expect "C1 C E G 40 ms apart, G lands on the next step, ONE armed track: one maj step on 3:5, nothing on step 6" "3:5=60/14:5 3:8=-4" "$(scen c1 "$CURSOR" "$ARM_3_ONLY" "" "wait 20; $ROLL")"
+expect "C2 the same, E and G land on the next step, ONE armed track: one maj step on 3:5, E's step 6 is empty again" "3:5=60/14:5 3:9=-4" "$(scen c2 "$CURSOR" "$ARM_3_ONLY" "" "wait 60; $ROLL")"
+expect "C3 the same with all 16 armed (E waits on its own track in the spread, G pulls it back): the same one step, no stray notes" "3:5=60/14:5 3:9=-4" "$(scen c3 "$CURSOR" "" "" "wait 60; $ROLL")"
+expect "C4 the roll over the boundary as MIDI (timestamped gaps 18 ms, lead-in 80 ms so G lands after it): one maj step" "3:5=48/14:5 3:8=-4" "$(scen c4 "$CURSOR" "$ARM_3_ONLY" "" "wait 80; $(midiseq "$TSJ1")")"
 
 # ---- Q. Replace recording (Config > Recording mode) with several armed tracks stays on the track under the cursor (groove_sim R6b), the spread only overdubs the others
 echo "-- Q: Replace recording with several armed tracks"

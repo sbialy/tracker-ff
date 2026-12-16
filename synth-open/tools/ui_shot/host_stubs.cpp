@@ -12,12 +12,27 @@
 #include <sys/stat.h>
 
 // ---- interrupts and mute (platforms/mk66/source/hardware.cpp, interruptsControl.cpp)
-void enableAudioInterrupt() {}
-void disableAudioInterrupt() {}
+// The mask nests as on the device (interruptsControl.cpp counts). An interrupt the simulator held at a preempt point while the mask was on
+// fires when the last unmask comes, as the NVIC fires a pending interrupt (ui_shot_main.cpp, isr_share_sim.sh)
+int g_uishotAudioMask = 0;
+void (*g_uishotUnmaskHook)() = nullptr;
+void enableAudioInterrupt()
+{
+    if (g_uishotAudioMask > 0) g_uishotAudioMask--;
+    if (g_uishotAudioMask == 0 && g_uishotUnmaskHook) g_uishotUnmaskHook();
+}
+void disableAudioInterrupt() { g_uishotAudioMask++; }
 static uint8_t s_muted = 0;
 void muteAudioOutByKey() { s_muted = 1; }
 void unmuteAudioOutByKey() { s_muted = 0; }
 uint8_t isAudioOutMuted() { return s_muted; }
+
+// ---- the main loop watchdog (platforms/mk66/source/PlatformImpl.cpp, platforms/imx/source/FaultRestart.cpp): the host counts the kicks, the
+// "wdogkicks" command prints them (a sim row proves the long card loops kick)
+extern "C" void ffWdogKick();
+static unsigned s_wdogKicks = 0;
+extern "C" void ffWdogKick() { s_wdogKicks++; }
+extern "C" unsigned uishotWdogKicks() { return s_wdogKicks; }
 
 // ---- Teensy core
 extern "C" volatile uint32_t systick_millis_count;

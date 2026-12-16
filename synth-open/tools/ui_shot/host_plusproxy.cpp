@@ -14,6 +14,7 @@
 #include <unicorn/unicorn.h>
 #include "../../../core/source/mtTuning.h"
 #include "plug_files_imx.h"
+#include "host_readfile.h"
 
 #include "PolySynth/Synth.h"
 #include "PolySynth/Instrument.h"
@@ -308,7 +309,7 @@ void filesHook(uc_engine*, uint64_t, uint32_t, void* user)
     g.read("h2_files_path", path, sizeof path - 1);
     static int16_t wav[4096];
     char name[64] = { 0 };
-    const bool wave = q.op == plug::kFilesRead || q.op == plug::kFilesReadPath;
+    const bool wave = q.op == plug::kFilesRead || q.op == plug::kFilesReadPath || q.op == plug::kSampleLoad;
     void* buf = wave ? static_cast<void*>(wav) : static_cast<void*>(name);
     q.ret = plug::imxFiles(q.op, q.a, q.b, buf, wave ? std::min<uint32_t>(q.n, 4096) : std::min<uint32_t>(q.n, sizeof name), path);
     if (wave && q.ret > 0) uc_mem_write(g.uc, g.at("h2_files_buf"), wav, sizeof wav);
@@ -325,13 +326,10 @@ Guest* guest()
 #endif
     if (!elf || !*elf) { fprintf(stderr, "plusproxy: no closed engine harness (UISHOT_PLUS_SYNTH=<harness.elf>)\n"); abort(); }
     std::vector<uint8_t> img;
-    FILE* f = fopen(elf, "rb");
-    if (!f) { fprintf(stderr, "plusproxy: cannot open %s\n", elf); abort(); }
-    fseek(f, 0, SEEK_END);
-    img.resize(size_t(ftell(f)));
-    fseek(f, 0, SEEK_SET);
-    if (fread(img.data(), 1, img.size(), f) != img.size()) img.clear();
-    fclose(f);
+    {
+        std::string why;
+        if (!uishotReadFile(elf, img, size_t(256) << 20, why)) { fprintf(stderr, "plusproxy: cannot read %s (%s)\n", elf, why.c_str()); abort(); }
+    }
     auto* g = new Guest();
     std::string nm = elf;
     if (nm.size() > 4 && nm.compare(nm.size() - 4, 4, ".elf") == 0) nm.resize(nm.size() - 4);
@@ -921,16 +919,18 @@ extern "C" void uishot_plus_flush()
 // P7 H5: a plugin synth engine the core picks (Synth::attachCardEngine) is loaded and attached inside the guest, where the closed lib and
 // PlugSynthVoice.cpp run (harness.cpp h2_plug_attach: the image's loader, the image's adapter). The .plg bytes cross through h2_plg.
 #include "../../../core/synth/engines/PlugSynthVoice.h"
-int polysynth::plugimx::attachFile(int slot, const uint8_t* file, uint32_t len)
+int polysynth::plugimx::attachFile(int slot, const uint8_t* file, uint32_t len, int32_t wantType, void (*)(bool))
 {
     Guest& g = *guest();
     constexpr uint32_t kPlgMax = 64 * 1024;   // harness.cpp h2_plg
     if (!file || len == 0 || len > kPlgMax) return -2;
     uc_mem_write(g.uc, g.at("h2_plg"), file, len);
-    const int r = g.call("h2_plug_attach", slot, int(len));
+    const int r = g.call("h2_plug_attach", slot, int(len), int(wantType));   // the guest runs on one thread: no audio guard
     if (r < 0) fprintf(stderr, "plusproxy: h2_plug_attach(slot %d, %u B) = %d\n", slot, len, r);
     return r;
 }
+// Synth::attachCardEngine detaches the slot under the audio lock before the load (review 2.1 finding 5): the slot lives in the guest
+void polysynth::plugimx::detach(int slot) { guest()->call("h2_plug_detach", slot); }
 // Paraphony (Synth::plugChordPara and plugNoteChord): the engines' PLUG_EXT_CHORD answers and the pending chord live in the guest
 int polysynth::plugimx::chordInfo(int typeId) { return guest()->call("h2_chord_info", typeId); }
 // Note ids and the New Note Action (the sequencer's SEQ_NOTE_TAG): the tag lives in the guest, read by PlugVoice inside the send

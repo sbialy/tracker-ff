@@ -96,6 +96,60 @@ int main()
         m.depth = 100;
         int n = mtffWrite(m, "", 0, out, sizeof(out));
         check(text(out, n) == "tffproj 1\nmt 3a51c2e0 2324\nstrum.ramp 100\n", "codec: header, stamp, strum.ramp 100");
+        {   // eng.ours (engine switch, core/synth/synth_engineset.h): a bit per part, 1..7, written after the strum ramp, kept by a file of other keys
+            Mtff e{};
+            e.engOurs = 5;
+            int en = mtffWrite(e, "", 0, out + 4096, 4096);
+            check(en > 0 && text(out + 4096, en) == "tffproj 1\neng.ours 5\n", "codec: eng.ours alone is a file (mask 5)");
+            Mtff er{};
+            check(mtffRead(out + 4096, en, er) && er.engOurs == 5, "codec: eng.ours reads back");
+            const char* bad[] = { "tffproj 1\neng.ours 0\n", "tffproj 1\neng.ours 8\n", "tffproj 1\neng.ours 3 4\n", "tffproj 1\neng.ours x\n" };
+            bool none = true;
+            for (const char* b : bad)
+            {
+                Mtff br{};
+                none = none && mtffRead(b, int(strlen(b)), br) && br.engOurs == 0;
+            }
+            check(none, "codec: eng.ours 0, 8, two numbers or text reads as no mask");
+        }
+        {   // eng.done (the original's one question, mtffMigrate): alone it is a file, reads back, only the value 1 counts, kept beside eng.ours
+            Mtff e{};
+            e.engDone = 1;
+            int en = mtffWrite(e, "", 0, out + 4096, 4096);
+            check(en > 0 && text(out + 4096, en) == "tffproj 1\neng.done 1\n", "codec: eng.done alone is a file");
+            Mtff er{};
+            check(mtffRead(out + 4096, en, er) && er.engDone == 1 && er.engOurs == 0, "codec: eng.done reads back");
+            e.engOurs = 1;
+            en = mtffWrite(e, "", 0, out + 4096, 4096);
+            check(text(out + 4096, en) == "tffproj 1\neng.ours 1\neng.done 1\n", "codec: eng.ours then eng.done, the answer Yes");
+            const char* bad[] = { "tffproj 1\neng.done 0\n", "tffproj 1\neng.done 2\n", "tffproj 1\neng.done x\n" };
+            bool none = true;
+            for (const char* b : bad)
+            {
+                Mtff br{};
+                none = none && mtffRead(b, int(strlen(b)), br) && br.engDone == 0;
+            }
+            check(none, "codec: eng.done 0, 2 or text reads as not answered");
+        }
+        {   // mtffEngOurs (Tracker+ and Mini read eng.ours with it, no 304 B Mtff): the same answer as mtffRead on every shape of file
+            const char* cases[] = { "tffproj 1\neng.ours 5\n", "tffproj 1 ff=2.1.0\r\nstrum.ramp 50\r\neng.ours 3\r\neng.done 1\r\n", "tffproj 1\neng.ours 0\n",
+                                    "tffproj 1\neng.ours 8\n", "tffproj 1\neng.ours 3 4\n", "tffproj 1\neng.ours x\n", "tffproj 1\neng.ours 2\neng.ours 9\n",
+                                    "tffproj 1\neng.ours 2\neng.ours 4\n", "tffproj 2\neng.ours 5\n", "tffproj 1\n", "tffproj\neng.ours 5\n", "tffproj x\neng.ours 5\n",
+                                    "not a project\neng.ours 5\n", "tffproj 1\neng.oursX 5\n", "tffproj 1\neng.ours\n", "tffproj 1\neng.ours 7" };
+            bool same = true;
+            for (const char* c : cases)
+            {
+                Mtff cr{};
+                const bool ok = mtffRead(c, int(strlen(c)), cr);
+                const uint8_t want = ok && !cr.newer ? cr.engOurs : uint8_t(0);
+                if (mtffEngOurs(c, int(strlen(c))) != want)
+                {
+                    same = false;
+                    printf("mtffEngOurs differs on: %s\n", c);
+                }
+            }
+            check(same, "codec: mtffEngOurs equals mtffRead's engOurs on 16 shapes of file (newer, bad value, last line wins, CRLF, no header)");
+        }
         Mtff r;
         check(mtffRead(out, n, r) && r.depth == 100 && r.hasStamp && r.crc == 0x3a51c2e0u && r.size == 2324 && !r.newer, "codec: round trip");
         m.depth = 37;
@@ -411,6 +465,27 @@ int main()
             ok = ok && k > 0 && text(out, k) == std::string("tffproj 1\n") + only[i];
         }
         check(ok, "keys: seed, duck, groove, snap and follow each alone make the file, as the single key");
+        {   // pat.length (analogueegg 900289aa, reimplemented as a key): written only when it differs from the 32 steps of before, read 1..128 only
+            Mtff a{};
+            a.parts = &h.pl;
+            a.patLen = 16;
+            int k = mtffWrite(a, "", 0, out, sizeof(out));
+            check(k > 0 && text(out, k) == "tffproj 1\npat.length 16\n", "keys: pat.length 16 alone makes the file, as the single key");
+            Mtff z0{};
+            z0.parts = &h.pl;
+            check(mtffWrite(z0, "", 0, out, sizeof(out)) == 0, "keys: pat.length absent (32 steps) writes no file");
+            const char* pl[] = {"tffproj 1\npat.length 128\n", "tffproj 1\npat.length 1\n", "tffproj 1\npat.length 32\n", "tffproj 1\npat.length 0\n", "tffproj 1\npat.length 129\n",
+                                "tffproj 1\npat.length 12x\n", "tffproj 1\npat.length\n", "tffproj 1\npat.length 16\npat.length 8\n", "tffproj 1\npat.lengthx 16\n"};
+            const int want[] = {128, 1, 0, 0, 0, 0, 0, 8, 0};
+            bool pok = true;
+            for (int i = 0; i < 9; i++)
+            {
+                Mtff r{};
+                r.parts = &h.pl;
+                pok = pok && mtffRead(pl[i], int(strlen(pl[i])), r) && r.patLen == want[i];
+            }
+            check(pok, "keys: pat.length reads 1..128 (32 is the absent key), 0, 129, 12x, no number and pat.lengthx leave the 32 steps, the last line counts");
+        }
         // values that are not valid: skipped or clamped, the rest of the file still reads
         const char* odd =
           "tffproj 1\nseed.take 0\nseed.take 256\nseed.take 12x\nseed.take\nduck.send 3 60 50\nduck.send 0 60 50 50\nduck.send 14 60 50 50\n"
@@ -722,6 +797,11 @@ int main()
         h.m.depth = 100;
         h.m.seed = 255;
         h.m.duck = {13, 100, 255, 100};
+        h.m.djfKnob = 127;   // the four master FX keys at their longest (djf.knob 255, djf.res 255, modfx.type 3, modfx.send 100)
+        h.m.djfRes = 255;
+        h.m.djfType = 2;
+        h.m.modfxType = 3;
+        h.m.modfxSend = 100;
         h.pl.count = parts::kMax;
         h.pl.mode = 1;
         for (int i = 0; i < parts::kMax; i++)
@@ -837,6 +917,91 @@ int main()
         check(w > 0 && text(out, w) == "tffproj 1\ntrack.1.pair 1\nfoo 1\n", "pairs: the owned lines are rewritten from the mask (a line of an even track is dropped like a groove line of a track it does not own), foreign lines are kept");
         const char* newer = "tffproj 9\ntrack.1.pair 1\n";
         check(mtffRead(newer, int(strlen(newer)), q) && q.newer && q.pairs == 0, "pairs: a file of a newer format applies nothing");
+    }
+    // ---- per track EQ: track.N.m8geq g1 f1 q1 g2 f2 q2 g3 f3 q3, tracks 1..8 (core/libs/Audio/track_eq.h)
+    {
+        Mtff a{};
+        a.eqMask = 0x05;   // tracks 1 and 3
+        const int8_t g1[3] = { 6, 0, -4 };
+        for (int i = 0; i < 3; i++) { a.eqGain[0][i] = g1[i]; a.eqFreq[0][i] = uint16_t(100 + i); a.eqQ[0][i] = uint8_t(10 + i); a.eqGain[2][i] = 0; a.eqFreq[2][i] = 800; a.eqQ[2][i] = 14; a.eqType[0][i] = a.eqType[2][i] = 2; }
+        char out[512];
+        const int k = mtffWrite(a, "", 0, out, sizeof(out));
+        check(k > 0 && text(out, k) == "tffproj 1\ntrack.1.m8geq 6 100 10 0 101 11 -4 102 12\ntrack.3.m8geq 0 800 14 0 800 14 0 800 14\n", "eq: two tracks are two lines of nine numbers");
+        Mtff r{};
+        mtffClear(r);
+        check(mtffRead(out, k, r) && r.eqMask == 0x05 && r.eqGain[0][2] == -4 && r.eqFreq[0][1] == 101 && r.eqQ[2][0] == 14 && mtffAny(r), "eq: the lines read back");
+        Mtff none{};
+        check(mtffWrite(none, "", 0, out, sizeof(out)) == 0, "eq: no EQ, nothing else set = no file");
+        const char* bad = "tffproj 1\ntrack.2.m8geq 3 100 10\ntrack.9.m8geq 3 100 10 0 800 10 0 800 10\ntrack.4.m8geq 3 100 10 0 800 10 0 800 10 5\ntrack.5.m8geq 99 70000 999 -99 1 0 0 800 10\n";
+        Mtff b{};
+        mtffClear(b);
+        check(mtffRead(bad, int(strlen(bad)), b) && b.eqMask == 0x10, "eq: a short line, track 9 and a line with a tenth number are skipped, only track 5 reads");
+        check(b.eqGain[4][0] == 12 && b.eqGain[4][1] == -12 && b.eqFreq[4][0] == 65535 && b.eqQ[4][0] == 255, "eq: a value past its range is clamped to the field (track_eq clamps again)");
+        const char* newer = "tffproj 9\ntrack.1.m8geq 3 100 10 0 800 10 0 800 10\n";
+        check(mtffRead(newer, int(strlen(newer)), b) && b.newer && b.eqMask == 0, "eq: a file of a newer format applies nothing");
+        const char* keep = "tffproj 1\ntrack.1.m8geq 3 100 10 0 800 10 0 800 10\nfoo 1\n";
+        Mtff q{};
+        mtffClear(q);
+        check(mtffRead(keep, int(strlen(keep)), q) && q.eqMask == 1, "eq: a track line reads");
+        q.eqMask = 0;
+        const int w = mtffWrite(q, keep, int(strlen(keep)), out, sizeof(out));
+        check(w > 0 && text(out, w) == "tffproj 1\nfoo 1\n", "eq: a track that went back to the default drops its line, foreign lines are kept");
+        // the band types (G5): written after the nine numbers when a band is not a Bell (2), read back, absent = Bell, a type past 6 is a Bell
+        Mtff ty{};
+        ty.eqMask = 0x02;
+        for (int i = 0; i < 3; i++) { ty.eqGain[1][i] = 0; ty.eqFreq[1][i] = 800; ty.eqQ[1][i] = 7; ty.eqType[1][i] = uint8_t(i == 0 ? 0 : (i == 1 ? 2 : 5)); }
+        const int kt = mtffWrite(ty, "", 0, out, sizeof(out));
+        check(kt > 0 && text(out, kt) == "tffproj 1\ntrack.2.m8geq 0 800 7 0 800 7 0 800 7 0 2 5\n", "eq: a Low cut and a High cut band write the three types");
+        Mtff tr{};
+        mtffClear(tr);
+        check(mtffRead(out, kt, tr) && tr.eqMask == 0x02 && tr.eqType[1][0] == 0 && tr.eqType[1][1] == 2 && tr.eqType[1][2] == 5, "eq: the types read back");
+        const char* oldline = "tffproj 1\ntrack.1.m8geq 3 100 10 0 800 10 0 800 10\ntrack.3.m8geq 0 80 10 0 800 10 0 800 10 9 6 1\ntrack.4.m8geq 0 80 10 0 800 10 0 800 10 1 1\n";
+        Mtff to{};
+        mtffClear(to);
+        check(mtffRead(oldline, int(strlen(oldline)), to) && to.eqMask == 0x05 && to.eqType[0][0] == 2 && to.eqType[0][2] == 2 && to.eqType[2][0] == 2 && to.eqType[2][1] == 6 && to.eqType[2][2] == 1,
+              "eq: a line of nine numbers is all Bell, a type past 6 reads as Bell, a line with two types is skipped");
+    }
+    // ---- EQ banks (gapfill-g6): eq.bank.N (the m8geq values) and track.N.eqbank B, through the live store pointer (track_eq.h g_bankParams)
+    {
+        static trackeq::Params banks[trackeq::kBanks], banks2[trackeq::kBanks];
+        Mtff a{};
+        a.eqBanks = banks;
+        mtffClear(a);
+        check(trackeq::isDefault(banks[0]) && trackeq::isDefault(banks[15]), "eq banks: a clear puts every bank to the default");
+        char out[1024];
+        check(mtffWrite(a, "", 0, out, sizeof(out)) == 0 && !mtffAny(a), "eq banks: default banks and no pick = no file");
+        banks[2].gain[0] = 6; banks[2].freq[0] = 120; banks[2].gain[2] = -4;
+        banks[15].type[1] = 0;
+        a.eqPick[0] = 3; a.eqPick[7] = 16;
+        int k = mtffWrite(a, "", 0, out, sizeof(out));
+        check(k > 0 && text(out, k) == "tffproj 1\ntrack.1.eqbank 3\ntrack.8.eqbank 16\neq.bank.3 6 120 10 0 800 10 -4 12000 10\neq.bank.16 0 80 10 0 800 10 0 12000 10 2 0 2\n",
+              "eq banks: the picks and the two changed banks write, nothing else");
+        Mtff r{};
+        r.eqBanks = banks2;
+        mtffClear(r);
+        check(mtffRead(out, k, r) && r.eqPick[0] == 3 && r.eqPick[7] == 16 && r.eqPick[1] == 0 && memcmp(banks, banks2, sizeof(banks)) == 0 && mtffAny(r),
+              "eq banks: picks and banks read back bit exact");
+        const int k2 = mtffWrite(r, out, k, out + 512, 512);
+        check(k2 == k && memcmp(out, out + 512, size_t(k)) == 0, "eq banks: a second save writes the same text");
+        const char* bad = "tffproj 1\ntrack.2.eqbank 17\ntrack.9.eqbank 1\ntrack.3.eqbank 0\neq.bank.17 3 100 10 0 800 10 0 800 10\neq.bank.4 3 100 10\neq.bank.5 1 100 10 0 800 10 0 800 10\n";
+        Mtff b{};
+        b.eqBanks = banks2;
+        mtffClear(b);
+        check(mtffRead(bad, int(strlen(bad)), b) && b.eqPick[1] == 0 && b.eqPick[2] == 0 && trackeq::isDefault(banks2[3]) && banks2[4].gain[0] == 1,
+              "eq banks: pick 17 and 0, track 9, bank 17 and a short bank line are skipped, bank 5 reads");
+        // a build without banks (eqBanks nullptr, the 2.1 reader) keeps both lines as foreign lines
+        Mtff old{};
+        mtffClear(old);
+        const char* keep = "tffproj 1\ntrack.1.eqbank 3\neq.bank.3 6 120 10 0 800 10 -4 12000 10\n";
+        check(mtffRead(keep, int(strlen(keep)), old) && old.eqPick[0] == 3, "eq banks: a build without banks still reads the pick field");
+        old.eqPick[0] = 0;
+        const int w = mtffWrite(old, keep, int(strlen(keep)), out, sizeof(out));
+        check(w > 0 && text(out, w) == keep, "eq banks: without the banks pointer both lines are kept as the file has them");
+        // a file with no EQ bank lines: every bank default, every pick 0 (an old project plays its own EQ)
+        Mtff z{};
+        z.eqBanks = banks2;
+        const char* none = "tffproj 1\ntrack.1.m8geq 3 100 10 0 800 10 0 800 10\n";
+        check(mtffRead(none, int(strlen(none)), z) && z.eqPick[0] == 0 && trackeq::isDefault(banks2[4]) && z.eqMask == 1, "eq banks: an old file reads no pick and flat banks");
     }
     // ---- header: the format version and the Tracker FF version of the writer (ref/mtff-version.md)
     auto ver = [](int a, int b, int c, const char* build) {
@@ -989,6 +1154,25 @@ int main()
               "dev file: no header fields = format 1, writer unknown, the hook sees (1, 0) and nothing else is migrated");
         check(save(dev, d, 30) && dev.files[kWs] == "tffproj 1 ff=1.4.0 build=5a1b2c3 cap=40960\nmt 0000aaaa 2324\nstrum.ramp 30\nx.keep 1\n",
               "dev file: saved with the header, the unknown line kept");
+
+        {
+            // the upgrade step: a file of a build before 2.1.0 with no answer asks (engAsk), a file of 2.1.0 or with either key does not
+            auto asks = [&](const char* body) {
+                MemFs fs0;
+                fs0.files[kWs] = body;
+                Host h0;
+                h0.stamp = {0xaaaau, 2324u, true};
+                h0.m.self = ver(2, 1, 0, "5a1b2c3");
+                return load(fs0, h0) == SidecarState::kLoaded && h0.m.engAsk;
+            };
+            check(asks("tffproj 1 ff=2.0.0 build=abc cap=40960\nmt 0000aaaa 2324\nstrum.ramp 30\n"), "upgrade: a 2.0.0 file with no eng key asks");
+            check(asks("tffproj 1 ff=1.4.0 build=abc cap=20480\nmt 0000aaaa 2324\n"), "upgrade: a 1.4.0 file asks");
+            check(asks("tffproj 1\nmt 0000aaaa 2324\nstrum.ramp 30\n"), "upgrade: a bare header (writer unknown) asks");
+            check(!asks("tffproj 1 ff=2.1.0 build=abc cap=40960\nmt 0000aaaa 2324\nstrum.ramp 30\n"), "upgrade: a 2.1.0 file does not ask (the writer knew the choice)");
+            check(!asks("tffproj 1 ff=2.0.0 build=abc cap=40960\nmt 0000aaaa 2324\neng.ours 1\n"), "upgrade: eng.ours present, no question");
+            check(!asks("tffproj 1 ff=2.0.0 build=abc cap=40960\nmt 0000aaaa 2324\neng.done 1\n"), "upgrade: eng.done present, no question");
+            check(!asks("tffproj 1 ff=2.2.0 build=abc cap=40960\nmt 0000aaaa 2324\nstrum.ramp 30\n"), "upgrade: a newer same format file does not ask");
+        }
 
         // downgrade: a newer writer in the same format: known keys apply, unknown ones are carried, the header becomes ours
         MemFs dn;
@@ -1217,6 +1401,42 @@ int main()
         }
     }
 
+    // ---- groove tables (grv.N, track.N.grv: core/source/groove_format.h, m8g-groove)
+    {
+        grooves::Store gs{};
+        Mtff m{};
+        m.grooves = &gs;
+        check(!grooves::any(gs) && mtffWrite(m, "", 0, out, sizeof(out)) == 0, "grooves: an empty store writes no file (no key for the old sound)");
+        const char* old = "tffproj 1 ff=1.4.0 build=abc1234 cap=40960\nmt 3a51c2e0 2324\nstrum.ramp 100\ntrack.3.snap 2\nx.unknown 7\n";
+        Mtff r{};
+        grooves::Store rs{};
+        r.grooves = &rs;
+        check(mtffRead(old, int(strlen(old)), r) && !grooves::any(rs), "grooves: a file without groove keys reads as no grooves");
+        r.self = r.writer;
+        int n = mtffWrite(r, old, int(strlen(old)), out, sizeof(out));
+        check(text(out, n) == old, "grooves: a file without groove keys writes back byte identical (grooves on in the build)");
+        const uint8_t shuf[16] = { 64, 32, 64, 32, 64, 32, 64, 32, 64, 32, 64, 32, 64, 32, 0, 96 };
+        memcpy(gs.tab[3], shuf, sizeof(shuf));
+        gs.sel[2] = 4;
+        n = mtffWrite(m, "", 0, out, sizeof(out));
+        check(text(out, n) == "tffproj 1\ntrack.3.grv 4\ngrv.4 4020402040204020402040204020" "0060\n", "grooves: track.3.grv and grv.4 with all 16 entries");
+        const std::string w = text(out, n);
+        Mtff r2{};
+        grooves::Store rs2{};
+        r2.grooves = &rs2;
+        check(mtffRead(w.c_str(), int(w.size()), r2) && memcmp(&rs2, &gs, sizeof(gs)) == 0, "grooves: written and read back equal");
+        const char* bad = "tffproj 1\ngrv.2 4020\ngrv.3 zz20402040204020402040204020402040\ngrv.5 ff204020402040204020402040204020\ntrack.1.grv 17\n";
+        Mtff r3{};
+        grooves::Store rs3{};
+        r3.grooves = &rs3;
+        check(mtffRead(bad, int(strlen(bad)), r3) && rs3.tab[1][0] == 0 && rs3.tab[2][0] == 0 && rs3.sel[0] == 0, "grooves: a short line, a non hex line and track 17 are skipped");
+        check(rs3.tab[4][0] == 96 && rs3.tab[4][1] == 32 /* 0x20 */, "grooves: an entry past 96 is clamped to 96");
+        // a build without grooves keeps the lines (unknown lines)
+        Mtff nog{};
+        n = mtffWrite(nog, w.c_str(), int(w.size()), out, sizeof(out));
+        check(n > 0 && text(out, n).find("grv.4 ") != std::string::npos && text(out, n).find("track.3.grv 4") != std::string::npos, "grooves: a build without grooves keeps both keys as unknown lines");
+    }
+
     // ---- tables (tbl.N, instr.N.table: core/source/tables_format.h)
     {
         tables::Pool tp;
@@ -1271,6 +1491,26 @@ int main()
                   rp.table[5].row[1].vol == tables::kVolMax,
               "tables: tic below the floor reads as 4, N and V clamp to their ranges");
         check(rp.bind[1] == 0 && rp.bind[2] == 0 && rp.bind[3] == 0 && rp.bind[4] == 16, "tables: bindings out of range or malformed are ignored, 16 is kept");
+        {   // gapfill-g2: the TIC modes 0 and 252..255 read as they are, the gap 193..251 clamps to 192, all written back as read
+            const char* modes = "tffproj 1\ntbl.1 0 1 4\ntbl.2 252 1 4\ntbl.3 253 1 4\ntbl.4 254 1 4\ntbl.5 255 1 4\ntbl.6 200 1 4\n";
+            tables::poolClear(rp);
+            check(mtffRead(modes, int(strlen(modes)), r), "tables: TIC mode lines parse");
+            check(rp.table[0].tic == tables::kTicTrig && rp.table[1].tic == tables::kTicOct && rp.table[2].tic == tables::kTicVel &&
+                      rp.table[3].tic == tables::kTicKey && rp.table[4].tic == tables::kTicFree && rp.table[5].tic == tables::kTicMax,
+                  "tables: TIC 00 FC FD FE FF read as they are, 200 clamps to 192");
+            tp = rp;
+            n = mtffWrite(m, "", 0, out, sizeof(out));
+            check(text(out, n) == "tffproj 1\ntbl.1 0 1 4\ntbl.2 252 1 4\ntbl.3 253 1 4\ntbl.4 254 1 4\ntbl.5 255 1 4\ntbl.6 192 1 4\n",
+                  "tables: TIC modes written back unchanged");
+            check(tables::ticStep(tables::kTicMin, -1) == tables::kTicTrig && tables::ticStep(tables::kTicTrig, 1) == tables::kTicMin &&
+                      tables::ticStep(tables::kTicMax, 1) == tables::kTicOct && tables::ticStep(tables::kTicFree, 1) == tables::kTicFree &&
+                      tables::ticStep(tables::kTicOct, -1) == tables::kTicMax && tables::ticStep(12, 12) == 24,
+                  "tables: Tic encoder order Trig, 4..192, Oct, Vel, Note, Free");
+            check(tables::mapRow(tables::kTicOct, 60, 0, 16) == 5 && tables::mapRow(tables::kTicKey, 64, 0, 16) == 4 &&
+                      tables::mapRow(tables::kTicVel, 0, 127, 4) == 3 && tables::mapRow(tables::kTicVel, 0, 31, 4) == 0 &&
+                      tables::mapRow(tables::kTicKey, 71, 0, 4) == 3,
+                  "tables: map rows (octave, note, velocity layers, past the length the last row)");
+        }
         n = mtffWrite(r, bad, int(strlen(bad)), out, sizeof(out));
         const std::string w = text(out, n);
         check(w.find("tbl.17 12 1 4\n") != std::string::npos && w.find("instr.68.table 1\n") != std::string::npos && w.find("instr.4.tablex 2\n") != std::string::npos &&
@@ -1282,6 +1522,51 @@ int main()
         check(mtffRead(withT, int(strlen(withT)), noT), "tables: a build without the pool reads the file");
         n = mtffWrite(noT, withT, int(strlen(withT)), out, sizeof(out));
         check(text(out, n) == withT, "tables: a build without the pool keeps tbl. and instr. lines byte exact");
+        // full tables (m8g-tables): the 2nd and 3rd FX in a tbl2 line, only for a table that has one
+        tables::poolClear(tp);
+        tables::Table& f3 = tp.table[0];
+        tables::fxSet(f3, 2, 1, tables::kFxHop, 0x21);
+        tables::fxSet(f3, 2, 2, 18, 20);
+        n = mtffWrite(m, "", 0, out, sizeof(out));
+        check(text(out, n) == "tffproj 1\ntbl.1 12 1 16\ntbl2.1 0000000000000000f0211214\n", "tables: tbl2 holds the 2nd and 3rd FX of the used rows");
+        Mtff r3{};
+        tables::Pool rp3;
+        r3.tables = &rp3;
+        tables::poolClear(rp3);
+        check(mtffRead(out, n, r3) && tables::fxAt(rp3.table[0], 2, 1).type == tables::kFxHop && tables::fxAt(rp3.table[0], 2, 1).val == 0x21 &&
+                  tables::fxAt(rp3.table[0], 2, 2).type == 18 && tables::fxAt(rp3.table[0], 2, 2).val == 20 && tables::fxAt(rp3.table[0], 1, 1).type == 0,
+              "tables: tbl2 reads back");
+        // the tbl line after the tbl2 line keeps the extra FX, a first FX in the tbl line is kept next to them
+        const char* both = "tffproj 1\ntbl2.2 f0010000\ntbl.2 12 1 2 0cff0000\n";
+        tables::poolClear(rp3);
+        check(mtffRead(both, int(strlen(both)), r3) && tables::fxAt(rp3.table[1], 0, 1).type == tables::kFxHop && rp3.table[1].row[0].note == 12,
+              "tables: a tbl2 line before its tbl line is kept");
+        // not well formed tbl2 lines are dropped, a table with only a tbl2 line is written back
+        const std::string badm = "tffproj 1\ntbl2.3 f001\ntbl2.4 zz000000\ntbl2.5 " + std::string(136, '0') + "\n";   // 68 B: more than 16 rows
+        tables::poolClear(rp3);
+        check(mtffRead(badm.c_str(), int(badm.size()), r3) && !tables::poolAny(rp3), "tables: malformed tbl2 lines read as nothing");
+        // a build without the tbl2 key support keeps the line (an old build: unknown line) and a pool without it ignores it
+        Mtff noT2{};
+        const char* withM = "tffproj 1\ntbl.3 12 1 4 0cff0000\ntbl2.3 f0010000\n";
+        n = mtffWrite(noT2, withM, int(strlen(withM)), out, sizeof(out));
+        check(text(out, n) == withM, "tables: a build without the pool keeps the tbl2 line byte exact");
+        // HOP: count x to row y, counters per row, a hop out of the length is none
+        {
+            tables::Table t;
+            tables::tableClear(t);
+            t.len = 4;
+            uint8_t cnt[tables::kRows] = {};
+            tables::fxSet(t, 2, 1, tables::kFxHop, 0x21);   // 2 hops to row 1
+            check(tables::hopTarget(t, 0, cnt) == -1 && tables::hopTarget(t, 2, cnt) == 1 && tables::hopTarget(t, 2, cnt) == 1 &&
+                      tables::hopTarget(t, 2, cnt) == -1 && tables::hopTarget(t, 2, cnt) == 1,
+                  "tables: HOP 2x takes two hops, falls through, and re-arms");
+            tables::fxSet(t, 3, 2, tables::kFxHop, 0x00);   // for ever to row 0
+            bool ever = true;
+            for (int i = 0; i < 40; i++) ever = ever && tables::hopTarget(t, 3, cnt) == 0;
+            check(ever, "tables: HOP count 0 hops for ever");
+            tables::fxSet(t, 1, 0, tables::kFxHop, 0x0A);   // row 10 is past the length 4
+            check(tables::hopTarget(t, 1, cnt) == -1, "tables: a HOP to a row at or past the length is none");
+        }
         // size: 16 full tables and every instrument bound fit the cap together with a large file
         tables::poolClear(tp);
         for (auto& tb : tp.table)
@@ -1387,6 +1672,14 @@ int main()
             full.followSource[t] = uint8_t((t + 1) % kMtffTracks);
         }
         full.pairs = 0x5;
+        full.djfKnob = -88;   // djf.knob 40
+        full.djfRes = 90;
+        full.djfType = 1;
+        full.modfxType = 3;
+        full.modfxSend = 25;
+        full.eqMask = 0x81;
+        for (int t = 0; t < 8; t++)
+            for (int i = 0; i < 3; i++) { full.eqGain[t][i] = int8_t(i == 2 ? 0 : t - 3); full.eqFreq[t][i] = uint16_t(100 * (t + 1) + i); full.eqQ[t][i] = uint8_t(10 + i); full.eqType[t][i] = uint8_t(t == 7 ? 4 + (i & 1) : 2); }
         static char text[8192];
         const int n = mtffWrite(full, nullptr, 0, text, sizeof(text));
         Mtff back{};
@@ -1403,12 +1696,20 @@ int main()
             if (!(skip & 64)) ok = ok && memcmp(a.snap, b.snap, sizeof(a.snap)) == 0;
             if (!(skip & 128)) ok = ok && memcmp(a.followMode, b.followMode, sizeof(a.followMode)) == 0 && memcmp(a.followSource, b.followSource, sizeof(a.followSource)) == 0;
             if (!(skip & 256)) ok = ok && a.pairs == b.pairs;
+            if (!(skip & 512)) ok = ok && a.eqMask == b.eqMask && (a.eqMask & 1 ? memcmp(a.eqGain[0], b.eqGain[0], 3) == 0 && memcmp(a.eqFreq[0], b.eqFreq[0], 6) == 0 : true) &&
+                                 (a.eqMask & 0x80 ? memcmp(a.eqQ[7], b.eqQ[7], 3) == 0 && memcmp(a.eqType[7], b.eqType[7], 3) == 0 : true);
+            if (!(skip & 1024)) ok = ok && a.djfKnob == b.djfKnob;
+            if (!(skip & 2048)) ok = ok && a.djfRes == b.djfRes;
+            if (!(skip & 4096)) ok = ok && a.modfxType == b.modfxType;
+            if (!(skip & 8192)) ok = ok && a.modfxSend == b.modfxSend;
+            if (!(skip & 16384)) ok = ok && a.djfType == b.djfType;
             return ok;
         };
         check(same(full, back, 0), "reset: every key round trips");
         struct Row { const char* key; bool track; unsigned bit; };
         static const Row kRows[] = { {"strum.ramp", false, 1}, {"seed.take", false, 2}, {"fx.slots", false, 4}, {"macro.mode", false, 8},
-                                     {"duck.send", false, 16}, {"groove", true, 32}, {"snap", true, 64}, {"follow", true, 128}, {"pair", true, 256} };
+                                     {"duck.send", false, 16}, {"groove", true, 32}, {"snap", true, 64}, {"follow", true, 128}, {"pair", true, 256}, {"m8geq", true, 512},
+                                     {"djf.knob", false, 1024}, {"djf.res", false, 2048}, {"modfx.type", false, 4096}, {"modfx.send", false, 8192}, {"djf.type", false, 16384} };
         for (const Row& r : kRows)
         {
             std::string without;
@@ -1432,12 +1733,155 @@ int main()
             const bool read = mtffRead(without.data(), int(without.size()), m);
             char what[160];
             snprintf(what, sizeof what, "reset: no %s%s line (%d dropped) reads as the cleared value, every other key kept", r.track ? "track.N." : "", r.key, dropped);
-            check(dropped > 0 && read && same(full, m, r.bit) && same(zero, m, ~r.bit & 511u), what);
+            check(dropped > 0 && read && same(full, m, r.bit) && same(zero, m, ~r.bit & 32767u), what);
         }
         Mtff bare{}, zero{};
         mtffClear(bare);
         mtffClear(zero);
         check(mtffRead("tffproj 1\n", 10, bare) && same(zero, bare, 0) && !mtffAny(bare), "reset: a file with no key reads as a cleared Mtff (a 1.3.0 project)");
+    }
+
+    // ---- poly-neon-review-210 round 1 (project file safety)
+    {   // finding 1: the put helpers latch an overflow, one final check catches a cut anywhere
+        char b[8];
+        int n = sc::putStr(b, 0, 8, "tffproj");
+        check(n == 7, "over: a text that fits is written whole");
+        n = sc::putStr(b, n, 8, "xy");
+        check(n == 9, "over: a text that does not fit gives cap + 1, not cap (a cut mid line never reads as a full file)");
+        n = sc::putStr(b, n, 8, "");
+        n = sc::putU(b, n, 8, 0);
+        n = sc::putHex(b, n, 8, 0);
+        n = sc::putByte(b, n, 8, 0);
+        check(n == 9, "over: once over, every later put stays over");
+        check(sc::putU(b, 6, 8, 123) == 9 && sc::putHex(b, 1, 8, 1) == 9 && sc::putByte(b, 7, 8, 1) == 9, "over: putU, putHex and putByte never write a part");
+    }
+    auto fullParts = [](Host& h) {   // 255 Parts at their longest, a start and a transpose on every track of every Part
+        h.pl.count = parts::kMax;
+        h.pl.mode = 1;
+        for (int i = 0; i < parts::kMax; i++)
+        {
+            parts::partInit(h.pl.part[i], uint8_t(255 - i % 200));
+            h.pl.part[i].src[15] = 255;
+            h.pl.part[i].length = 128;
+            h.pl.part[i].repeats = 64;
+            h.pl.part[i].baked = 255;
+            h.pl.part[i].flags = 255;
+            for (int t = 0; t < parts::kTracks; t++) h.pl.tsp[i][t] = int8_t(t % 2 ? -48 : 48);
+        }
+        memset(h.pl.start, parts::kMaxStart, sizeof(h.pl.start));
+    };
+    auto fullTables = [](Host& h) {   // 16 tables of 16 rows, three FX on every row
+        for (int t = 0; t < tables::kTables; t++)
+        {
+            tables::Table& tb = h.tp.table[t];
+            tb.tic = 192;
+            tb.loop = 1;
+            tb.len = 16;
+            for (int r = 0; r < tables::kRows; r++)
+            {
+                tb.row[r] = tables::Row{-24, 100, 0x7f, 0xff};
+                tb.more[r][0] = tables::Fx{0x7f, 0xff};
+                tb.more[r][1] = tables::Fx{tables::kFxHop, 0xff};
+            }
+        }
+    };
+    {   // finding 1: 255 Parts with start and tsp round trip whole
+        Host h;
+        h.m.hasStamp = true;
+        h.m.crc = 0xdeadbeefu;
+        h.m.size = 2324;
+        h.m.depth = 100;
+        fullParts(h);
+        std::string big(kMtffMax, '\0');
+        const int n = mtffWrite(h.m, "", 0, big.data(), kMtffMax);
+        printf("      255 Parts with start and tsp: %d bytes of %d\n", n, kMtffMax);
+        check(n > 0 && n <= kMtffMax && big.find("\npat.tsp.255 ") != std::string::npos, "tsp: 255 Parts with a start and a transpose on every track fit the cap");
+        Host r;
+        check(mtffRead(big.data(), n, r.m) && r.pl.count == parts::kMax && memcmp(r.pl.part, h.pl.part, sizeof(h.pl.part)) == 0 &&
+                  memcmp(r.pl.start, h.pl.start, sizeof(h.pl.start)) == 0 && memcmp(r.pl.tsp, h.pl.tsp, sizeof(h.pl.tsp)) == 0,
+              "tsp: every Part, start and transpose reads back");
+        MemFs fs;
+        h.st = SidecarState::kNone;
+        check(save(fs, h, 100) && fs.files[kWs].find("\npat.tsp.255 ") != std::string::npos && fs.files[kWs].find("\npat.start.255 ") != std::string::npos,
+              "tsp: the save writes that file");
+    }
+    {   // finding 1: a file over 40 KB fails loudly, the card keeps the last good file
+        Host h;
+        h.stamp = {0x1234u, 2324u, true};
+        MemFs fs;
+        h.m.depth = 70;
+        check(save(fs, h, 70), "over: a small file saves");
+        const std::string good = fs.files[kWs];
+        fullParts(h);
+        fullTables(h);
+        char* t = new char[kMtffMax + 1];
+        const int w = mtffWrite(h.m, h.raw, h.rawN, t, kMtffMax);
+        std::string wide(4 * kMtffMax, '\0');
+        printf("      255 full Parts + 16 full tables: %d bytes, cap %d\n", mtffWrite(h.m, h.raw, h.rawN, wide.data(), int(wide.size())), kMtffMax);
+        check(w == -1, "over: 255 full Parts plus 16 full tables (over 40,960 B) give -1, never a file cut at the cap");
+        check(!save(fs, h, 70) && fs.files[kWs] == good && !fs.exists("Workspace/project.mtff.tmp"), "over: the save fails and the card keeps the previous file whole");
+        h.m.parts = nullptr;   // the same tables alone fit
+        check(mtffWrite(h.m, h.raw, h.rawN, t, kMtffMax) > 0, "over: the tables alone fit");
+        delete[] t;
+    }
+    {   // R2-7: a stale file parks tsp.skip, the stale mask is neither applied nor written back
+        MemFs fs;
+        fs.files[kWs] = "tffproj 1\nmt 12345678 2324\ntsp.skip 0000000000000000ff\ntsp.project 5\n";
+        Host h;
+        h.stamp = {0x1111u, 2324u, true};
+        bool zero = true;
+        check(load(fs, h) == SidecarState::kLoaded && h.m.stale && h.m.parked == 1 && h.m.tspProject == 5, "tsp.skip stale: the file loads, the line is parked, tsp.project applies");
+        for (uint8_t b : h.m.tspSkip) zero = zero && b == 0;
+        check(zero, "tsp.skip stale: no instrument skips the transpose (the stale mask is not applied)");
+        check(save(fs, h, 0) && fs.files[kWs].find("\nparked.tsp.skip 0000000000000000ff") != std::string::npos &&
+                  fs.files[kWs].find("\ntsp.skip ") == std::string::npos,
+              "tsp.skip stale: the save keeps the parked line and writes no live tsp.skip");
+        MemFs f2;
+        f2.files[kWs] = "tffproj 1\nmt 00001111 2324\ntsp.skip 0000000000000000ff\n";
+        Host g;
+        g.stamp = {0x1111u, 2324u, true};
+        check(load(f2, g) == SidecarState::kLoaded && !g.m.stale && g.m.tspSkip[8] == 0xff, "tsp.skip: an in-sync file applies the mask");
+    }
+    {   // R2-15: the live stores are cleared and filled only after the card read (the firmware masks the audio interrupt there)
+        MemFs fs;
+        fs.files[kWs] = "tffproj 1\ntbl.2 12 1 1 0c640000\n";
+        Host h;
+        h.tp.table[0].row[0].note = 7;   // what the previous project left in the live pool
+        int calls = 0;
+        bool oldSeen = false;
+        h.st = mtffLoadStep(fs, kWs, h.raw, kMtffMax, h.m, h.rawN, h.openStale, h.stamp, h.tmp, sizeof(h.tmp), [&] {
+            calls++;
+            oldSeen = h.tp.table[0].row[0].note == 7 && h.tp.table[1].row[0].note == tables::kNoteEmpty;
+        });
+        check(calls == 1 && oldSeen, "load lock: fetched() runs once, after the read and before the live stores are touched");
+        check(h.st == SidecarState::kLoaded && h.tp.table[0].row[0].note == tables::kNoteEmpty && h.tp.table[1].row[0].note == 12, "load lock: after it the stores hold the file");
+        MemFs none;
+        Host n;
+        int c2 = 0;
+        n.st = mtffLoadStep(none, kWs, n.raw, kMtffMax, n.m, n.rawN, n.openStale, n.stamp, n.tmp, sizeof(n.tmp), [&] { c2++; });
+        check(n.st == SidecarState::kNone && c2 == 1, "load lock: no file still runs fetched() once (the caller unmasks on one rule)");
+    }
+    {   // finding 16: the tbl and tbl2 FX values are clamped to their range, HOP and empty FX stay
+        const char* f = "tffproj 1\ntbl.1 12 1 2 0c6401fa0c6402fa\ntbl2.1 01fa02fa01fa02fa\n";
+        Host h;
+        check(mtffRead(f, int(strlen(f)), h.m) && h.tp.table[0].row[0].fxVal == 0xfa && h.tp.table[0].more[1][1].val == 0xfa, "fx clamp: the file holds 250");
+        h.tp.table[0].more[1][0] = tables::Fx{tables::kFxHop, 0xff};
+        const int c = tables::fxSanitize(h.tp.table[0], [](uint8_t t) { return t == 2 ? 10 : 0; }, [](uint8_t t) { return t == 1 ? 100 : 50; });
+        const tables::Table& tb = h.tp.table[0];
+        check(c == 5 && tb.row[0].fxVal == 100 && tb.row[1].fxVal == 50 && tb.more[0][0].val == 100 && tb.more[0][1].val == 50 && tb.more[1][1].val == 50,
+              "fx clamp: FX 1, 2 and 3 of every row are clamped to the type's range (tbl and tbl2)");
+        check(tb.more[1][0].type == tables::kFxHop && tb.more[1][0].val == 0xff && tb.row[2].fxType == 0 && tb.row[2].fxVal == 0, "fx clamp: HOP keeps its value, an empty FX stays empty");
+    }
+    {   // finding 19: a blocked file (stale copy, card error) with a setting to store fails the save, so the save reports it
+        for (SidecarState bs : {SidecarState::kStale, SidecarState::kUnreadable})
+        {
+            MemFs fs;
+            Host h;
+            h.st = bs;
+            h.m.engOurs = 1;   // part 1 plays one of our engines: the bit lives only in project.mtff
+            check(!save(fs, h, 0) && fs.files.empty(), bs == SidecarState::kStale ? "eng.ours: a stale file with a part on ours fails the save, nothing written"
+                                                                                   : "eng.ours: an unreadable file with a part on ours fails the save, nothing written");
+        }
     }
     printf("%s: %d failed\n", g_fail ? "FAILED" : "PASSED", g_fail);
     return g_fail ? 1 : 0;

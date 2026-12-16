@@ -1407,11 +1407,11 @@ void cPatternEditor::showKeyboardExport()
     display.setControlText(label[1], "Auto Name");
     display.setControlText(label[5], "Cancel");
     display.setControlText(label[6], "Render");
-    display.setControlText2(label[6], "& Load");
+    display.setControlText2(label[6], renderLoadOn ? "WAV only" : "& Load");
     display.setControlStyle2(label[6],
                              controlStyleCenterX | controlStyleCenterY | controlStyleFont3);
     display.setControlText(label[7], "Render");
-    display.setControlText2(label[7], "Selection");
+    display.setControlText2(label[7], renderLoadOn ? "& Load" : "Selection");
     display.setControlStyle2(label[7],
                              controlStyleCenterX | controlStyleCenterY | controlStyleFont3);
 
@@ -1534,7 +1534,7 @@ void cPatternEditor::showFullMemoryInBank()
 // komunikat ze nie ma wolnych instrumentow dla rendera
 void cPatternEditor::showFullInstrumentInBank()
 {
-    mtPopups.show(2, "There are not enough instruments"); // todo: podzielic
+    mtPopups.show(2, "Instrument list is full", "The WAV is saved");
 }
 
 void cPatternEditor::showActionButtonPage1Labels()
@@ -1910,7 +1910,8 @@ void cPatternEditor::showActualParamOnBar(bool forceShow)
             const uint8_t rank = fxRank();   // 0 FX2, 1 FX1, 2 FX4, 3 FX3
             const fx34::Fx stepFx = fx34::getFx(&curStep, rank);
             uint8_t type_temp = interfaceGlobals.fxIdToName(stepFx.type);
-            if (type_temp == 0 || type_temp >= FX_MAX)
+            const bool stepHasFx = type_temp != 0 && type_temp < FX_MAX;   // false: the cell is empty, the title names the last used FX
+            if (!stepHasFx)
             {
                 uint8_t lastUsedFx = getPreviousUsedFx();
                 if (lastUsedFx < FX_MAX)
@@ -1930,7 +1931,8 @@ void cPatternEditor::showActualParamOnBar(bool forceShow)
                                   stepFx.type == sequencer.fx.FX_TYPE_MIDI_CHORD)
                                    ? stepFx.value
                                    : stepFx.type == sequencer.fx.FX_TYPE_TAPE ? uint8_t(tapefx::isStart(stepFx.value)) // the title follows the direction, not the length
-                                                                              : 0xFF;
+                                                                              : stepHasFx ? stepFx.value // any other FX: the title shows the decoded value
+                                                                                          : 0xFF;
 
             if (lastTitleBarParamValue == type_temp && lastTitleBarFx == fxVal_temp &&
                 (lastTitleBarParam == editParam) && !forceShow)
@@ -2032,6 +2034,16 @@ void cPatternEditor::showActualParamOnBar(bool forceShow)
                 snprintf(rightTitleBarLabel, sizeof(rightTitleBarLabel), "%c - Tape %s", tapefx::letter(stepFx.value),
                          tapefx::isStart(stepFx.value) ? "Start" : "Stop");
             }
+            else if (stepHasFx)
+            {   // the grid and popup formatter: "Roll: N 8", "Table: Table 3", "Tempo: 120"
+                char valText[16];
+                sequencer.makeFxValLabelWithAlgin(valText,
+                                                  sizeof(valText),
+                                                  stepFx.type,
+                                                  stepFx.value,
+                                                  Sequencer::fxValLabelAlign_center);
+                snprintf(rightTitleBarLabel, 36, "%s: %s", interfaceGlobals.ptrFxNames[type_temp], valText);
+            }
             else
             {
                 strncpy(rightTitleBarLabel, interfaceGlobals.ptrFxNames[type_temp], 35);
@@ -2078,7 +2090,7 @@ void cPatternEditor::showClockWarning()
     display.setControlColors(label[7], display.getTheme().activeLabelsColors);
 
     display.refreshControl(label[6]);
-    display.refreshControl(label[6]);
+    display.refreshControl(label[7]);
 
     // char currentInfo[100];
     // sprintf(currentInfo,"Start rendering using internal clock source (%.0f BPM)?",

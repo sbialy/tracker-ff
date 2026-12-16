@@ -29,7 +29,7 @@
 ^pit[0-3]_isr$ => ^\(anonymous namespace\)::onMidiClockTimer\(\)$
 ^\(anonymous namespace\)::onMidiClockTimer\(\)$ => ^(sendMidiClockImmediate|sendMidiClock)\(\)$
 ^I2C_TransferCommonIRQHandler$ => ^I2C_(Master|Slave)TransferHandleIRQ$
-^port_[A-E]_isr$ => ^(SI4703_interrupt\(\)|.*selfCheckFunction.*)$
+^port_[A-E]_isr(\.lto_priv\.[0-9]+)?$ => ^(SI4703_interrupt\(\)|.*selfCheckFunction.*)$
 ^loop$ => ^TrackerImpl::update\(\)$
 ^setup$ => ^TrackerImpl::init\(
 # indirect call targets for stack_depth.py: caller regex => target regex (demangled names, first matching caller rule wins)
@@ -47,7 +47,7 @@
 ^polysynth::\(anonymous namespace\)::Open(Instrument::|Synth::render) => ^(ot::audio::.*Engine|plug::\(anonymous namespace\)::PlugSynth|polysynth::open::\(anonymous namespace\)::ChipEngine)::\w+\(
 # optional-rule: see above
 ^polysynth::open::chipVoiceReset => ^polysynth::\(anonymous namespace\)::ChiptuneSynthVoice::
-# engineOf() is an inline function of open_engine.h: the image keeps one out of line copy, and with FW_LTO=ui that copy can come from the link time
+# engineOf() is an inline function of open_engine.h: the image keeps one out of line copy, and with UI only LTO that copy can come from the link time
 # optimised UI partition, where &OBJ would mean every address-taken function of the whole partition. It calls only the engine factories
 # optional-rule
 ^polysynth::open::engineOf\( => ^ot::audio::(\w+::)*(engine|synthAcdEngine|percEngine)\(\)$

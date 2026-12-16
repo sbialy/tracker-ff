@@ -6,7 +6,7 @@
 #include <map>
 #include <unordered_map>
 
-// FW_TRIM (make original SYNTH_OPEN=1 TRIM=1): std::map instead of unordered_map. The registry holds a handful of
+// FW_TRIM (make original SYNTH_OPEN=1): std::map instead of unordered_map. The registry holds a handful of
 // entries and is only looked up by id, and unordered_map drags the libstdc++ hashtable and long double math in (-856 B)
 #ifdef FW_TRIM
 #define POLYSYNTH_REGISTRY_MAP std::map

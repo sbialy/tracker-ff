@@ -124,6 +124,16 @@ void card(const std::string& waves, const std::string& src, const std::vector<st
 }
 }   // namespace
 
+// The list of another card root (waveBuild lists /Waves then CE's sample root): the same walker on `root` alone
+template <class Fs>
+void listRoot(Fs& fs, plug::WaveList& w, const char* root)
+{
+    w.clear();
+    w.built = true;
+    plug::waveWalk(fs, w, root, 0);
+    w.waves = w.n;
+}
+
 int main()
 {
     std::string src = getenv("WAVES_SRC") ? getenv("WAVES_SRC") : (std::string(getenv("HOME")) + "/prj/poly/ref/akwf/AKWF");
@@ -141,7 +151,7 @@ int main()
     card(g_root + "/Waves", src, {});
     PosixFs fs;
     static plug::WaveList w;
-    plug::waveBuild(fs, w, "/Waves");
+    plug::waveBuild(fs, w);
     // the cap
     CHECK(w.n == int(PLUG_FILES_MAX));
     CHECK(w.skipped == all.size() - PLUG_FILES_MAX);
@@ -163,7 +173,7 @@ int main()
         if (i >= PLUG_FILES_MAX) beyond++;
         if (i < PLUG_FILES_MAX)
         {
-            const int m = plug::waveRead(fs, w, uint32_t(i), 0, b, 2048, "/Waves");
+            const int m = plug::waveRead(fs, w, uint32_t(i), 0, b, 2048);
             same = same && n == m && !memcmp(a, b, size_t(n) * 2);
         }
     }
@@ -209,7 +219,7 @@ int main()
         fclose(o);
     }
     static plug::WaveList wb;
-    plug::waveBuild(fs, wb, "/B");
+    listRoot(fs, wb, "/B");
     CHECK(wb.n == int(PLUG_FILES_MAX));
     // a fitted patch was made on card A: file X at index iA (1-based as a wave list parameter). On card B the same index is another file.
     const char* picks[] = {all[250].c_str(), all[400].c_str(), all[700].c_str(), all[900].c_str()};   // AKWF_0003 .. AKWF_0010: after the two folders that go
@@ -221,7 +231,7 @@ int main()
             if (!strcmp(w.at(i), x)) ia = i;
         CHECK(ia >= 0);
         const int n0 = plug::waveReadPath(fs, x, 0, a, 2048, "/Waves");    // what the patch means (card A, by name)
-        const int nIdx = plug::waveRead(fs, wb, uint32_t(ia), 0, b, 2048, "/B");   // the old firmware's way on card B: the same index
+        const int nIdx = plug::waveReadPath(fs, wb.at(ia), 0, b, 2048, "/B");   // the old firmware's way on card B: the file at the same index
         const bool idxSame = nIdx == n0 && !memcmp(a, b, size_t(n0) * 2);
         const int nName = plug::waveReadPath(fs, x, 0, b, 2048, "/B");    // by name on card B
         const bool nameSame = nName == n0 && !memcmp(a, b, size_t(n0) * 2);

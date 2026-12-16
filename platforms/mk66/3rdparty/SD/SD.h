@@ -51,7 +51,7 @@ class SdCard
     uint32_t freeClusterCount();
 
   private:
-    FRESULT delete_node(TCHAR* path, UINT sz_buff, FILINFO* fno, bool removeDir = true);
+    FRESULT delete_node(TCHAR* path, UINT sz_buff, FILINFO* fno, bool removeDir = true, uint8_t depth = 1);
 };
 
 class SdFile

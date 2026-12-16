@@ -41,3 +41,14 @@ smoke_devtools_dir() {
     done
     return 1
 }
+
+# RT_STANDIN=<dir> (review 2.1 round 8): a worker session whose /Volumes/StoreCI hangs (build/emu, agt and build/release-* are links onto it) points this at an
+# internal copy laid out as card/ (Plugins/Synth/*.plg, the OG emu card), ptfx/ (ot_*.ptfx), bridge-ref/ (parity refs). Every card default of the smoke scripts,
+# plug_guest_test, bridge_check and the run_tests card jobs goes through these two functions: the stand-in when RT_STANDIN has the folder, else the StoreCI
+# path as before. The explicit variables (CARD, KIT_SYNTH, PLUG_CARD, PTFX_DIR) still win. build/poly-rev210d-r0-psyn is such a copy.
+smoke_card_dir() {
+    if [ -n "${RT_STANDIN:-}" ] && [ -d "$RT_STANDIN/card" ]; then echo "$RT_STANDIN/card"; else echo "$HOME/prj/poly/build/emu/current/card"; fi
+}
+smoke_ptfx_dir() {
+    if [ -n "${RT_STANDIN:-}" ] && [ -d "$RT_STANDIN/ptfx" ]; then echo "$RT_STANDIN/ptfx"; else echo "$HOME/prj/poly/build/release-2.0.0-int/effects"; fi
+}

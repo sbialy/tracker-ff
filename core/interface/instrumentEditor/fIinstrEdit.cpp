@@ -1,3 +1,4 @@
+#include "instrMods.h"
 #include "instrumentEditor/instrumentEditor.h"
 #include "mtWavetableEnvelopes.h"
 
@@ -56,6 +57,7 @@ static void functNote(uint8_t value);
 static void functEffectSelectReverb();
 static void functEffectSelectDelay();
 static void functEffectSelectOverdrive();
+static void functEffectSelectDrive();
 static void functEffectSelectRepitch();
 static void functEffectSelectBitDepth();
 static void functOpenInstrumentSynthesizer();
@@ -144,7 +146,7 @@ void cInstrumentEditor::start(uint32_t options)
             break;
         }
 #ifdef TRACKER_MINI
-        case 5: // the Mini Menu's third page: Automation of a synth part, the Table page of a sample part
+        case 5: // the Mini Menu's third page: Automation of a synth part, the Modulators page of a sample part
         case 6: // the fourth page: the Table page of a synth part
         {
             const uint8_t instr = mtProject.values.lastUsedInstrument;
@@ -166,10 +168,12 @@ void cInstrumentEditor::start(uint32_t options)
             }
             else if (isSampleInstrument(instr))
             {
+                mode = mtInstEditModeMods; // a sample part: 5 Modulators, 6 Table
 #if GUI_TABLES
-                mode = mtInstEditModeTable;
-#else
-                mode = mtInstEditModeParams;
+                if (options == 6)
+                {
+                    mode = mtInstEditModeTable;
+                }
 #endif
             }
             else
@@ -221,7 +225,7 @@ void cInstrumentEditor::start(uint32_t options)
             {
                 mode = mtInstEditModeMidi;
             }
-            else if (mode != mtInstEditModeParams && mode != mtInstEditModeEnv
+            else if (mode != mtInstEditModeParams && mode != mtInstEditModeEnv && mode != mtInstEditModeMods
 #if GUI_TABLES
                      && mode != mtInstEditModeTable
 #endif
@@ -265,9 +269,19 @@ void cInstrumentEditor::start(uint32_t options)
 #if GUI_TABLES
     display.setControlHide(tableGridControl);
 #endif
+    if (mode != mtInstEditModeMods)
+    {
+        leaveModsLayout();
+    }
 
     switch (mode)
     {
+        case mtInstEditModeMods:
+        {
+            showModsPage();
+            setModsPageFunct();
+            break;
+        }
         case mtInstEditModeEnv:
         {
             if ((!IE->editorInstrument->isAutomationDestEnabled(IE->selectedEnvelope)) &&
@@ -318,8 +332,10 @@ void cInstrumentEditor::start(uint32_t options)
         }
         case mtInstEditModeSynthPatchEdit:
         {
-            showSynthPatchEditorScreen();
-            setSynthPatchEditorScreenFunct();
+            if (showSynthPatchEditorScreen()) // false: a full heap, the Synth page is shown with its keys
+            {
+                setSynthPatchEditorScreenFunct();
+            }
             break;
         }
 #endif
@@ -392,7 +408,7 @@ uint8_t miniInstrumentPageCount()
     }
     if (isSampleInstrument(mtProject.values.lastUsedInstrument))
     {
-        return 2 + GUI_TABLES; // Parameters, Envelopes, Table
+        return 3 + GUI_TABLES; // Parameters, Envelopes, Modulators, Table
     }
     return 2;
 }
@@ -404,11 +420,12 @@ uint8_t cInstrumentEditor::getCurrentModeIdx()
     {
         case mtInstEditModeEnv:
         case mtInstEditModeSynthMacros: return 1;
+        case mtInstEditModeMods: return 2;
 #if GUI_SYNTH_AUTO
         case mtInstEditModeSynthAutomation: return 2;
 #endif
 #if GUI_TABLES
-        case mtInstEditModeTable: return isSynthInstrument(mtProject.values.lastUsedInstrument) ? 2 + GUI_SYNTH_AUTO : 2;
+        case mtInstEditModeTable: return isSynthInstrument(mtProject.values.lastUsedInstrument) ? 2 + GUI_SYNTH_AUTO : 3;
 #endif
         default: return 0;
     }
@@ -418,19 +435,19 @@ uint8_t cInstrumentEditor::getCurrentModeIdx()
 {
 #if GUI_SYNTH_AUTO
     // the mini menu has two entries: Automation counts as the second page, its next entry is the first
-    return (mode == mtInstEditModeEnv || mode == mtInstEditModeSynthMacros || mode == mtInstEditModeSynthAutomation
+    return (mode == mtInstEditModeEnv || mode == mtInstEditModeSynthMacros || mode == mtInstEditModeSynthAutomation || mode == mtInstEditModeMods
 #if GUI_TABLES
             || mode == mtInstEditModeTable
 #endif
             ) ? 1 : 0;
 #elif GUI_HANDLE_SYNTH
-    return (mode == mtInstEditModeEnv || mode == mtInstEditModeSynthMacros
+    return (mode == mtInstEditModeEnv || mode == mtInstEditModeSynthMacros || mode == mtInstEditModeMods
 #if GUI_TABLES
             || mode == mtInstEditModeTable
 #endif
             ) ? 1 : 0;
 #else
-    return (mode == mtInstEditModeEnv) ? 1 : 0;
+    return (mode == mtInstEditModeEnv || mode == mtInstEditModeMods) ? 1 : 0;
 #endif
 }
 #endif
@@ -546,6 +563,7 @@ void cInstrumentEditor::setEffectScreenFunct()
     ip->setButtonObj(interfaceButton3, buttonPress, functEffectSelectDelay);
     ip->setButtonObj(interfaceButton4, buttonPress, functOpenInstrumentSynthesizer);
     ip->setButtonObj(interfaceButton5, buttonPress, functEffectSelectRepitch);
+    ip->setButtonObj(interfaceButton6, buttonPress, functEffectSelectDrive);
 
     ip->setButtonObj(interfaceButton7, buttonPress, functEffectBack);
 }
@@ -563,6 +581,7 @@ void cInstrumentEditor::changeParamValue(int value, ValueChangeSource source)
             case 2: cInstrumentEditor::changeParamsReverbSend(value); break;
             case 3: cInstrumentEditor::changeParamsDelaySend(value); break;
             case 4: cInstrumentEditor::changeParamsRepitch(value); break;
+            case cInstrumentEditor::kSendPlaceDrive: cInstrumentEditor::changeParamsDrive(value); break;
             default: break;
         }
         return;
@@ -989,7 +1008,7 @@ static void functRight()
 
     if ((IE->isEffectsWindow) && (IE->mode == mtInstEditModeParams))
     {
-        if (IE->selectedPlaceSends < IE->frameData.placesCount - 1)
+        if (IE->selectedPlaceSends < cInstrumentEditor::kSendPlaceDrive)
             IE->selectedPlaceSends++;
 
         IE->showSendScreenFrame();
@@ -1078,6 +1097,7 @@ static void functDelete(uint8_t state)
                 case 2: IE->setDefaultReverbSend(); break;
                 case 3: IE->setDefaultDelaySend(); break;
                 case 4: IE->setDefaultRepitch(); break;
+                case cInstrumentEditor::kSendPlaceDrive: IE->setDefaultDrive(); break;
             }
 
             return;
@@ -1136,11 +1156,19 @@ static void functSwitchMode()
     {
         IE->mode = mtInstEditModeEnv;
     }
-#if GUI_TABLES
     else if (IE->mode == mtInstEditModeEnv)
     {
-        IE->mode = mtInstEditModeTable; // Parameters, Automation, Table
+        IE->mode = mtInstEditModeMods; // Parameters, Automation, Modulators (G11), Table
     }
+    else if (IE->mode == mtInstEditModeMods)
+    {
+#if GUI_TABLES
+        IE->mode = mtInstEditModeTable;
+#else
+        IE->mode = mtInstEditModeParams;
+#endif
+    }
+#if GUI_TABLES
     else if (IE->mode == mtInstEditModeTable)
     {
         IE->mode = isSynthInstrument(mtProject.values.lastUsedInstrument) ? mtInstEditModeSynth : mtInstEditModeParams;
@@ -1326,6 +1354,7 @@ void cInstrumentEditor::changeEnvState(int idx, int16_t value)
     else
         listPosition += value;
 
+    IE->editorInstrument->lfo[envIdx].wtSust &= ~instrmods::kOnceBit;   // the Once flag of an LFO shape (instrMods.h) is not a wavetable sustain
     switch (listPosition)
     {
         case 0:
@@ -1610,14 +1639,30 @@ void cInstrumentEditor::changeEnvAmount(int idx, int16_t value)
 void cInstrumentEditor::changeLfoShape(int idx, int16_t value)
 {
     const int envIdx = automationDestToEnvSlot(idx);
-    if (IE->editorInstrument->lfo[envIdx].shape + value < 0)
-        IE->editorInstrument->lfo[envIdx].shape = 0;
-    else if (IE->editorInstrument->lfo[envIdx].shape + value > (lfoShapeCount - 1))
+    // instrMods.h: the shapes past Random are a sample instrument's non-Amp slots only, kept as a variant in project.mtff with the
+    // nearest stock shape in the .pti (a build without them plays that one)
+    instrmods::Store& ms = instrmods::store();
+    const int instr = mtProject.values.lastUsedInstrument;
+    const int top = instr >= instrmods::kInstr ? lfoShapeCount - 1 : instrmods::kShapeAll - 1;
+    strInstrument::strEnvBasedLfo& lf = IE->editorInstrument->lfo[envIdx];
+    int shape = instrmods::uiShape(lf.shape, instrmods::var(ms, instr, envIdx), lf.wtSust) + value;
+    if (shape < 0)
+        shape = 0;
+    else if (shape > top)
+        shape = IE->rollListOver ? 0 : top;
+    // 0..4 the stock shapes, 5..7 the variants (Exp up, Exp down, Drunk), 8..10 Triangle, Square and Random played once
+    const uint8_t v = (shape >= instrmods::kShapeBase && shape < instrmods::kOnceBase) ? uint8_t(shape - instrmods::kShapeBase + 1) : 0;
+    instrmods::setVar(ms, instr, envIdx, v);
+    if (shape >= instrmods::kOnceBase)
     {
-        IE->editorInstrument->lfo[envIdx].shape = (IE->rollListOver ? 0 : lfoShapeCount - 1);
+        lf.shape = uint8_t(shape - instrmods::kOnceBase + 2);
+        lf.wtSust |= instrmods::kOnceBit;
     }
     else
-        IE->editorInstrument->lfo[envIdx].shape += value;
+    {
+        lf.shape = v ? instrmods::fallback(v) : uint8_t(shape);
+        lf.wtSust &= ~instrmods::kOnceBit;
+    }
 
     uint32_t statusByte = 0;
     switch (envIdx)
@@ -2201,17 +2246,33 @@ void cInstrumentEditor::changeParamsBitDepth(int16_t value)
 
 void cInstrumentEditor::changeParamsRepitch(int16_t value)
 {
+    // The Oscillator modes show Osc retrig in this row: any turn picks Restart (down) or Keep (up)
+    if (isOscillatorMode(IE->editorInstrument->playMode))
+    {
+        const bool keep = value > 0;
+        if (IE->editorInstrument->oscKeep() != keep)
+        {
+            IE->editorInstrument->setOscKeep(keep);
+            newFileManager.setInstrumentStructChanged(mtProject.values.lastUsedInstrument);
+        }
+        if (mtInterface.isInstrumentParamsScreenActive() && (IE->mode == mtInstrumentEditorMode::mtInstEditModeParams) &&
+            IE->isEffectsWindow)
+            IE->showParamsRepitch();
+        return;
+    }
+
     // Wavetable, Slice, Beat Slice and Granular do not take it (the top byte is part of the wavetable position there)
     if (!IE->editorInstrument->takesRepitch())
         return;
 
-    const int steps = clamp<int>(IE->editorInstrument->repitchSteps() + value, 0, 255);
+    // right of Off the Steps (1..255), left of it the BPM (G14): -1 = 0 BPM .. -256 = 255 BPM
+    const int16_t v = (int16_t)clamp<int>(IE->editorInstrument->repitchValue() + value, -256, 255);
     const uint8_t idx = mtProject.values.lastUsedInstrument;
     // a Repitch note follows the tempo, so a streamed sample comes to RAM first (as picking Wavetable does)
-    if (steps != 0 && idx < kSampleInstrumentsCount && mtProject.sampleMemory[idx].isStreamed &&
+    if (v != 0 && idx < kSampleInstrumentsCount && mtProject.sampleMemory[idx].isStreamed &&
         !newFileManager.promoteStreamedInstrumentToRam(idx))
         return;
-    IE->editorInstrument->setRepitchSteps((uint8_t)steps);
+    IE->editorInstrument->setRepitchValue(v);
 
     newFileManager.setInstrumentStructChanged(mtProject.values.lastUsedInstrument);
 
@@ -2621,9 +2682,14 @@ int16_t cInstrumentEditor::getControlChangeDelta(SampleInstrumentParamsCC param,
             const int envIdx = automationDestToEnvSlot(automationIdx);
             if (IE->editorInstrument->envelope[envIdx].loop)
             {
-                uint8_t destValue = mapClamped<int>(cc_value, 0, 127, 0, lfoShapeCount - 1);
+                // changeLfoShape takes the delta on the shown shape (instrMods.h: 8 shapes on a sample instrument's non-Amp slots)
+                const int instr = mtProject.values.lastUsedInstrument;
+                const int top = instr >= instrmods::kInstr ? lfoShapeCount - 1 : instrmods::kShapeAll - 1;
+                uint8_t destValue = mapClamped<int>(cc_value, 0, 127, 0, top);
 
-                return (int16_t)destValue - (int16_t)IE->editorInstrument->lfo[envIdx].shape;
+                return (int16_t)destValue -
+                       (int16_t)instrmods::uiShape(IE->editorInstrument->lfo[envIdx].shape, instrmods::var(instrmods::store(), instr, envIdx),
+                                                       IE->editorInstrument->lfo[envIdx].wtSust);
             }
             else
             {
@@ -3162,8 +3228,10 @@ static void onNoteKeyboardHide()
         sequencer.stopManualNotes();
         IE->mode = mtInstEditModeSynthPatchEdit;
         IE->lightUpPadBoard();
-        IE->showSynthPatchEditorScreen();
-        IE->setSynthPatchEditorScreenFunct();
+        if (IE->showSynthPatchEditorScreen())
+        {
+            IE->setSynthPatchEditorScreenFunct();
+        }
     }
 #endif
     else
@@ -3289,6 +3357,12 @@ void cInstrumentEditor::setDefaultValue(uint8_t place)
         case 37: setDefaultMidiCC(place - 22); break;
         default: break;
     }
+}
+
+static void functEffectSelectDrive()
+{
+    IE->selectedPlaceSends = cInstrumentEditor::kSendPlaceDrive;
+    IE->showSendScreenFrame();
 }
 
 static void functEffectSelectRepitch()
@@ -3451,10 +3525,36 @@ void cInstrumentEditor::setDefaultOverdrive()
     IE->showParamsOverdrive();
 }
 
+// Drive mode (G4): Clip, Sin, Fold, Wrap in one list, a turn steps it and stops at the ends. The overdrive stage of a playing voice follows at
+// once (the Overdrive refresh bit re-applies amount and mode). Only a sample instrument has the stage
+static void setDriveMode(uint8_t mode)
+{
+    const int instr = mtProject.values.lastUsedInstrument;
+    if (instr >= instrmods::kInstr || instrmods::drive(instrmods::store(), instr) == mode)
+        return;
+    instrmods::store().drive[instr] = mode;
+    for (uint8_t i = 0; i < 8; i++)
+        instrumentPlayer[i].setRefreshBit(OVERDRIVE_MASK);
+    newFileManager.setInstrumentStructChanged(instr);
+    if (mtInterface.isInstrumentParamsScreenActive() && (IE->mode == mtInstrumentEditorMode::mtInstEditModeParams) && IE->isEffectsWindow)
+        IE->showParamsDrive();
+}
+void cInstrumentEditor::changeParamsDrive(int16_t value)
+{
+    const int cur = instrmods::drive(instrmods::store(), mtProject.values.lastUsedInstrument);
+    setDriveMode((uint8_t)clamp<int>(cur + (value > 0 ? 1 : (value < 0 ? -1 : 0)), 0, instrmods::kDriveMax));
+}
+void cInstrumentEditor::setDefaultDrive()
+{
+    setDriveMode(0);
+}
+
 void cInstrumentEditor::setDefaultRepitch()
 {
     if (IE->editorInstrument->takesRepitch())
         IE->editorInstrument->setRepitchSteps(0);
+    else if (isOscillatorMode(IE->editorInstrument->playMode))
+        IE->editorInstrument->setOscKeep(false); // Osc retrig back to Restart
     newFileManager.setInstrumentStructChanged(mtProject.values.lastUsedInstrument);
     IE->showParamsRepitch();
 }

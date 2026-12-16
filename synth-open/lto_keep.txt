@@ -1,5 +1,5 @@
 # Image symbols that a card module (modit.plg, the console) links against with ld --just-symbols and that nothing in the image needs by name.
-# FW_LTO=1 passes each as -Xlinker --undefined=<symbol>, so the link time optimiser keeps an out-of-line copy with this exact name.
+# LTO passes each as -Xlinker --undefined=<symbol>, so the link time optimiser keeps an out-of-line copy with this exact name.
 # One mangled name per line. A module build that reports an undefined reference to an image function adds the line here.
 _ZN9Sequencer12clearPatternEPNS_10strPatternE
 _ZN9Sequencer24copyCurrentPatternToBuffEPh
@@ -32,3 +32,28 @@ _ZN8capspill9otherOpenEh
 _ZN8capspill9otherSaveEhPN9Sequencer10strPatternE
 _ZN8capspill4saveEhPN9Sequencer10strPatternE
 _ZN8capspill4landEhPKh
+_Z15forceSaveConfigv
+_Z19onPowerButtonChangei
+_ZN4plug10safeReasonEv
+_ZN4plug8safeModeEv
+_ZN8Profiler12freeRamBytesEv
+_ZN8Profiler19resetMeasuringAudioEv
+_ZN8Profiler25getAudioProcessingUsageUsERNS_19AudioProcessorUsageEb
+_ZN8cDisplay14refreshControlEa
+_ZN8cDisplay29processDisplayUpdateImmediateEv
+_ZN9Sequencer11playPatternEv
+_ZN9Sequencer12isRenderModeEv
+_ZN9Sequencer20playSongFromPositionEh
+_ZN9Sequencer8playSongEv
+midiUsbDeferredBlocks
+serial5_tx_dropped
+_Z14EVE_MemWrite32mm
+_ZN12PlatformImpl14saveStartStateEh
+_ZN6SdCard16freeClusterCountEv
+_ZN6SdCard17sectorsPerClusterEv
+attachInterruptVector
+f_stat
+ffUsbAudioGetStats
+restartMCU
+usb_cdc_line_rtsdtr
+usb_tx_packet_count

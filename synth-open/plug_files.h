@@ -26,6 +26,17 @@ namespace plug
 {
 
 constexpr const char* kWavesDir = "/Waves";
+// CE's sample root (stock CE keeps an engine's samples in /System/Synths/Samples/<ENGINE>/ and a patch names one relative to it, "OXIDE/x.wav").
+// Its files are listed after every /Waves file (WaveList.waves), so the index of a /Waves file never depends on it, and a path in both roots
+// is the /Waves file.
+constexpr const char* kCeSamplesDir = "/System/Synths/Samples";
+// The same folder on a card whose system root is /.system (the order of CE and of CardLayout.h: /System if it exists, else /.system). waveBuild
+// resolves it, "" (zero data) is the default above. Plain data, no constructor
+inline char gCeSamplesDir[28];
+inline const char* ceSamplesDir()
+{
+    return gCeSamplesDir[0] ? gCeSamplesDir : kCeSamplesDir;
+}
 constexpr int kWaveFolders = 128;   // subfolders of /Waves that are walked (AKWF-FREE has 65), the rest are skipped
 constexpr int kWaveName = 256;      // a directory entry name as the walker returns it (FatFs FF_MAX_LFN 255 + NUL)
 
@@ -37,17 +48,20 @@ struct WaveList
     char folder[kWaveFolders][PLUG_FILES_PATH];
     char name[kWaveName];                // the walker's scratch
     int n;
+    int waves;                           // entries [0, waves) are /Waves files, [waves, n) kCeSamplesDir files (each part sorted by path)
     int folders;
     bool built;
     uint32_t skipped;                    // files not listed: path too long, over the cap, folders over kWaveFolders
     void clear()
     {
         n = 0;
+        waves = 0;
         folders = 0;
         built = false;
         skipped = 0;
     }
     const char* at(int i) const { return path[order[i]]; }
+    const char* base(int i) const { return i < waves ? kWavesDir : ceSamplesDir(); }
 };
 
 inline bool waveName(const char* s)
@@ -58,10 +72,9 @@ inline bool waveName(const char* s)
     return e[0] == '.' && (e[1] | 0x20) == 'w' && (e[2] | 0x20) == 'a' && (e[3] | 0x20) == 'v';
 }
 
-// Inserts p (shorter than PLUG_FILES_PATH) at its sorted place. A full list drops its largest path when p is smaller, else p.
-inline void waveInsert(WaveList& w, const char* p)
+// The first entry of [lo, hi) whose path is not below p (entries sorted by path)
+inline int waveLower(const WaveList& w, const char* p, int lo, int hi)
 {
-    int lo = 0, hi = w.n;
     while (lo < hi)
     {
         const int mid = (lo + hi) / 2;
@@ -70,6 +83,20 @@ inline void waveInsert(WaveList& w, const char* p)
         else
             hi = mid;
     }
+    return lo;
+}
+inline bool waveIn(const WaveList& w, const char* p, int lo, int hi)
+{
+    lo = waveLower(w, p, lo, hi);
+    return lo < hi && strcmp(w.at(lo), p) == 0;
+}
+
+// Inserts p (shorter than PLUG_FILES_PATH) at its sorted place among the entries from `from` on (0: /Waves, w.waves: the CE root, which skips a
+// path /Waves has). A full list drops its largest path of /Waves when p is smaller, else p. A CE file never takes the place of a /Waves file.
+inline void waveInsert(WaveList& w, const char* p, int from = 0)
+{
+    if (from && waveIn(w, p, 0, from)) return;
+    const int lo = waveLower(w, p, from, w.n);
     if (lo < w.n && strcmp(w.at(lo), p) == 0) return;   // the same path twice (a card that returns an entry again)
     int slot;
     if (w.n < int(PLUG_FILES_MAX))
@@ -77,7 +104,7 @@ inline void waveInsert(WaveList& w, const char* p)
     else
     {
         w.skipped++;
-        if (lo >= w.n) return;               // larger than every kept path
+        if (from || lo >= w.n) return;       // larger than every kept path
         slot = w.order[w.n - 1];             // the largest goes, its slot takes p
         memmove(&w.order[lo + 1], &w.order[lo], size_t(w.n - 1 - lo) * sizeof(w.order[0]));
         w.order[lo] = uint16_t(slot);
@@ -89,13 +116,12 @@ inline void waveInsert(WaveList& w, const char* p)
     memcpy(w.path[slot], p, strlen(p) + 1);
 }
 
-// Walks /Waves (base) and its subfolders. A missing folder is an empty list. Main thread, a few hundred ms for a thousand files.
+// Walks base and its subfolders into w from entry `from` on. A missing folder adds nothing.
 template <class Fs>
-void waveBuild(Fs& fs, WaveList& w, const char* base = kWavesDir)
+void waveWalk(Fs& fs, WaveList& w, const char* base, int from)
 {
-    w.clear();
-    w.built = true;
-    char dir[sizeof(w.folder[0]) + 16];
+    w.folders = 0;
+    char dir[sizeof(w.folder[0]) + 24];
     bool isDir = false, hidden = false;
     if (!fs.dirOpen(base)) return;
     while (fs.dirNext(w.name, isDir, hidden))
@@ -113,7 +139,7 @@ void waveBuild(Fs& fs, WaveList& w, const char* base = kWavesDir)
         else if (waveName(w.name))
         {
             if (len < PLUG_FILES_PATH)
-                waveInsert(w, w.name);
+                waveInsert(w, w.name, from);
             else
                 w.skipped++;
         }
@@ -138,10 +164,25 @@ void waveBuild(Fs& fs, WaveList& w, const char* base = kWavesDir)
             memcpy(p, w.folder[f], fl);
             p[fl] = '/';
             memcpy(p + fl + 1, w.name, len + 1);
-            waveInsert(w, p);
+            waveInsert(w, p, from);
         }
         fs.dirClose();
     }
+}
+
+// The list: /Waves and its subfolders, then CE's sample root the same way (WaveList.waves). Main thread, a few hundred ms for a thousand files.
+template <class Fs>
+void waveBuild(Fs& fs, WaveList& w)
+{
+    w.clear();
+    w.built = true;
+    gCeSamplesDir[0] = '\0';
+    if (!fs.dirOpen("/System") && fs.dirOpen("/.system"))
+        snprintf(gCeSamplesDir, sizeof gCeSamplesDir, "/.system/Synths/Samples");
+    fs.dirClose();
+    waveWalk(fs, w, kWavesDir, 0);
+    w.waves = w.n;
+    waveWalk(fs, w, ceSamplesDir(), w.waves);
 }
 
 // The format of an open .wav: where its samples are and how to read them
@@ -152,6 +193,7 @@ struct WaveFmt
     uint16_t align;    // bytes per frame
     uint16_t bits;
     bool isFloat;
+    uint32_t rate;     // sample rate of the file (Hz)
 };
 
 inline uint32_t le32(const uint8_t* b)
@@ -164,8 +206,10 @@ inline uint16_t le16(const uint8_t* b)
 }
 
 // RIFF WAVE header of the open file: 0 and fmt, or PLUG_FILES_E_*. Chunks before "data" are walked (at most 16), fmt must come first.
+// maxFrames: the longest file accepted (PLUG_FILES_FRAMES for a wave, longer is PLUG_FILES_E_LONG). A cap above PLUG_FILES_FRAMES (a sample
+// slot, PLUG_SAMPLE_FRAMES) cuts a longer file to its first maxFrames frames instead (user 2026-12-09).
 template <class Fs>
-int32_t waveParse(Fs& fs, WaveFmt& f)
+int32_t waveParse(Fs& fs, WaveFmt& f, uint32_t maxFrames = PLUG_FILES_FRAMES)
 {
     uint8_t b[40];
     if (fs.read(b, 12) != 12) return PLUG_FILES_E_FORMAT;
@@ -184,6 +228,7 @@ int32_t waveParse(Fs& fs, WaveFmt& f)
             if (fs.read(b, want) != want) return PLUG_FILES_E_FORMAT;
             uint16_t tag = le16(b);
             channels = le16(b + 2);
+            f.rate = le32(b + 4);
             f.align = le16(b + 12);
             f.bits = le16(b + 14);
             if (tag == 0xFFFE && want == 26) tag = le16(b + 24);   // WAVE_FORMAT_EXTENSIBLE: the sub format GUID starts with the tag
@@ -198,7 +243,8 @@ int32_t waveParse(Fs& fs, WaveFmt& f)
             if (!haveFmt) return PLUG_FILES_E_FORMAT;
             f.data = pos + 8;
             f.frames = size / f.align;
-            if (f.frames < 1 || f.frames > PLUG_FILES_FRAMES) return PLUG_FILES_E_LONG;
+            if (f.frames < 1 || (f.frames > maxFrames && maxFrames <= PLUG_FILES_FRAMES)) return PLUG_FILES_E_LONG;
+            if (f.frames > maxFrames) f.frames = maxFrames;
             return 0;
         }
         if (size > 0x00FFFFFFu) return PLUG_FILES_E_FORMAT;   // no single cycle file has a chunk this large
@@ -228,18 +274,35 @@ inline int16_t waveSample(const uint8_t* q, const WaveFmt& f)
 
 // The frames [first, first + max) of the .wav at the card path `full` as mono int16, the frame count of the whole file or PLUG_FILES_E_*.
 // An open that fails is `openErr` (E_CARD for a file of the list, which is there, E_NONE for a path a plugin made up).
+// maxFrames and rate: waveParse's cap, and where the file's sample rate goes (nullptr: not wanted).
 template <class Fs>
-int32_t waveReadFile(Fs& fs, const char* full, uint32_t first, int16_t* dst, uint32_t max, int32_t openErr)
+int32_t waveReadFile(Fs& fs, const char* full, uint32_t first, int16_t* dst, uint32_t max, int32_t openErr,
+                     uint32_t maxFrames = PLUG_FILES_FRAMES, uint32_t* rate = nullptr)
 {
     if (!fs.open(full)) return openErr;
     WaveFmt f{};
-    int32_t r = waveParse(fs, f);
+    int32_t r = waveParse(fs, f, maxFrames);
     if (r == 0)
     {
         r = int32_t(f.frames);
+        if (rate) *rate = f.rate;
         uint32_t n = first < f.frames ? f.frames - first : 0;
         n = n < max ? n : max;
         if (n && (!dst || !fs.seek(f.data + first * f.align))) r = PLUG_FILES_E_CARD;
+        if (r > 0 && n && f.align == 2 && f.bits == 16 && !f.isFloat)
+        {   // mono 16 bit (every upstream OXIDE file): straight into dst in 4 KB reads, as is on a little endian core
+            for (uint32_t done = 0; done < n;)
+            {
+                const uint32_t k = n - done < 2048u ? n - done : 2048u;
+                if (fs.read(dst + done, int(k * 2u)) != int(k * 2u))
+                {
+                    r = PLUG_FILES_E_CARD;
+                    break;
+                }
+                done += k;
+            }
+            n = 0;
+        }
         uint8_t b[48];   // the main stack, which the audio interrupt shares: small. 48 bytes hold whole frames of every format
         const uint32_t per = sizeof(b) / f.align;
         for (uint32_t done = 0; r > 0 && done < n;)
@@ -258,14 +321,15 @@ int32_t waveReadFile(Fs& fs, const char* full, uint32_t first, int16_t* dst, uin
     return r;
 }
 
-// plug_ext_files.read_wave on an index of the list: frames of the file or PLUG_FILES_E_*
+// plug_ext_files.read_wave on an index of the list (in the root it was listed from): frames of the file or PLUG_FILES_E_*
 template <class Fs>
-int32_t waveRead(Fs& fs, const WaveList& w, uint32_t index, uint32_t first, int16_t* dst, uint32_t max, const char* base = kWavesDir)
+int32_t waveRead(Fs& fs, const WaveList& w, uint32_t index, uint32_t first, int16_t* dst, uint32_t max, uint32_t maxFrames = PLUG_FILES_FRAMES,
+                 uint32_t* rate = nullptr)
 {
     if (!w.built || index >= uint32_t(w.n)) return PLUG_FILES_E_NONE;
-    char p[PLUG_FILES_PATH + 16];
-    snprintf(p, sizeof(p), "%s/%s", base, w.at(int(index)));
-    return waveReadFile(fs, p, first, dst, max, PLUG_FILES_E_CARD);
+    char p[PLUG_FILES_PATH + 24];
+    snprintf(p, sizeof(p), "%s/%s", w.base(int(index)), w.at(int(index)));
+    return waveReadFile(fs, p, first, dst, max, PLUG_FILES_E_CARD, maxFrames, rate);
 }
 
 // A path that names a file in a subfolder ("AKWF_bw_sin/AKWF_sin_0001.wav") also reaches the same file name directly in /Waves, the flat folder
@@ -278,42 +342,59 @@ inline const char* waveFlatName(const char* rel)
 }
 
 // plug_ext_files.read_path: the same on the file `rel` (wavePathOk, relative to /Waves). PLUG_FILES_E_NONE for a path that is not valid or
-// not on the card, the list is not involved. A file that is not at its path is looked for by its base name directly in /Waves (waveFlatName).
+// not on the card, the list is not involved. Lookups in order: the exact path in /Waves, the exact path in CE's sample root (a /Waves lookup
+// only), then the base name directly in /Waves (waveFlatName). The exact CE path comes before the base name guess, so a stored CE pick
+// ("OXIDE/Tape_C3.wav") plays the CE file even when /Waves holds a file of the same base name (finding 5), as the list does.
 template <class Fs>
-int32_t waveReadPath(Fs& fs, const char* rel, uint32_t first, int16_t* dst, uint32_t max, const char* base = kWavesDir)
+int32_t waveReadPath(Fs& fs, const char* rel, uint32_t first, int16_t* dst, uint32_t max, const char* base = kWavesDir,
+                     uint32_t maxFrames = PLUG_FILES_FRAMES, uint32_t* rate = nullptr)
 {
     if (!plug::wavePathOk(rel)) return PLUG_FILES_E_NONE;
-    char p[PLUG_FILES_PATH + 16];
+    char p[PLUG_FILES_PATH + 24];
     snprintf(p, sizeof(p), "%s/%s", base, rel);
-    const int32_t r = waveReadFile(fs, p, first, dst, max, PLUG_FILES_E_NONE);
+    int32_t r = waveReadFile(fs, p, first, dst, max, PLUG_FILES_E_NONE, maxFrames, rate);
     if (r != PLUG_FILES_E_NONE) return r;
+    if (strcmp(base, kWavesDir) == 0)
+    {
+        snprintf(p, sizeof(p), "%s/%s", ceSamplesDir(), rel);   // a CE patch's path, relative to CE's sample root
+        r = waveReadFile(fs, p, first, dst, max, PLUG_FILES_E_NONE, maxFrames, rate);
+        if (r != PLUG_FILES_E_NONE) return r;
+    }
     const char* flat = waveFlatName(rel);
     if (!flat) return r;
     snprintf(p, sizeof(p), "%s/%s", base, flat);
-    return waveReadFile(fs, p, first, dst, max, PLUG_FILES_E_NONE);
+    return waveReadFile(fs, p, first, dst, max, PLUG_FILES_E_NONE, maxFrames, rate);
 }
 
-// True when the list holds the file `rel` (exact path) or, for a path with a folder, a file of that base name directly in /Waves, the same two
-// lookups waveReadPath makes. A full list (PLUG_FILES_MAX entries) may not hold every file, so it answers true: the label never calls a file missing
+// PLUG_EXT_SAMPLE: the MIDI note a sample file plays at its own rate, CE's rule (SampleStoreImpl extractNoteFromFilename): the text
+// between the last '_' and the last '.', letters and '#' (1 to 3) then an octave number, C4 = 60 ("Pad_C3.wav" 48, "Bass_F#1.wav" 30).
+// 60 when the name has none.
+inline uint32_t sampleBaseNote(const char* path)
+{   // "<name>_<A..G>[#|b][-]<0..9>.wav", the note after the last '_' right before the extension, else 60 (an octave past 9 is past 127)
+    const char* q = strrchr(path, '_');
+    if (!q) return 60;
+    static const int8_t kSemi[7] = {9, 11, 0, 2, 4, 5, 7};   // A B C D E F G
+    const unsigned l = unsigned((*++q | 0x20) - 'a');
+    if (l > 6u) return 60;
+    int note = kSemi[l];
+    if (*++q == '#') note++, q++;
+    else if (*q == 'b') note--, q++;
+    const bool neg = *q == '-';
+    q += neg;
+    const unsigned oct = unsigned(*q - '0');
+    if (oct > 9u || q + 1 != strrchr(path, '.')) return 60;
+    const int midi = ((neg ? -int(oct) : int(oct)) + 1) * 12 + note;
+    return midi >= 0 && midi <= 127 ? uint32_t(midi) : 60u;
+}
+
+// True when the list holds the file `rel` (exact path, in either root) or, for a path with a folder, a file of that base name directly in
+// /Waves, the lookups waveReadPath makes. A full list (PLUG_FILES_MAX entries) may not hold every file, so it answers true: the label never calls a file missing
 // that might be there.
 inline bool waveListHas(const WaveList& w, const char* rel)
 {
     if (w.n >= int(PLUG_FILES_MAX)) return true;
     const char* flat = waveFlatName(rel);
-    for (int pass = 0; pass < 2; pass++)
-    {
-        const char* key = pass == 0 ? rel : flat;
-        if (!key) break;
-        int lo = 0, hi = w.n - 1;
-        while (lo <= hi)
-        {
-            const int mid = (lo + hi) / 2;
-            const int c = strcmp(w.at(mid), key);
-            if (c == 0) return true;
-            if (c < 0) lo = mid + 1; else hi = mid - 1;
-        }
-    }
-    return false;
+    return waveIn(w, rel, 0, w.waves) || waveIn(w, rel, w.waves, w.n) || (flat && waveIn(w, flat, 0, w.waves));
 }
 
 // plug_ext_files.next_path: the path that follows `cur` in the order of the list (strcmp of the relative paths) among ALL the wave files of /Waves
@@ -399,4 +480,23 @@ int32_t waveNext(Fs& fs, char* name, const char* cur, char* out, uint32_t cap, c
     return int32_t(strlen(best));
 }
 
+}   // namespace plug
+
+void plugUiSynthNote(const char* text);   // plug_ui.cpp: a popup on the synth pages, main loop
+
+namespace plug
+{
+// PLUG_EXT_SAMPLE: the user hears about a pick that does not play (missing, not a WAV, card error). A longer file plays its first
+// PLUG_SAMPLE_FRAMES (waveParse), so there is no too long case. Main thread, once per pick
+inline void sampleTell(int32_t r, const char* path)
+{
+    static char text[48];
+    const char* base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    // NONE, FORMAT, CARD around the file's name
+    const char* pre = r == PLUG_FILES_E_CARD ? "Card error reading " : "";
+    const char* post = r == PLUG_FILES_E_NONE ? " not on the card" : r == PLUG_FILES_E_FORMAT ? ": not a WAV it reads" : "";
+    snprintf(text, sizeof(text), "%s%.24s%s", pre, base, post);
+    plugUiSynthNote(text);
+}
 }   // namespace plug

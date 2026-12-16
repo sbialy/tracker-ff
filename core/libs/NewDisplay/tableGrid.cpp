@@ -1,5 +1,6 @@
 #if defined(FEATURE_PLUG_HOST)   // ff_config.h FEATURE_TABLES (Table lite), spelled out: this file includes no FF header first
 // The Table page grid (tableGridControl.h). Every word of the display list is written here, glyphs as in partsTable.cpp.
+#include "DisplayList.h"
 #include "FT812.h"
 #include "display.h"
 #include "displayControls.h"
@@ -10,8 +11,8 @@ namespace
 // layout (800 x 480, content y 29-423): the header line, then 16 rows of 22 px
 constexpr int kHeadY = 34, kRowY = 76, kRowPitch = 21, kRowH = 19;
 constexpr int kNumX = 70;                                    // right edge of the row numbers
-constexpr int kColX[4] = { 90, 200, 310, 520 };              // left edges of N, V, FX, value
-constexpr int kColW[4] = { 100, 100, 200, 100 };
+constexpr int kColX[8] = { 90, 160, 240, 345, 400, 505, 560, 665 };   // left edges of N, V, FX 1 name, value, FX 2, value, FX 3, value
+constexpr int kColW[8] = { 70, 80, 105, 55, 105, 55, 105, 95 };
 constexpr int kHeadX[4] = { 90, 250, 410, 570 };
 constexpr int kHeadW = 150;
 constexpr int kFontText = 2, kFontSmall = 4;   // Regular 14, Regular 12
@@ -36,7 +37,7 @@ Pal pal()
     const uint32_t bg = t.inactiveListColors[3] & 0xFFFFFF, text = t.inactiveListColors[1] & 0xFFFFFF;
     return { bg, fade(bg, text), text, t.activeListColors[1], t.inactiveListColors[0], t.activeLabelsColors[2] };
 }
-const char* const kColName[4] = { "N", "V", "FX", "Value" };
+const char* const kColName[8] = { "N", "V mult", "FX1", "Val", "FX2", "Val", "FX3", "Val" };
 }   // namespace
 
 cTableGrid::cTableGrid(strControlProperties* properties)
@@ -63,10 +64,11 @@ cTableGrid::cTableGrid(strControlProperties* properties)
     text = properties->text;
 }
 
+// The words are display-list words. cDisplay::buildControl captures every control into an MCU display list (DisplayList.h), so they go
+// to the open capture: written to the chip's command FIFO they would miss the control's list and the grid would stay blank.
 void cTableGrid::w(uint32_t word)
 {
-    display.getDisplayDriver()->WriteData32(word);
-    display.getDisplayDriver()->IncCMDOffset(4);
+    displayList::put(word);
 }
 
 void cTableGrid::rect(int x0, int y0, int x1, int y1)
@@ -111,6 +113,15 @@ void cTableGrid::glyphs(int x, int y, int font, const char* s, int align)
 void cTableGrid::update()
 {
     lastCell = lastHandle = -1;
+    if (style & kTrackGridStyle)
+    {
+        if (t != nullptr)
+        {
+            if (t->menu) eqMenu();
+            else tracks(0, 8, true);
+        }
+        return;
+    }
     if (d == nullptr) return;
     // as string2Bitmaps (displayControls.cpp): own graphics context, alpha and blend set here, not inherited from an earlier control
     w(SAVE_CONTEXT());
@@ -122,13 +133,13 @@ void cTableGrid::update()
     w(BEGIN(RECTS));
     w((4UL << 24) | pc.bg);
     rect(posX, posY, posX + width, posY + height);
-    const int curRow = d->row & 15, curCol = d->col & 3;
+    const int curRow = d->row & 15, curCol = d->col & 7;
     if (d->bound)
     {
         if (d->place >= 4 && d->selB > d->selA)
         {
             w((4UL << 24) | pc.sel);
-            rect(kColX[0] - 6, kRowY + d->selA * kRowPitch - 1, kColX[3] + kColW[3], kRowY + d->selB * kRowPitch + kRowH);
+            rect(kColX[0] - 6, kRowY + d->selA * kRowPitch - 1, kColX[7] + kColW[7], kRowY + d->selB * kRowPitch + kRowH);
         }
         if (d->playing >= 0 && d->playing < 16)
         {
@@ -156,7 +167,7 @@ void cTableGrid::update()
     if (d->bound && d->rows < 16)
     {   // the end of the rows played (Len)
         w((4UL << 24) | pc.red);
-        rect(kNumX - 20, kRowY + d->rows * kRowPitch - 2, kColX[3] + kColW[3], kRowY + d->rows * kRowPitch - 1);
+        rect(kNumX - 20, kRowY + d->rows * kRowPitch - 2, kColX[7] + kColW[7], kRowY + d->rows * kRowPitch - 1);
     }
     w(END());
 
@@ -179,6 +190,8 @@ void cTableGrid::update()
         w(RESTORE_CONTEXT());
         return;
     }
+    w((4UL << 24) | pc.dim);
+    glyphs(kHeadX[3] + 145, kHeadY, kFontText, d->rowTime, 0);
     char b[4];
     for (int r = 0; r < 16; r++)
     {
@@ -189,17 +202,159 @@ void cTableGrid::update()
         b[2] = 0;
         w((4UL << 24) | (r == curRow && d->place >= 4 ? pc.white : pc.dim));
         glyphs(kNumX - textWidth(kFontText, b), y, kFontText, b, 0);
-        for (int c = 0; c < 4; c++)
+        for (int c = 0; c < 8; c++)
         {
             const char* s = d->cell[r][c];
-            if (c == 2) s = d->fx[r];
             const bool cur = d->place >= 4 && r == curRow && c == curCol;
             w((4UL << 24) | (cur ? pc.bg : (!on ? pc.dim : (s[0] ? pc.text : pc.dim))));
-            glyphs(kColX[c], y, kFontText, s[0] ? s : (c == 2 ? "- - -" : "- -"), 0);
+            glyphs(kColX[c], y, kFontText, s[0] ? s : c == 0 ? "0" : c == 1 ? "100%" : (c >= 2 && !(c & 1)) ? "- - -" : "- -", 0);
         }
     }
     w((4UL << 24) | pc.dim);
-    for (int c = 0; c < 4; c++) glyphs(kColX[c], kRowY - 16, kFontSmall, kColName[c], 0);
+    for (int c = 0; c < 8; c++) glyphs(kColX[c], kRowY - 16, kFontSmall, kColName[c], 0);
+    w(END());
+    w(RESTORE_CONTEXT());
+}
+
+// The Track Settings overview. Rows 76 + r x 21 as the Table page, a label column and 8 setting columns. Stage 1 draws the shapes and the
+// first 8 rows, stage 2 the last 8 rows (each stage is one coprocessor list, as the FX picker below)
+namespace
+{
+constexpr int kTNameX = 44, kTNumX = 36;
+constexpr int kTColX[8] = { 150, 245, 322, 410, 510, 626, 696, 746 };
+constexpr int kTColW[8] = { 90, 70, 80, 95, 110, 66, 46, 50 };
+}   // namespace
+
+void cTableGrid::tracks(int from, int to, bool shapes)
+{
+    w(SAVE_CONTEXT());
+    w(COLOR_A(255));
+    w(BLEND_FUNC(SRC_ALPHA, ONE_MINUS_SRC_ALPHA));
+    const Pal pc = pal();
+    const int curRow = t->row & 15;
+    const bool edit = t->col < 8;
+    if (shapes)
+    {
+        w(LINE_WIDTH(16));
+        w(BEGIN(RECTS));
+        w((4UL << 24) | pc.bg);
+        rect(posX, posY, posX + width, posY + height);
+        w((4UL << 24) | pc.sel);
+        rect(kTNumX - 20, kRowY + curRow * kRowPitch - 1, kTColX[7] + kTColW[7], kRowY + curRow * kRowPitch + kRowH);
+        if (edit)
+        {
+            w((4UL << 24) | pc.white);
+            rect(kTColX[t->col] - 6, kRowY + curRow * kRowPitch - 1, kTColX[t->col] + kTColW[t->col] - 12, kRowY + curRow * kRowPitch + kRowH);
+        }
+        w((4UL << 24) | pc.dim);
+        rect(posX + 10, kHeadY + 42, posX + width - 10, kHeadY + 43);
+        for (int r = 0; r < 16; r++)
+        {   // the Vol level bar (20 px) and the Amount bar (centre tick, +- 6 px)
+            const int y = kRowY + r * kRowPitch + 6;
+            if (t->vol[r] <= 100)
+            {
+                w((4UL << 24) | pc.dim);
+                rect(kTColX[0] + 52, y, kTColX[0] + 72, y + 8);
+                w((4UL << 24) | (t->tint[r][0] == kTgRed ? pc.dim : pc.text));
+                rect(kTColX[0] + 52, y, kTColX[0] + 52 + t->vol[r] / 5, y + 8);
+            }
+            if (t->amt[r] != 127)
+            {
+                const int cx = kTColX[3] + 68;
+                w((4UL << 24) | pc.dim);
+                rect(cx - 7, y, cx + 7, y + 8);
+                w((4UL << 24) | pc.text);
+                const int a = t->amt[r] * 6 / 50;
+                rect(a < 0 ? cx + a : cx, y, a < 0 ? cx : cx + a, y + 8);
+                rect(cx - 1, y - 2, cx, y + 10);
+            }
+        }
+        w(END());
+    }
+    w(BEGIN(BITMAPS));
+    if (shapes)
+    {
+        w((4UL << 24) | pc.text);
+        glyphs(kTNameX - 28, kHeadY, kFontText, t->ctx, 0);
+        w((4UL << 24) | pc.dim);
+        for (int c = 0; c < 8; c++) glyphs(kTColX[c], kRowY - 16, kFontSmall, t->head[c], 0);
+        glyphs(kTNumX - 28, kRowY - 16, kFontSmall, "Track", 0);
+    }
+    char b[4];
+    for (int r = from; r < to; r++)
+    {
+        const int y = kRowY + r * kRowPitch + 2;
+        b[0] = char('0' + (r + 1) / 10);
+        b[1] = char('0' + (r + 1) % 10);
+        b[2] = 0;
+        w((4UL << 24) | pc.dim);
+        glyphs(kTNumX - textWidth(kFontText, b), y, kFontText, b, 0);
+        w((4UL << 24) | (r == curRow ? pc.white : pc.text));
+        glyphs(kTNameX, y, kFontText, t->name[r], 0);
+        for (int c = 0; c < 8; c++)
+        {
+            const char* s = t->cell[r][c];
+            const bool cur = edit && r == curRow && c == t->col;
+            uint32_t col = t->tint[r][c] == kTgGreen ? kGreen : (t->tint[r][c] == kTgRed ? pc.red : (t->tint[r][c] == kTgDim || !s[0] ? pc.dim : pc.text));
+            w((4UL << 24) | (cur ? pc.bg : col));
+            glyphs(kTColX[c], y, kFontText, s[0] ? s : "- -", 0);
+        }
+    }
+    w(END());
+    w(RESTORE_CONTEXT());
+}
+
+// The Track EQ menu, the look of the Track Settings grid: the header strip, the column heads in the small font, a row stripe, a white frame on the cell
+// under the cursor, the three bands as rows of 30 px (the bands are few, the cells get room: "High shelf" and "3.15 kHz" fit with a gap). One type size
+// (kFontText), the heads as on the overview. The columns are the F-keys F1..F5 (Bank, Type, Freq, Gain, Q), row = the band, col = the parameter (8 none).
+// Everything in one coprocessor list (about 160 words)
+namespace
+{
+constexpr int kEqRowPitch = 30, kEqRowH = 26;
+constexpr int kEqColX[5] = { 150, 270, 420, 560, 680 };
+constexpr int kEqColW[5] = { 120, 150, 140, 120, 90 };
+}   // namespace
+
+void cTableGrid::eqMenu()
+{
+    w(SAVE_CONTEXT());
+    w(COLOR_A(255));
+    w(BLEND_FUNC(SRC_ALPHA, ONE_MINUS_SRC_ALPHA));
+    const Pal pc = pal();
+    const int curRow = t->row < 3 ? t->row : 0;
+    const bool edit = t->col < 5;
+    w(LINE_WIDTH(16));
+    w(BEGIN(RECTS));
+    w((4UL << 24) | pc.bg);
+    rect(posX, posY, posX + width, posY + height);
+    w((4UL << 24) | pc.sel);
+    rect(kTNumX - 20, kRowY + curRow * kEqRowPitch - 2, kEqColX[4] + kEqColW[4], kRowY + curRow * kEqRowPitch + kEqRowH);
+    if (edit)
+    {
+        w((4UL << 24) | pc.white);
+        rect(kEqColX[t->col] - 6, kRowY + curRow * kEqRowPitch - 2, kEqColX[t->col] + kEqColW[t->col] - 12, kRowY + curRow * kEqRowPitch + kEqRowH);
+    }
+    w((4UL << 24) | pc.dim);
+    rect(posX + 10, kHeadY + 42, posX + width - 10, kHeadY + 43);
+    w(END());
+    w(BEGIN(BITMAPS));
+    w((4UL << 24) | pc.text);
+    glyphs(kTNameX - 28, kHeadY, kFontText, t->ctx, 0);
+    w((4UL << 24) | pc.dim);
+    for (int c = 0; c < 5; c++) glyphs(kEqColX[c], kRowY - 16, kFontSmall, t->head[c], 0);
+    glyphs(kTNumX - 28, kRowY - 16, kFontSmall, "Band", 0);
+    for (int r = 0; r < 3; r++)
+    {
+        const int y = kRowY + r * kEqRowPitch + 3;
+        w((4UL << 24) | (r == curRow ? pc.white : pc.text));
+        glyphs(kTNameX, y, kFontText, t->name[r], 0);
+        for (int c = 0; c < 5; c++)
+        {
+            const bool cur = edit && r == curRow && c == t->col;
+            w((4UL << 24) | (cur ? pc.bg : (t->tint[r][c] == kTgDim && r != curRow ? pc.dim : pc.text)));   // an off band reads dim unless it is the row being edited
+            glyphs(kEqColX[c], y, kFontText, t->cell[r][c], 0);
+        }
+    }
     w(END());
     w(RESTORE_CONTEXT());
 }
@@ -210,6 +365,11 @@ void cTableGrid::update()
 void cTableGrid::update2()
 {
     lastCell = lastHandle = -1;
+    if (style & kTrackGridStyle)
+    {   // the second coprocessor list: the glyphs of the last 8 rows (one list holds 1,023 words)
+        if (t != nullptr && !t->menu) tracks(8, 16, false);
+        return;
+    }
     if (d != nullptr && d->bound && d->pickN) pick();
 }
 
@@ -220,7 +380,8 @@ void cTableGrid::pick()
     w(COLOR_A(255));
     w(BLEND_FUNC(SRC_ALPHA, ONE_MINUS_SRC_ALPHA));
     const Pal pc = pal();
-    constexpr int kX0 = 40, kX1 = 760, kY0 = 58, kPitchX = 178, kPitchY = 22, kListY = kY0 + 30;
+    constexpr int kX0 = 16, kX1 = 784, kY0 = 58, kPitchX = 152, kPitchY = 22, kListY = kY0 + 30;   // 5 columns of 152 px (4 of 178 before), the panel 16 px from the edges: "CC A / MACRO 1" ends 18 px before the next column
+    static_assert(kPitchX * kTablePickCols <= kX1 - kX0, "the picker columns fit the panel");
     const int yEnd = kListY + kTablePickRows * kPitchY;
     w(BEGIN(RECTS));
     w((4UL << 24) | pc.dim);

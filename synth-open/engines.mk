@@ -16,8 +16,6 @@
 
 SYNTH_ENGINES_ALL     := ACD FAT VAP WTFM PERC
 SYNTH_ENGINES_DEFAULT := ACD FAT VAP WTFM
-# STOCK is what the firmware image carries (SYNTH_ENGINES=stock).
-SYNTH_ENGINES_STOCK   := ACD FAT VAP WTFM PERC
 # The plugin engines of the module repositories: a name here stops the build with a pointer to engines/README.md
 SYNTH_ENGINES_EXT     := CHIP JU6 FM4 DTYPE CSTYPE ATYPE TTYPE 8TYPE HANDTYPE BTYPE ARCTYPE PHZ PLK
 
@@ -32,7 +30,7 @@ SYNTH_ENGINE_SRCS_PERC := engine_perc.cpp ot/audio/engines/perc.cpp
 SYNTH_ENGINE_CORE_SRCS_CHIP := synth/engines/ChiptuneSynthVoice.cpp
 # Name parts of data sections that belong to an engine without being in its objects (the PERC list icons, only built in
 # with PERC, see displayStructs.h). Only used to attribute flash in make synth-engines. PERC is the odd one: its
-# icons are always built in without TRIM (the plain SYNTH_OPEN image keeps them), TRIM=1 builds them in only with PERC or T-Type (T-Type wears them)
+# icons are always built in in the stock image, a SYNTH_OPEN image builds them in only with PERC or T-Type (T-Type wears them)
 SYNTH_ENGINE_SECTIONS_PERC := perc_mini_nomark perc_med_
 
 SYNTH_ENGINES ?= $(SYNTH_ENGINES_DEFAULT)
@@ -41,8 +39,6 @@ SYNTH_ENGINES ?= $(SYNTH_ENGINES_DEFAULT)
 _se_empty :=
 _se_space := $(_se_empty) $(_se_empty)
 _se_req := $(strip $(shell printf '%s' '$(SYNTH_ENGINES)' | tr 'a-z,' 'A-Z '))
-# SYNTH_ENGINES=stock (alone or among names) stands for the six stock engines
-_se_req := $(strip $(foreach w,$(_se_req),$(if $(filter STOCK,$(w)),$(SYNTH_ENGINES_STOCK),$(w))))
 _se_ext := $(filter $(SYNTH_ENGINES_EXT),$(_se_req))
 ifneq ($(_se_ext),)
 $(error SYNTH_ENGINES has the plugin engine(s) $(_se_ext): they are runtime .plg plugins built in their module repository (tracker-engines-os, tracker-engines), see engines/README.md. Built-in names: $(SYNTH_ENGINES_ALL))

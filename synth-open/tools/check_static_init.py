@@ -21,6 +21,7 @@ IMX (Tracker+ and Mini, --imx): the same rule for the SEMC SDRAM 0x80000000-0x83
 (s_bank built by _GLOBAL__sub_I__ZN5SynthC2Ev).
 Usage: check_static_init.py [--toolchain <prefix>] [--imx] <image.axf>
 """
+import bisect
 import re
 import subprocess
 import sys
@@ -45,6 +46,12 @@ CALL_OPS = re.compile(rf"^(?:bl|blx)(?:{COND[3:-2]})?(?:\.[wn])?$")
 BRANCH_OPS = re.compile(rf"^b{COND}(?:\.[wn])?$")
 NODEST = re.compile(r"^(?:str|stm|push|vst|vpush|cmp|cmn|tst|teq|it|pld|pli|dmb|dsb|isb|nop|bkpt|svc|cps|msr|vcmp|vmsr)")
 PROPAGATE = re.compile(r"^(?:mov|movs|mov\.w|add|adds|add\.w|addw|sub|subs|sub\.w|subw)" + COND + r"(?:\.[wn])?$")
+
+
+# A member function or constructor whose mangled name ends in "Ev" takes no argument besides this (r0): a leftover SDRAM address in
+# r1-r3 cannot be read by it, even when it calls through a vtable (elapsedMillis::elapsedMillis() calls Platform::millis(), the
+# checker would count that blx as reading r1 and r2). Clones (.isra, .constprop, .part) keep the name with a suffix.
+NO_ARGS = re.compile(r"^_ZN[0-9A-Za-z_]*Ev(?:\.(?:isra|constprop|part|cold|lto_priv)\.\d+)*$")
 
 
 def run(tool, *args):
@@ -93,13 +100,16 @@ def rw(op, rest):
     return regs[1:], regs[:1]
 
 
-def entry_live(lines):
+def entry_live(lines, follow=None, start=0):
     """The argument registers a function may read before it writes them. Walks every path through the function's own
-    branches. A call, a table branch or a branch out of the function makes every argument register not yet written
-    count as read, a return ends the path, and writes under an IT block do not count (conservative)."""
+    branches. A call or a table branch makes every argument register not yet written count as read, a return ends the
+    path, and writes under an IT block do not count (conservative). A branch out of the function is a tail jump: with
+    follow (address -> the registers the target reads, or None when it cannot be resolved) the walk continues in the
+    target (LTO leaves one-instruction clones that only jump on, e.g. elapsedMillis::elapsedMillis()), without
+    follow or when the target is unknown it counts as reading every argument register not yet written."""
     index = {int(a, 16): i for i, (a, _o, _r) in enumerate(lines)}
     live = set()
-    todo, seen = [(0, frozenset())], set()
+    todo, seen = [(start, frozenset())], set()
     while todo and not ARGS <= live:
         i, written = todo.pop()
         it_left = 0
@@ -129,7 +139,11 @@ def entry_live(lines):
                 t = re.search(r"([0-9a-f]+) <", text)
                 tgt = index.get(int(t.group(1), 16)) if t else None
                 if tgt is None:
-                    live |= ARGS - written
+                    out = follow(int(t.group(1), 16)) if (follow and t) else None
+                    live |= (ARGS if out is None else out) - written
+                    if cond or BRANCH_OPS.match(op).group(0).split(".")[0] != "b":
+                        i += 1
+                        continue
                     break
                 conditional = op.startswith(("cbz", "cbnz")) or cond or BRANCH_OPS.match(op).group(0).split(".")[0] not in ("b",)
                 if conditional:
@@ -279,12 +293,31 @@ def main(argv):
     starts = set(funcs)
     live_cache = {}
 
+    order = sorted(funcs)
+    in_progress = set()
+
+    def live_at(a):
+        """Registers read by the code that starts at address a, the start of a function or inside one. None: unknown."""
+        k = bisect.bisect_right(order, a) - 1
+        if k < 0:
+            return None
+        lines = funcs[order[k]][1]
+        if order[k] == a and NO_ARGS.match(funcs[a][0]):
+            return {"r0"}
+        i = next((n for n, (ad, _o, _r) in enumerate(lines) if int(ad, 16) == a), None)
+        if i is None or a in in_progress:
+            return None
+        if a not in live_cache:
+            in_progress.add(a)
+            live_cache[a] = entry_live(lines, live_at, i)
+            in_progress.discard(a)
+        return live_cache[a]
+
     def live_of(a):
         if a not in funcs:
             return ARGS
-        if a not in live_cache:
-            live_cache[a] = entry_live(funcs[a][1])
-        return live_cache[a]
+        out = live_at(a)
+        return ARGS if out is None else out
 
     bad, seen = 0, set()
     stack = [(r, (r,)) for r in roots if r in funcs]

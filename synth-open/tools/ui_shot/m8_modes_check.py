@@ -9,6 +9,8 @@
   levelrel WAV T0 T1 REF MIN MAX  the RMS of the window T0..T1 seconds after the onset as a fraction of the RMS of the middle half of the sound in REF.wav, inside MIN..MAX
   maxstep WAV T0 T1 MAX         the largest jump between two neighbouring samples of the signal after a 5 sample median (one sample spikes of the
                                 seam interpolation of the loop modes drop out, a step does not) in the window T0..T1 seconds after the onset is at most MAX
+  slope WAV T0 T1 MIN MAX       the fraction of rising steps (jumps of a ramp wrap left out) is inside MIN..MAX: a rising ramp read forward is 1, backward 0, out and back 0.5
+  phasecont WAV HZ MIN MAX      the cycle phase across the retriggers of a row of notes: the prediction error of the sound after every splice from the sound before it
   rawstep WAV T0 T1 MAX         the largest jump between two neighbouring samples of the raw signal (no median: a one sample spike counts) in the window T0..T1
                                 seconds after the onset is at most MAX
   levelspread WAV T0 T1 MIN     the RMS of 50 ms bins over the window T0..T1 seconds after the onset: (largest - smallest) / largest is at least MIN
@@ -20,7 +22,12 @@ import array, math, os, sys, wave
 
 
 def left(path):
+    # an empty path or a WAV without frames is the ui_shot run that was killed or never rendered (a loaded box): name it, not max() of an empty sequence
+    if not path or not os.path.isfile(path):
+        sys.exit('FAIL: m8_modes_check.py: the WAV %r does not exist (the ui_shot run did not write it)' % path)
     w = wave.open(path)
+    if w.getnframes() == 0:
+        sys.exit('FAIL: m8_modes_check.py: the WAV %s has no frames (the ui_shot run did not render audio)' % path)
     a = array.array('h')
     a.frombytes(w.readframes(w.getnframes()))
     ch = w.getnchannels()
@@ -120,6 +127,65 @@ def main(argv):
         st = max(abs(med[i + 1] - med[i]) for i in range(len(med) - 1))
         print('maxstep: %.2f..%.2f s after the onset largest jump %d after the median (want <= %d)' % (t0, t1, st, mx))
         return 0 if st <= mx else 1
+    if cmd == 'slope':
+        # slope WAV T0 T1 MIN MAX: the fraction of the rising steps among the steps that are not jumps (|step| under 5000: the wrap of a ramp cycle is one jump)
+        x, sr = left(argv[2]); t0, t1, lo, hi = (float(v) for v in argv[3:7])
+        a, b, pk = span(x)
+        if a is None:
+            print('slope: silent'); return 1
+        seg = x[a + int(t0 * sr):a + int(t1 * sr)]
+        st = [seg[i + 1] - seg[i] for i in range(len(seg) - 1)]
+        st = [d for d in st if d != 0 and abs(d) < 5000]
+        if not st:
+            print('slope: no steps'); return 1
+        up = sum(1 for d in st if d > 0) / len(st)
+        print('slope: %.2f..%.2f s after the onset %.3f of the steps rise (want %.2f..%.2f)' % (t0, t1, up, lo, hi))
+        return 0 if lo <= up <= hi else 1
+    if cmd == 'phasecont':
+        # phasecont WAV HZ MIN MAX: every retrigger of the notes in WAV (a gap of at least 8 silent samples, the note before is muted at its step and its
+        # playhead runs on) is a splice: the 60 samples after the gap are predicted from the sound before it moved by whole periods of HZ (the period is
+        # searched around it: the render clock is 44,117.6 Hz). The relative error of the prediction (0 = the cycle goes on, 1 and over = another phase)
+        # of every splice must be inside MIN..MAX, and there must be at least 6 splices. A note that keeps its cycle phase (Osc retrig Keep) is near 0
+        x, sr = left(argv[2]); hz, lo, hi = (float(v) for v in argv[3:6])
+        a, b, pk = span(x)
+        if a is None:
+            print('phasecont: silent'); return 1
+        x = x[a:]
+        N = len(x) - 200
+        p0 = sr / hz
+        best = None
+        for k in range(-40, 41):
+            P = p0 * (1 + k / 2000.0)
+            e = 0.0
+            for t in range(1000, min(5000, N)):
+                u = t - P; i = int(u); f = u - i
+                e += (x[t] - (x[i] * (1 - f) + x[i + 1] * f)) ** 2
+            if best is None or e < best[0]:
+                best = (e, P)
+        P = best[1]
+        gaps = []
+        t = 2000
+        while t < N - 100:
+            if all(v == 0 for v in x[t:t + 8]):
+                e = t
+                while e < N and x[e] == 0:
+                    e += 1
+                if e < N - 100:
+                    gaps.append((t, e))
+                t = e + 500
+            else:
+                t += 1
+        errs = []
+        for g0, g1 in gaps:
+            n = math.ceil((g1 + 60 - (g0 - 200)) / P)
+            err = 0.0; sg = 0.0
+            for t in range(g1 + 2, g1 + 62):
+                u = t - n * P; i = int(u); f = u - i
+                err += (x[t] - (x[i] * (1 - f) + x[i + 1] * f)) ** 2; sg += x[t] ** 2
+            errs.append(err / max(sg, 1.0))
+        ok = len(errs) >= 6 and all(lo <= e <= hi for e in errs)
+        print('phasecont: %d splices, period %.2f samples, prediction error %s (want every one in %.2f..%.2f)' % (len(errs), P, ' '.join('%.2f' % e for e in errs), lo, hi))
+        return 0 if ok else 1
     if cmd == 'rawstep':
         x, sr = left(argv[2]); t0, t1, mx = (float(v) for v in argv[3:6])
         a, b, pk = span(x)
@@ -183,6 +249,12 @@ def main(argv):
             ok = ok and sw and st
         print('centroid: ' + ', '.join('note %d early %.2f late %.2f' % (k + 1, e, l) for k, (e, l) in enumerate(rows)) + ' (want late >= 1.5 x early, early within 20 % of note 1)')
         return 0 if ok else 1
+    if cmd == 'finite':
+        # finite WAV [MAXPEAK]: the render has frames (left() exits when the ui_shot run wrote none) and no sample runs away: the largest is at most MAXPEAK (default 30000)
+        x, _ = left(argv[2]); mx = float(argv[3]) if len(argv) > 3 else 30000.0
+        pk = max(abs(v) for v in x)
+        print('finite: %d frames, peak %d (want <= %d)' % (len(x), pk, mx))
+        return 0 if pk <= mx else 1
     if cmd == 'dur':
         x, sr = left(argv[2]); want = float(argv[3]); tol = float(argv[4])
         a, b, pk = span(x)

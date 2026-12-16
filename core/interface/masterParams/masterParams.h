@@ -70,6 +70,15 @@ class cMasterParams : public ModuleBase
     void showLimiterThreshold();
     void showLimiterGainReduce();
     void showLimiterSidechain();
+    // DJ filter and ModFX: a third page of the limiter screen (button 6), places 0 DJ Filter, 1 DJ Res, 2 DJ Type, 3 ModFX Type, 4 ModFX Send.
+    // The values are the project base (djf_dsp.h knob, resonance and type, modfx_base.h), project.mtff keeps them
+    void showMfxFilter();
+    void showMfxRes();
+    void showMfxDjType();
+    void showMfxType();
+    void showMfxSend();
+    bool fxPage = false;
+    char mfxVal[3][12];
 #ifdef FEATURE_SEND_DUCK
     // Send ducking: a second page of the limiter screen with the same five places (depth, release, threshold, meter, source)
     void showDuckDepth();
@@ -445,6 +454,7 @@ class cMasterParams : public ModuleBase
     void resizeToDefaultConfig();
     void resizeToDefaultMaster();
     void resizeBarControl(displayMode val);
+    void setBarBipolar(uint8_t col, bool on); // a bar of the master columns: zero in the middle with a tick, or 0 to 100
     void resizeToSmallConfig(uint8_t labelIdx);
 
     void showGeneralSubmenus(uint8_t listPosition);
@@ -493,7 +503,7 @@ extern cMasterParams masterParams;
 // external linkage so the plugin host can list them (synth-open/plug_ui.cpp)
 extern const char* const saturationListTexts[kSaturationTypeEnd];
 #endif
-#if defined(FEATURE_SAT_SOFTKNEE) && !defined(FEATURE_PLUG_HOST) && !defined(FEATURE_FF_DIRT)
+#if defined(FEATURE_SAT_SOFTKNEE) && !defined(FEATURE_PLUG_HOST)
 // Soft Knee (value 10) without the Inserts page: the list holds the five stock types and Soft Knee at position 5, the values 5..9 are holes
 // that are never listed (the audio engine plays them as Hard Clip). The list position and the project value differ for that one entry
 constexpr int kSatListCount = 6;

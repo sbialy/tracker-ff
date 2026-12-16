@@ -153,6 +153,7 @@ class cSongEditor : public ModuleBase
 #ifdef FEATURE_PARTS
     // ---- Parts view (fSongParts.cpp, build/parts-ui/DESIGN.md): the Parts table, Rec off = Arrange, Rec on = Build
     bool partsView = false;
+    bool songTapArmed = false;       // a Song press on this page, no encoder / hold / other key since: its release is a view switch (FF_SONG_TAP_*)
     uint8_t stockSongPosition = 0;   // the playlist selection while the Parts view is on
     hControl partsTableControl = -1;
     void partsEnterView(bool on);    // switch the view (and the Parts mode of the list)

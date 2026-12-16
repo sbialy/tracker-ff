@@ -22,6 +22,7 @@
 #else
 #include "../../../synth-open/synth_order.h" // the stock list's order (the IMX core has no synth-open include path)
 #include "../../synth/imx_scratch.h"              // the Model list's order file in the SDRAM scratch (Tracker+ and Mini)
+#include "../../synth/engines/PsynSynthVoice.h"    // CE .psyn engines: a refused file is named when the Model list opens
 #include <memory>
 #include <new>
 #endif
@@ -1219,8 +1220,10 @@ static void functSynthEditPatch()
     ffSeRestorePatchFx(IE, mtProject.values.lastUsedInstrument - SYNTH_INSTRUMENTS_START_IDX);
     IE->mode = mtInstEditModeSynthPatchEdit;
     IE->lightUpPadBoard();
-    IE->showSynthPatchEditorScreen();
-    IE->setSynthPatchEditorScreenFunct();
+    if (IE->showSynthPatchEditorScreen()) // false: a full heap, the Synth page stays
+    {
+        IE->setSynthPatchEditorScreenFunct();
+    }
 }
 
 #include "SynthEditor_modelrest.inc" // the Model list rests before a plugin engine installs (synthModelTick)
@@ -1965,6 +1968,18 @@ void cInstrumentEditor::showSynthParamsScreen()
     // never survives a new visit of the screen (the MK66 rule)
     synthListEditEnd(false);
     synth->scanCardEngines();
+#if defined(FF_PSYN_HOST)
+    {
+        // a .psyn this firmware cannot play (wrong PSYN_API_VERSION, bad file, factory engine): said once per file. The popup keeps the
+        // two pointers and draws from them for as long as it shows, so the lines live in the host's SDRAM state (2.1 delta review finding 12)
+        const char* l1 = nullptr;
+        const char* l2 = nullptr;
+        if (polysynth::psynimx::refusalPopup(l1, l2))
+        {
+            mtPopups.show(0, l1, l2);
+        }
+    }
+#endif
     synthView.n = 0;
     modelListData.start = synthPartPos(syntPartIdx);
     synthModelLogos(modelListData.start);

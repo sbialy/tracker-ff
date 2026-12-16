@@ -33,6 +33,7 @@ class cProjectEditor : public ModuleBase
 
     //-------------------------------------------------------------
     void showExportWindow();
+    void showExportOptions();   // G13: Repeat count and send bypass of the render
     void setExportWindowFuncts();
     void showLabelDuringExport();
 

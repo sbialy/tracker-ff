@@ -149,6 +149,14 @@ class Synth
 #ifndef FEATURE_SYNTH_OPEN
     // The engine of a stored number (synth_types.h): its type, or for a Missing number a silent built-in and the Missing flag
     void setPartEngine(int part, int stored);
+#ifdef PLATFORM_IMX
+    // The one time "use ours" action of Project Settings (synth_engineset.h): every USED part (engineset::partUsed) on the stock ACD FAT VAP WTFM PERC
+    // plays the same engine of ours from now on, live. The part's patch files in the Workspace take our ids, the patch is loaded again from them
+    // (same sound, same name). A part whose engine of ours is not on the card stays as it is. workspace: the Workspace project folder.
+    // Returns the number of parts switched, -1 when the edits could not be written first (nothing changed). `unavailable` (if given) counts the
+    // used parts left on the stock engine because ours is not on the card.
+    int useOurEngines(const char* workspace, int* unavailable = nullptr, int* kept = nullptr);
+#endif
     bool partMissing(int part) const { return parts[part].missing; }
     // The plugin engines of the card (kCardEngineDir, plug_index.h scanIndex) after the built-ins of typeList(), by stored number. Main
     // loop only (card reads), at the first project load and when the Model list opens. Returns the engines listed.
@@ -332,11 +340,14 @@ class Synth
     void autoSetDest(int part, polysynth::open::ModSlot& s, int code);
     void autoResolve(int part, polysynth::open::ModSlot& s);   // s.dest from the stored identity, -1 unresolved
     bool autoReadFile(int part, const std::string& path, bool offWhenNone = true); // field 64 of the file into the part's slots, false: none
-    bool autoReadSlots(int part, const std::string& path, polysynth::open::ModSlot* out); // field 64 of the file, resolved (all Off when none)
+    bool autoReadSlots(int part, const std::string& path, polysynth::open::ModSlot* out, bool pin = false); // field 64 of the file, resolved (all Off when none), pin: field 101 into the part's sample pin
     void autoWriteFile(int part, const std::string& path);     // the part's slots into field 64 of the file
+    bool autoPinWritten(int part);                             // the part's sample pin goes into field 101 (an engine that loads samples)
+    void autoPinClear(int part);                               // Init and an engine change: no sample pin
     std::string autoWorkspacePath(int part);                   // the open slot's Workspace file
     std::string autoLibraryPath(int part, const std::string& name); // the /Patches file of the part's engine (the library's type folder)
     void autoBoot();
+    void autoPatchSwapped(int part);                           // setPatch: the drive state of the part starts over (the same pointer may come back)
 
     std::string getInstrumentTypeName(int typeIdx);
     int getInstrumentTypeIdx(int part);

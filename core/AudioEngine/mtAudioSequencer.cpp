@@ -1,11 +1,45 @@
 #include "ampLogarythmicValues.h"
 #include "tapeFx.h"
+#include "seqSlice.h"
 #include "mtAudioEngine.h"
 #include "mtWavetableEnvelopes.h"
 #include "mtSequencer.h"
+#include "track_eq.h"
 #include "tempoSyncRateValues.h"
+#include "instrMods.h"
+#include "modfx_base.h"
 
 using namespace mtAudioEngineConstans;
+
+// m8g-modfx: the FX 61 send of this track into the ModFX send mixer, post fader at the time of the note (0 = no send, kModFxBase = the project base
+// send of modfx_base.h: the call in the ITC code stays one constant argument, as before the base existed)
+static constexpr uint16_t kModFxBase = 0x100;   // past the FX byte, a step FX value (clamped to 100 here) never is it
+static void modFxSend(uint8_t track, uint16_t value)
+{
+    if (value == kModFxBase)
+        value = modfxbase::send;
+    const float g = (value == 0 || mtProject.values.trackMute[track])
+                      ? 0.0f
+                      : sendsAmpLogValues[value > 100 ? 100 : value] * mixAmpLogValues[mtProject.values.trackVolume[track]];
+    engine.getMixerAndFx()->modSendGain(track, g); // connects the track's send at the first non zero gain
+}
+
+void modfxbase::apply()
+{
+    auto* const mixer = engine.getMixerAndFx();
+    if (mixer == nullptr)
+        return;
+    // the path stays out of the graph while nothing was ever sent: a base of 0 on a project that never used ModFX writes no gain
+    if (send == 0 && !mixer->modFxEnabled())
+    {
+        mixer->getModFx()->setType(type);
+        return;
+    }
+    AudioNoInterrupts();
+    mixer->getModFx()->setType(type);
+    for (uint8_t t = 0; t < kSampleTracks; t++) modFxSend(t, send);
+    AudioInterrupts();
+}
 
 // Najpierw przepisywane są wartosci seqa nawet gdy aktywny jest performanceMode gdyz i tak trzeba
 // zaktualizowac performanceMode bo bedzie wyliczany na podstawie nowych zmienionych wartosci w sequ
@@ -89,6 +123,9 @@ AUDIO_CORE_RAM void playerEngine::seqFx(uint8_t fx_id, uint8_t fx_val, uint8_t f
         case Sequencer::strFxConsts::FX_TYPE_FINETUNE_LFO: fxFinetuneLFO(fx_val, fx_n); break;
         case Sequencer::strFxConsts::FX_TYPE_SLIDE_UP: fxSlideUp(fx_val); break;
         case Sequencer::strFxConsts::FX_TYPE_SLIDE_DOWN: fxSlideDown(fx_val); break;
+        case Sequencer::strFxConsts::FX_TYPE_MODFX_SEND: modFxSend(nChannel, fx_val); break;
+        case Sequencer::strFxConsts::FX_TYPE_MODFX_TYPE: engine.getMixerAndFx()->getModFx()->setType(fx_val); break;
+        case Sequencer::strFxConsts::FX_TYPE_EQ: trackeq::selectLive(nChannel, fx_val); break; // gapfill-g6: one byte, the voice takes the bank at its next block
         default: break;
     }
 
@@ -150,6 +187,7 @@ AUDIO_CORE_RAM void playerEngine::endFx(uint8_t fx_id, uint8_t fx_n)
         case Sequencer::strFxConsts::FX_TYPE_FINETUNE_LFO: endFxFinetuneLFO(fx_n); break;
         case Sequencer::strFxConsts::FX_TYPE_SLIDE_UP: break;
         case Sequencer::strFxConsts::FX_TYPE_SLIDE_DOWN: break;
+        case Sequencer::strFxConsts::FX_TYPE_MODFX_SEND: modFxSend(nChannel, kModFxBase); break; // the next note without FX 61 sends the base (0 = nothing)
         default: break;
     }
 }
@@ -634,6 +672,10 @@ void playerEngine::fxRandomVolume(uint8_t fx_val, uint8_t fx_n)
 
     if (seqOtherHolds(fx_n, (int)parameterList::volume))
         localVolume = currentSeqModValues.volume;
+    else if (stepVelocity >= 0)
+        localVolume = (uint8_t)clamp<int>((int)stepVelocity,
+                                          (int)MIN_INSTRUMENT_VOLUME,
+                                          (int)MAX_INSTRUMENT_VOLUME);
     else
         localVolume = mtProject.instrument[currentInstrument_idx].volume;
 
@@ -831,6 +873,12 @@ void playerEngine::fxVolume(uint8_t fx_val, uint8_t fx_n)
     setRefreshBit(VOLUME_MASK);
 }
 
+// The slice a Slice FX value picks, slice 0 for an instrument with no slices (review 2.1 R2-32)
+static uint8_t sliceOfFx(uint8_t fx_val, uint8_t instrIdx)
+{
+    return seqslice::ofFx(fx_val, mtProject.instrument[instrIdx].sliceNumber);
+}
+
 void playerEngine::fxSampleSlice(uint8_t fx_val, uint8_t fx_n)
 {
     seqSetHold(fx_n, (int)parameterList::slice, 1);
@@ -839,15 +887,13 @@ void playerEngine::fxSampleSlice(uint8_t fx_val, uint8_t fx_n)
 
     if (fx_n == MOST_SIGNIFICANT_FX)
     {
-        currentSeqModValues.slice =
-          fx_val % (mtProject.instrument[currentInstrument_idx].sliceNumber);
+        currentSeqModValues.slice = sliceOfFx(fx_val, currentInstrument_idx);
     }
     else if (fx_n != MOST_SIGNIFICANT_FX)
     {
         if (!seqHigherHolds(fx_n, (int)parameterList::slice))
         {
-            currentSeqModValues.slice =
-              fx_val % (mtProject.instrument[currentInstrument_idx].sliceNumber);
+            currentSeqModValues.slice = sliceOfFx(fx_val, currentInstrument_idx);
         }
     }
 
@@ -1618,8 +1664,7 @@ void playerEngine::endFxSlice(uint8_t fx_n)
     {
         if (seqHolds(otherFx_n, (int)parameterList::slice))
         {
-            currentSeqModValues.slice =
-              lastSeqVal[otherFx_n] % mtProject.instrument[currentInstrument_idx].sliceNumber;
+            currentSeqModValues.slice = sliceOfFx(lastSeqVal[otherFx_n], currentInstrument_idx);
         }
     }
 
@@ -2205,6 +2250,9 @@ void playerEngine::setSyncParamsLFO(uint8_t type)
                     break;
                 default: break;
             }
+            if (instrmods::isOnce(mtProject.instrument[currentInstrument_idx].lfo[type].shape,
+                                  mtProject.instrument[currentInstrument_idx].lfo[type].wtSust))
+                envelopePtr[type]->setPhaseNumbers(-1, -1);   // an LFO Once runs from its note on (volshapes), not on the song position
         }
     }
 }
@@ -2267,6 +2315,10 @@ void playerEngine::setSyncParamsAmpLFO()
                     break;
                 default: break;
             }
+            if (instrmods::isOnce(mtProject.instrument[currentInstrument_idx].lfo[envAmp].shape,
+                                  mtProject.instrument[currentInstrument_idx].lfo[envAmp].wtSust) ||
+                instrmods::var(instrmods::store(), currentInstrument_idx, envAmp) == instrmods::kVarDrunk)
+                playMemPtr[channel]->envelopeSetPhaseNumbers(-1, -1);   // a Once and a Drunk Volume LFO run from the note on (volshapes)
         }
     }
 }

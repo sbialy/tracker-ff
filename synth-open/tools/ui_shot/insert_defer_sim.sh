@@ -27,6 +27,7 @@ trap 'rm -rf "$WORK"' EXIT
 MASTER="${PLG_DIR:-$ROOT/build/release-1.3.0-int/card/Plugins/Master}"
 [ -f "$MASTER/dirt.plg" ] || { echo "insert_defer_sim.sh: no Master plugins (set PLG_DIR to a folder with dirt.plg and glue.plg)" >&2; exit 2; }
 [ -x "$BIN" ] || { echo "insert_defer_sim.sh: build first (ui_shot.sh inserts glue builds $BIN)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 GLUE_UID="$(python3 -I -c 'h=2166136261
 for c in b"ff.glue": h=((h^c)*16777619)&0xFFFFFFFF
 print("%08x"%h)')"

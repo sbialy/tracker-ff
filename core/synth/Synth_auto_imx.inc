@@ -8,6 +8,9 @@
 // appended to the file the library wrote, read back after the library loaded it.
 #if defined(FEATURE_PART_AUTO) && !defined(FEATURE_SYNTH_OPEN)
 #include "partAuto.h"
+#include "autoDriveKey.h"
+#include "../../synth-open/plug_files_imx.h" // plug::imxWavePin: the sample slot pin of field 101
+#include "../../synth-open/wave_pin_codec.h" // field 101 into and out of a pin, the other references kept
 
 namespace
 {
@@ -27,7 +30,8 @@ constexpr int kAutoEntries = kModSlots + 3;
 
 struct AutoDriveState
 {
-    const polysynth::Patch* patch; // the patch the state belongs to: a load or an engine change replaces it, the state starts over
+    AutoDriveKey key;              // the patch the state belongs to: a load or an engine change replaces it (pointer and setPatch generation), the state starts over
+    const polysynth::Patch* patch;
     uint8_t n;
     uint8_t hold;                  // a save is on: the bases are in the patch, nothing is driven
     uint8_t macroMask;             // driven last block, or let go and still settling to the knob
@@ -39,6 +43,9 @@ struct AutoDriveState
 };
 NOINIT_PLAIN(AutoDriveState);
 __NOINIT(EXTERNAL_RAM) AutoDriveState s_drive[kSynthParts];
+__NOINIT(EXTERNAL_RAM) uint32_t s_patchGen[kSynthParts]; // counted by every setPatch (Synth::autoPatchSwapped), read by the audio interrupt, zeroed by autoBoot (SDRAM: the Mini has 40 B of SRAM_DTC left)
+NOINIT_PLAIN(plug::WaveRefs);
+__NOINIT(EXTERNAL_RAM) plug::WaveRefs s_refs[kSynthParts];   // field 101 of the patch each part read last (wave_pin_codec.h refsKeep)
 Synth* s_autoSynth = nullptr;
 
 // The MK66 name rules of open_mod.h (isWaveParam, modNameIs), copied: open_mod.h is the open synth stack's header and not built here, and
@@ -448,10 +455,11 @@ AUDIO_CORE_RAM_COLD bool Synth::autoDrive(int part, const partauto::Drive& d)
     }
     AutoDriveState& st = s_drive[part];
     polysynth::Patch* const p = s->parts[part].missing ? nullptr : s->parts[part].patch.get();
-    if (p != st.patch)
+    if (!st.key.owns(p, s_patchGen[part]))
     {
-        st = {}; // another patch: its values are its own bases
+        st = {}; // another patch, or the same object loaded again: its values are its own bases
         st.patch = p;
+        st.key.take(p, s_patchGen[part]);
     }
     if (p == nullptr || st.hold)
     {
@@ -463,6 +471,15 @@ AUDIO_CORE_RAM_COLD bool Synth::autoDrive(int part, const partauto::Drive& d)
     // params the slots let go of: the base goes back unless someone else wrote the param meanwhile, a Note Track by the same slew
     for (int i = 0; i < st.n;)
     {
+        if (st.id[i] < 0 || st.id[i] >= count)
+        {   // an id this patch has no param for (state of another patch that outlived it): dropped, never indexed
+            st.n--;
+            st.id[i] = st.id[st.n];
+            st.unset[i] = st.unset[st.n];
+            st.base[i] = st.base[st.n];
+            st.last[i] = st.last[st.n];
+            continue;
+        }
         bool still = false;
         for (int k = 0; k < d.nParam; k++)
             still = still || d.param[k] == st.id[i];
@@ -589,6 +606,12 @@ void Synth::autoHold(int part, bool hold)
     DISABLE_AUDIO_INTERRUPTS();
     AutoDriveState& st = s_drive[part];
     polysynth::Patch* const p = parts[part].patch.get();
+    if (!st.key.owns(p, s_patchGen[part]))
+    {   // another patch since the last tick: the state starts over here too, or autoDrive would wipe the hold set below
+        st = {};
+        st.patch = p;
+        st.key.take(p, s_patchGen[part]);
+    }
     if (hold && p != nullptr && p == st.patch && !st.hold)
     {
         for (int i = 0; i < st.n; i++)
@@ -618,11 +641,28 @@ void Synth::autoHold(int part, bool hold)
     ENABLE_AUDIO_INTERRUPTS();
 }
 
+// Main thread, from setPatch inside its audio interrupt mask: the part has another patch (or the same object loaded again)
+void Synth::autoPatchSwapped(int part)
+{
+    if (part >= 0 && part < kSynthParts)
+    {
+        s_patchGen[part]++;
+    }
+}
+
 void Synth::autoBoot()
 {
     for (auto& st : s_drive)
     {
         st = {};
+    }
+    for (auto& g : s_patchGen)
+    {
+        g = 0;
+    }
+    for (auto& k : s_refs)
+    {
+        k.len = 0;
     }
     s_autoSynth = this;
     partauto::g_drive = &Synth::autoDrive;
@@ -774,7 +814,7 @@ void Synth::autoResolve(int part, ModSlot& s)
 bool Synth::autoReadFile(int part, const std::string& path, bool offWhenNone)
 {
     ModSlot slots[kModSlots];
-    const bool found = autoReadSlots(part, path, slots);
+    const bool found = autoReadSlots(part, path, slots, true);
     if (!found && !offWhenNone)
     {
         return false;
@@ -786,11 +826,50 @@ bool Synth::autoReadFile(int part, const std::string& path, bool offWhenNone)
     return found;
 }
 
-// Field 64 of a patch file, sanitized and resolved for the part's engine, all Off when the file has none (false)
-bool Synth::autoReadSlots(int part, const std::string& path, ModSlot* out)
+static_assert(plug::kPinField == polysynth::open::kWaveField && plug::kAutoField == polysynth::open::kModField, "wave_pin_codec.h field numbers");
+
+// The part's pin goes into field 101 only while the part plays an engine that loads samples (it asked for PLUG_EXT_SAMPLE this session):
+// an ALCO or JU6 patch never gets OXIDE's pin (finding 10)
+bool Synth::autoPinWritten(int part)
+{
+    const plug::WavePin* pin = plug::imxWavePin(part);
+    return pin && pin->path[0] && !parts[part].missing && parts[part].patch
+           && plug::imxSampleType(static_cast<int>(parts[part].patch->getMetadata().instrumentTypeId));
+}
+
+// plug_files_imx.h: while a Patch FX slot (or the Morph) drives the part's values, the pin stays as the open slot has it. The slot's value
+// neither drops it nor pins the slot's list file, so the next save of the open slot still names its own file (finding 10)
+bool plug::imxPinHeld(int part)
+{
+#if defined(FEATURE_SYNTH_PATCHFX)
+    return part >= 0 && part < kSynthParts && s_bank[part].applied >= 0;
+#else
+    (void)part;
+    return false;
+#endif
+}
+
+// The pin goes with the patch it came from: Init and an engine change start without one (finding 10)
+void Synth::autoPinClear(int part)
+{
+    if (plug::WavePin* pin = plug::imxWavePin(part))
+        pin->path[0] = 0;
+    if (part >= 0 && part < kSynthParts)
+        s_refs[part].len = 0;
+}
+
+// Field 64 of a patch file, sanitized and resolved for the part's engine, all Off when the file has none (false). pin: field 101 into the
+// part's sample pin as well, none when the file has none (it plays as before, by the list index)
+bool Synth::autoReadSlots(int part, const std::string& path, ModSlot* out, bool pin)
 {
     ModSlot slots[kModSlots];
     bool found = false;
+    plug::WavePin* livePin = pin ? plug::imxWavePin(part) : nullptr;
+    if (livePin)
+        livePin->path[0] = 0;
+    plug::WaveRefs* refs = pin && part >= 0 && part < kSynthParts ? &s_refs[part] : nullptr;
+    if (refs)
+        refs->len = 0;
     const size_t size = filesystem ? filesystem->getFileSize(path.c_str()) : 0;
     if (size > 0 && size <= polysynth::open::kPatchFileMax)
     {
@@ -817,6 +896,16 @@ bool Synth::autoReadSlots(int part, const std::string& path, ModSlot* out)
                     found = autoDecode(body, slots) == 1;
                     continue;
                 }
+                if (refs && f == polysynth::open::kWaveField && wt == 2)
+                {   // the first ref is the pin, every ref is kept for the next save (the library writes none of them, finding 13)
+                    AutoReader body;
+                    if (!r.len(body))
+                        break;
+                    if (livePin && !livePin->path[0])
+                        plug::pinDecode(body.p, body.end, *livePin);
+                    plug::refsKeep(*refs, start, size_t(r.p - start));
+                    continue;
+                }
                 (void)start;
                 if (!r.skip(wt))
                     break;
@@ -833,7 +922,8 @@ bool Synth::autoReadSlots(int part, const std::string& path, ModSlot* out)
     return found;
 }
 
-// The part's slots into a patch file the library just wrote: any field 64 of the file goes, the slots' one (none when all are Off) is appended
+// The part's slots into a patch file the library just wrote: any field 64 of the file goes, the slots' one (none when all are Off) and the
+// part's sample pin (field 101, none without a pin or for an engine that loads no samples) are appended
 void Synth::autoWriteFile(int part, const std::string& path)
 {
     ModSlot slots[kModSlots];
@@ -841,6 +931,9 @@ void Synth::autoWriteFile(int part, const std::string& path)
         slots[k] = partauto::full(part, k);
     uint8_t block[polysynth::open::kModBlockMax + 8];
     const size_t blockLen = autoEncode(slots, block, sizeof(block));
+    uint8_t pinBlock[72];
+    const bool writePin = autoPinWritten(part);
+    const size_t pinLen = writePin ? plug::pinEncode(plug::imxWavePin(part), pinBlock) : 0;
     const size_t size = filesystem ? filesystem->getFileSize(path.c_str()) : 0;
     if (size == 0 || size > polysynth::open::kPatchFileMax)
         return;
@@ -856,32 +949,16 @@ void Synth::autoWriteFile(int part, const std::string& path)
         if (got != int32_t(size))
             return;
     }
-    // the top level fields that are not field 64, in their order
-    size_t keepEnd = 0;
+    // the top level fields that stay, in their order: every field 64 goes, a field 101 only when it is the pin's (written again below), the
+    // other references of the file stay byte for byte (an MK66 ALCO patch's A File and B File, finding 13)
     bool had = false;
     bool clean = true;
-    AutoReader r{ buf.get(), buf.get() + size };
-    uint32_t f;
-    uint8_t wt;
-    while (r.p < r.end)
-    {
-        const uint8_t* start = r.p;
-        if (!r.tag(f, wt) || !r.skip(wt))
-        {
-            clean = false;
-            break;
-        }
-        if (f == polysynth::open::kModField && wt == 2)
-        {
-            had = true;
-            memmove(buf.get() + keepEnd, r.p, size_t(r.end - r.p)); // drop it, the rest moves down
-            r.end -= (r.p - start);
-            r.p = start;
-            continue;
-        }
-        keepEnd = size_t(r.p - buf.get());
-    }
-    if (!clean || (!had && blockLen == 0))
+    const int pinParam = writePin ? plug::imxWavePin(part)->param : -1;
+    const size_t keepEnd = plug::waveFieldsStrip(buf.get(), size, pinParam, had, clean);
+    // the refs the part's patch had that the library dropped: all but the pin's (written from the pin) and any the file still has
+    const plug::WaveRefs* refs = part >= 0 && part < kSynthParts ? &s_refs[part] : nullptr;
+    const int refCount = refs ? plug::refsEach(*refs, buf.get(), keepEnd, pinParam, [](const uint8_t*, size_t) {}) : 0;
+    if (!clean || (!had && blockLen == 0 && pinLen == 0 && refCount == 0))
     {
         return; // nothing to change, or a file this codec does not follow: left as the library wrote it
     }
@@ -891,6 +968,10 @@ void Synth::autoWriteFile(int part, const std::string& path)
     filesystem->writeFile(buf.get(), keepEnd, fh);
     if (blockLen)
         filesystem->writeFile(block, blockLen, fh);
+    if (pinLen)
+        filesystem->writeFile(pinBlock, pinLen, fh);   // first: a read takes the first ref as the pin
+    if (refCount)
+        plug::refsEach(*refs, buf.get(), keepEnd, pinParam, [&](const uint8_t* p, size_t n) { filesystem->writeFile(p, n, fh); });
     filesystem->closeFile(fh);
 }
 
@@ -910,13 +991,13 @@ std::string Synth::autoLibraryPath(int part, const std::string& name)
     const int idx = getInstrumentTypeIdx(part);
     if (idx >= 0 && filesystem)
     {
-        const std::string typed = autoPatchPath(fmt::format("{}/{}", kPatchesFolder, getInstrumentTypeName(idx)).c_str(), name);
+        const std::string typed = autoPatchPath(fmt::format("{}/{}", patchesFolder(), getInstrumentTypeName(idx)).c_str(), name);
         if (filesystem->getFileSize(typed.c_str()) > 0)
         {
             return typed;
         }
     }
-    return autoPatchPath(kPatchesFolder, name);
+    return autoPatchPath(patchesFolder(), name);
 }
 
 #endif

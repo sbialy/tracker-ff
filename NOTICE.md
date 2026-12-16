@@ -85,9 +85,9 @@ tracker-ff (a fork of Polyend Tracker Community Edition, CE) incorporates or lin
 * **Source**: our own design from the public DSP literature, nothing of any other product's code, binary or patch data used. Some filter and approximation code of OpenTracker's `va_dsp.h` (item 10, Apache-2.0) is adapted: the exponential approximation, the ZDF ladder stage equations, the TPT state variable filter, the parabolic sine, the tangent and tanh approximations and the RC attack ADSR. The headers of the ALCO source say so. The published `alco.plg`, `alco.plgi` and `alco.wasm` ship with a notice that keeps this attribution and the Apache-2.0 text. The ALCO source and binaries are proprietary freeware, the terms are in `LICENSE.md` of the private repository `tracker-engines`.
 * **Note**: the engine is not built here and no ALCO source is in this repository.
 
-## 13b. Console, Tube and Glue (original master inserts, source in the private repository tracker-effects)
-* **Location**: the source is not in this repository. It lives in the private repository `tracker-effects`. This repository keeps only the public identity of the three inserts (plugin ids `ff.console`, `ff.tube` and `ff.glue`).
-* **Source**: written for this project, no third-party code. The published `console.plg`, `tube.plg`, `glue.plg` and their `.wasm` files are proprietary freeware (free use with the Polyend Tracker and tracker-ff, unmodified redistribution, all rights reserved), the terms are in `LICENSE.md` of the private repository `tracker-effects`. The plugin runtime built into them stays MIT.
+## 13b. Console, Tube, Glue and OTT (original master inserts, source in the private repository tracker-effects)
+* **Location**: the source is not in this repository. It lives in the private repository `tracker-effects`. This repository keeps only the public identity of the four inserts (plugin ids `ff.console`, `ff.tube`, `ff.glue` and `ff.ott`).
+* **Source**: written for this project, no third-party code. The published `console.plg`, `tube.plg`, `glue.plg`, `ott.plg` and their `.wasm` files are proprietary freeware (free use with the Polyend Tracker and tracker-ff, unmodified redistribution, all rights reserved), the terms are in `LICENSE.md` of the private repository `tracker-effects`. The plugin runtime built into them stays MIT.
 
 ## 13c. Names
 * ACD, FAT, VAP, WTFM, PERC, PHZ, DIRT and the Polyend Tracker and Synth names belong to Polyend Sp. z o.o. The other engine names (JU6, FM4, D-Type, CS-Type, A-Type, T-Type, 8-Type, B-Type, Hand-Type, Arc-Type) come from OpenTracker's opentracker-synths. tracker-ff is not affiliated with or endorsed by Polyend. These names are used to identify engines, not to suggest that Polyend made them.
@@ -114,7 +114,7 @@ tracker-ff (a fork of Polyend Tracker Community Edition, CE) incorporates or lin
 * **Location**: `synth-open/ff_dirt.{h,cpp}` and `synth-open/ff_dirt_ctl.cpp`, with the host render and cycle bench in `synth-open/tools/dirt_render.*` and `synth-open/tools/dirt_cycles/`.
 * **Source**: https://github.com/opentracker-fw/opentracker-fx (commit 6e5a7da, `modules/dirt/src/dirt.cpp`). A rewrite, not a copy: the shaper maths, the mid-rise quantiser, the sample and hold, the tone low-pass and the make-up gain follow the original, the audio path (int16 blocks), the fixed preset table and the block loop are this project's own. The headers carry the notice.
 * **License**: MIT, Copyright (c) 2026 Marcin Spoczynski, text in `licenses/LICENSE-OpenTracker-fx-MIT.txt`. The repository states it contains no Polyend code.
-* **Plugins** (`PLUG_HOST=1`, shipped as separate `.plg` files, not in the image): since 1.2.0 the master insert plugins Tape, Lo-Fi (its ladder weights are `kLadderErr` of OpenTracker's `chip_dsp.h`, Apache-2.0, item 10), BBD, Phaser and the Dirt wrapper (`fx_dirt_plug.cpp`, around the DIRT port above, whose three files the repository vendors) are built in the public repository tracker-effects-os (https://github.com/sbialy/tracker-effects-os), which ships their notices (`src/synth-open/plug/fx/NOTICE.md` there) with every release file. The plugin SDK in `synth-open/plug/` is MIT (`synth-open/plug/LICENSE`).
+* **Plugins** (the plugin host of every SYNTH_OPEN image, shipped as separate `.plg` files, not in the image): since 1.2.0 the master insert plugins Tape, Lo-Fi (its ladder weights are `kLadderErr` of OpenTracker's `chip_dsp.h`, Apache-2.0, item 10), BBD, Phaser and the Dirt wrapper (`fx_dirt_plug.cpp`, around the DIRT port above, whose three files the repository vendors) are built in the public repository tracker-effects-os (https://github.com/sbialy/tracker-effects-os), which ships their notices (`src/synth-open/plug/fx/NOTICE.md` there) with every release file. The plugin SDK in `synth-open/plug/` is MIT (`synth-open/plug/LICENSE`).
 
 ## 18. OpenTracker mix effects as sample editor plugins (`editor-fx-sdk/effects/ot_*.c`, optional)
 * **Location**: `editor-fx-sdk/effects/ot_tape.c`, `ot_lofi.c`, `ot_dirt.c`, `ot_dub_echo.c`, `ot_bbd_chorus.c` and `ot_reverb.c`, the shared header `editor-fx-sdk/ot_common.h` and the host test tools in `editor-fx-sdk/tools/`. They build to `.ptfx` files that are loaded from the SD card, nothing here is linked into the firmware.
@@ -140,7 +140,7 @@ tracker-ff (a fork of Polyend Tracker Community Edition, CE) incorporates or lin
 * **Location**: `editor-fx-sdk/effects/transient_shaper.c`. It builds to a `.ptfx` file that is loaded from the SD card, nothing here is linked into the firmware.
 * **Source**: https://github.com/emanlapponi/tracker-ce (branch `feature/transient-shaper`, commits b170f11 to 95fbe30, upstream pull request 48 of polyend/tracker-ce). Squashed to the final file with the original author kept.
 * **Author**: Emanuele Lapponi.
-* **License**: MIT. Contributed under the contribution terms of `CONTRIBUTING.md`. The `editor-fx-sdk/` folder is MIT under Part 1 of `LICENSE`.
+* **License**: MIT. The base of both commits carries the repository `LICENSE` (MIT with the Wholesale Commercial Clone Restriction for the complete application). Contributed under the contribution terms of `CONTRIBUTING.md`.
 
 ## 22. OpenTracker USB audio (`USB_AUDIO=1` images, Config > Features > USB audio)
 * **Location**: `platforms/mk66/usbaudio/` (`UsbAudioOut.{h,cpp}`, `usb_audio_hooks.cpp`, `test/usb_audio_out_test.cpp`) and the blocks marked `FF_USB_AUDIO_TX` in `platforms/mk66/3rdparty/teensy_core/usb_desc.{h,c}`, `usb_dev.{c,h}`. Each file says what was changed (Apache-2.0 section 4b): Tracker to computer only (no OUT and no feedback endpoint), our namespace, the ring in SDRAM, the audio function switched on or off at start, a statistics hook.
@@ -148,11 +148,46 @@ tracker-ff (a fork of Polyend Tracker Community Edition, CE) incorporates or lin
 * **License**: Apache License 2.0, text in `licenses/LICENSE-OpenTracker-Apache-2.0.txt` (the upstream project ships no NOTICE file). The Teensy core files they patch stay under item 4.
 * **Note**: compiled only with `USB_AUDIO=1` on the make line. Images built without it contain none of this code. With it, the audio function is off until it is switched on in Config > Features and the unit restarts.
 
-## 23. OpenTracker float printf (TRIM images: `make original TRIM=1`, the release image)
+## 23. OpenTracker float printf (SYNTH_OPEN images: `make original SYNTH_OPEN=1`, the release image)
 * **Location**: `platforms/mk66/source/float_format.{h,cpp}` and `platforms/mk66/source/printf_float.cpp`. Each file says what was changed (Apache-2.0 section 4b): namespace `ff::fm` instead of `ot::fm`, our comments and `printf_float.cpp` is compiled only with `-DFW_TRIM` (the newlib-nano link). The digits code in `float_format.cpp` is unchanged. The test `synth-open/tools/printf_diff/` is our own.
 * **Source**: https://github.com/syamajala/polyend-tracker-re (commit 21b691c62af8: `src/core/float_format.{h,cpp}`, `src/hal/printf_float.cpp`).
 * **License**: Apache License 2.0, text in `licenses/LICENSE-OpenTracker-Apache-2.0.txt` (the upstream project ships no NOTICE file).
 * **Note**: it replaces newlib-nano's weak `_printf_float` (dtoa and mprec, linked before with `-u _printf_float`), so `%f` prints the same characters from 4 KB less flash. Images built without `TRIM=1` link full newlib and contain none of this code.
+
+## 24. Micro-tune bend range and bend reset (z3phyr2)
+* **Location**: `core/source/mtSequencer.cpp` (the Micro-tune FX of a synth part) and `core/AudioEngine/mtAudioEngine.cpp` (`endAllFx`).
+* **Source**: https://github.com/z3phyr2/tracker-ce (commits 99e90c98 and 579e2976). Reimplemented against this tree, the range is halved on the Tracker+ and the Tracker Mini only.
+* **Author**: z3phyr2.
+* **License**: MIT. The base of both commits carries the repository `LICENSE` (MIT with the Wholesale Commercial Clone Restriction for the complete application).
+
+## 25. MIDI Glide, Legato and Bend (Config > MIDI > MIDI Glide)
+* **Location**: `core/source/mtSequencer_glide.inc`, `mtSequencer.cpp`, `mtSequencer.h`, `mtStructs.h`, `mtConfig.cpp` and `core/interface/configEditor/`.
+* **Source**: https://github.com/FatRodzianko/tracker-ce (commit 1ce93b77, the Legato rule) and https://github.com/z3phyr2/tracker-ce (commit 44604628, the pitch bend ramp and the RPN 0,0 range). Reimplemented against this tree: the note ids of the New Note Action replace the pitch match of the note-off, there are no mods registry and no `core/mods` files.
+* **Author**: FatRodzianko (Legato) and z3phyr2 (Bend).
+* **License**: MIT. The bases of both commits carry the repository `LICENSE` (MIT with the Wholesale Commercial Clone Restriction for the complete application).
+
+## 26. Play Thru Loop for Slice and Beat Slice
+* **Location**: `core/libs/Audio/play_memory.cpp`, `play_memory.h`, `play_memory_slice.cpp`, `play_memory_beat_slice.cpp`, `core/interface/samplePlayback/fSamplePlay.cpp`, `gSamplePlay.cpp` and `core/source/mtStructs.h`.
+* **Source**: https://github.com/FatRodzianko/tracker-ce (commit 6d40c54c). Reimplemented against this tree: the loop runs through the Forward Loop render of this tree with a stream restart after each jump.
+* **Author**: FatRodzianko.
+* **License**: MIT. The base of the commit carries the repository `LICENSE` (MIT with the Wholesale Commercial Clone Restriction for the complete application).
+
+## 27. Delete and Voice Character (sample editor plugins, `editor-fx-sdk/effects/delete_selection.c` and `voice_character.c`, optional)
+* **Location**: `editor-fx-sdk/effects/delete_selection.c` and `voice_character.c`. They build to `.ptfx` files that are loaded from the SD card, nothing here is linked into the firmware.
+* **Source**: https://github.com/asdf123xyz/tracker-ce (commits 43d890c7 and 5f5c370f). Copied with the copyright line of the author kept at the top of each file.
+* **Author**: asdf123xyz.
+* **License**: MIT. The base of both commits carries the repository `LICENSE` (MIT with the Wholesale Commercial Clone Restriction for the complete application). Contributed under the contribution terms of `CONTRIBUTING.md`.
+
+## 28. Default length for new patterns (Project Settings > Default pattern length)
+* **Location**: `core/FileManager/mtff_codec.h`, `projectSidecar.cpp`, `core/source/mtSequencer.h`, `mtSequencer_patternEdit.cpp` and the Project Settings files in `core/interface/configEditor/`.
+* **Source**: https://github.com/analogueegg/tracker-ce (commit 900289aa, the idea). Reimplemented against this tree as the `pat.length` key of `project.mtff`, the `.mt` padding of the original commit is not used.
+* **Author**: analogueegg (commit author name Sandroid).
+* **License**: MIT. The base of the commit carries the repository `LICENSE` (MIT with the Wholesale Commercial Clone Restriction for the complete application).
+
+## 29. Polyend CE .psyn synth plugin host (Tracker+ and Mini)
+* **Location**: `core/synth/psyn/psyn_plugin.h` (the `.psyn` C ABI, byte for byte) and `core/synth/psyn/psyn_loader_core.h` (the arena allocator, the Thumb MOVW/MOVT patch, the cache sync and FNV-1a of `synth/source/synths/PsynLoader.cpp`, the upstream text between BEGIN VERBATIM and END VERBATIM marks), provenance in `core/synth/psyn/UPSTREAM.lock`. The adapter `core/synth/engines/PsynSynthVoice.{h,cpp}` is this project's own.
+* **Source**: Polyend Tracker Community Edition, https://github.com/polyend/tracker-ce, commit 95333a08.
+* **License**: Polyend Tracker Community Edition License, the MIT License with a Wholesale Commercial Clone Restriction, Copyright (c) 2020-2026 Polyend Sp. z o.o. and Polyend Tracker Community Edition Contributors, full text in `licenses/LICENSE-tracker-ce-psyn-host.txt`. No factory `.psyn` of `synth/prebuilt/` is used, read or shipped.
 
 ## Release packages
 

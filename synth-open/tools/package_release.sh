@@ -10,10 +10,10 @@
 # --card CARD_DIR copies the card files of a PLUG_HOST release, laid out as on the SD card (Plugins/Synth/*.plg *.plgi,
 # Plugins/Master/*.plg, optional Plugins/Ext/module.plg, Effects/*.ptfx, Patches/), into the package beside Firmware/.
 # --ext MODULE.plg adds the developer mode extension module as Plugins/Ext/module.plg (the path the firmware loads it from).
-# --extras EXTRAS.plg (old name --modit) adds the release card modules as Plugins/Ext/extras.plg (build/extras.plg of make original-release: MOD
-# import, IT import and IT export are in that file, not in the image, later the other EXT_SUB_* tenants of ext_abi.h). It is checked against the .ptf first (synth-open/plug/check_ext.py: the image id in the module must be the
-# one of this image, a module of another build is refused). A package with plugins (--modules or --card) needs it, from --extras or from a card
-# kit that has Plugins/Ext/extras.plg: without it the Import Mod and Export As .it buttons of the image only say the module is missing.
+# --extras EXTRAS.plg (old name --modit) adds the release card modules as Plugins/Ext/extras-abi<major>.plg (build/extras.plg of make original-release: MOD
+# import, IT import and IT export are in that file, not in the image, later the other EXT_SUB_* tenants of ext_abi.h). It is checked first (synth-open/plug/check_ext.py --rel: header, CRC, the extras ABI in the file against core/include/ext_abi.h, the relocation list).
+# The file is bound to the extras ABI, not to this image: every build of one ABI carries the same file. A package with plugins (--modules or --card) needs it, from --extras or from a card
+# kit that has Plugins/Ext/extras-abi<major>.plg: without it the Import Mod and Export As .it buttons of the image only say the module is missing.
 # EXTRAS=skip (old name MODIT=skip) leaves it out (a layout test, never a release) and says so.
 # --modules MODULES_DIR does the same from the pinned plugin modules of the four module repositories (python3 -I engines/external.py
 # fetch MODULES_DIR): it checks them against engines/external.lock.json and engines/engines.json first, lays the engines of
@@ -26,7 +26,7 @@
 # private repositories are published under those names, as in 1.2.0), never the name of a private repository. A file in
 # engines/notices/<public name>/ replaces the fetched file of that name (a package copy without modules that are not released).
 # --effects PTFX_DIR adds the .ptfx of that folder as Effects/.
-# A package with plugins (--modules or --card) also carries Waves/, the curated single cycle waves of releases/waves (synth-open/tools/waves_curated.py).
+# A package with plugins (--modules or --card) also carries System/Synths/Samples/OXIDE/ (4 OXIDE tape files, synth-open/tools/oxide_tape.py) and Waves/, the curated single cycle waves of releases/waves (synth-open/tools/waves_curated.py).
 # --with GROUP (needs --modules, repeatable) switches an optional group of engines/engines.json on. No group is defined in 1.3.0.
 # PKG_REV=<commit> names that commit in README-RELEASE.txt instead of the HEAD of this repository (to rebuild an old package).
 # A package with plugins (--modules or --card) is a release package: it first runs the release gate, synth-open/tools/release_gate.sh (the
@@ -91,8 +91,21 @@ ptf="$(cd "$(dirname "$ptf")" && pwd)/$(basename "$ptf")"
 mkdir -p "$out" && out="$(cd "$out" && pwd)" || { echo "package_release: cannot create $out" >&2; exit 2; }
 dest="$out/$name"
 
+# The release modules file is per extras ABI major: Plugins/Ext/extras-abi<major>.plg (synth-open/plug/extras_name.py). The 2.0.0 firmware reads Plugins/Ext/extras.plg
+# and 1.4.0 Plugins/Ext/modit.plg, so a package never carries a file of either name: it would replace the one a card of that release holds. A card kit
+# may carry extras files of its own: the one that fits this tree's extras ABI (extras-*.plg, checked by check_ext.py) is the kit's file, the others are left out.
+kit_extras=""
+if [ -n "$card" ] && [ -z "$imx" ]; then
+  for f in "$card"/Plugins/Ext/extras-*.plg; do
+    [ -f "$f" ] || continue
+    if python3 -I "$root/synth-open/plug/check_ext.py" --rel "$f" >/dev/null 2>&1 && [ "$(basename "$f")" = "$(python3 -I "$root/synth-open/plug/extras_name.py" "$f")" ]; then kit_extras="$f"; fi
+  done
+  for f in "$card/Plugins/Ext/extras.plg" "$card/Plugins/Ext/modit.plg"; do
+    [ ! -f "$f" ] || echo "package_release: the card kit's $(basename "$f") is left out (it belongs to an older firmware, the package would replace the user's copy)" >&2
+  done
+fi
 gate_modit="$modit"
-[ -n "$gate_modit" ] || { [ -z "$card" ] || [ ! -f "$card/Plugins/Ext/extras.plg" ] || gate_modit="$card/Plugins/Ext/extras.plg"; }
+[ -n "$gate_modit" ] || gate_modit="$kit_extras"
 if [ -n "$imx" ]; then
   echo "package_release: --imx $imx: the stack gate and the mismatch gate (MK66 image) are not run here, they run with the package of the original from the same modules" >&2
 elif [ -n "$modules" ] || [ -n "$card" ]; then
@@ -120,19 +133,20 @@ elif [ -n "$modules" ] || [ -n "$card" ]; then
 fi
 # the MOD/IT module of a release package: bound to this image, or the package is not made
 if [ -n "$modit" ]; then
-  python3 -I "$root/synth-open/plug/check_ext.py" --rel "$modit" "$ptf" >&2 || { echo "package_release: $modit does not belong to $ptf, no package made (build it after the image: make original-release)" >&2; exit 1; }
+  python3 -I "$root/synth-open/plug/check_ext.py" --rel "$modit" >&2 || { echo "package_release: $modit is not an extras file of this tree, no package made (make original-release builds it)" >&2; exit 1; }
 fi
 if [ -z "$imx" ] && { [ -n "$modules" ] || [ -n "$card" ]; }; then
-  if [ -z "$modit" ] && { [ -z "$card" ] || [ ! -f "$card/Plugins/Ext/extras.plg" ]; }; then
+  if [ -z "$modit" ] && [ -z "$kit_extras" ]; then
     if [ "${EXTRAS:-${MODIT:-}}" = skip ]; then
-      echo "WARNING: EXTRAS=skip, this package has NO MOD/IT module (Plugins/Ext/extras.plg)" >&2
+      echo "WARNING: EXTRAS=skip, this package has NO extras file (Plugins/Ext/extras-abi<major>.plg)" >&2
     else
-      echo "package_release: no MOD/IT module: pass --extras build/extras.plg (make original-release builds it) or put Plugins/Ext/extras.plg in the card kit" >&2; exit 1
+      echo "package_release: no extras file: pass --extras build/extras.plg (make original-release builds it) or put Plugins/Ext/extras-abi<major>.plg of this tree in the card kit" >&2; exit 1
     fi
-  elif [ -z "$modit" ]; then
-    python3 -I "$root/synth-open/plug/check_ext.py" --rel "$card/Plugins/Ext/extras.plg" "$ptf" >&2 || { echo "package_release: the card kit's extras.plg does not belong to $ptf" >&2; exit 1; }
   fi
 fi
+extras_name="extras-abi<major>.plg"
+if [ -n "$modit" ]; then extras_name="$(python3 -I "$root/synth-open/plug/extras_name.py" "$modit")"
+elif [ -n "$kit_extras" ]; then extras_name="$(basename "$kit_extras")"; fi
 rm -rf "$dest"
 docs="$dest/tracker-ff"
 mkdir -p "$docs/licenses" "$dest/Firmware"
@@ -196,6 +210,8 @@ if [ -n "$card" ]; then
     ls "$card/$d"/*.plg > /dev/null 2>&1 || { echo "no .plg in $card/$d" >&2; exit 1; }
   done
   cp -R "$card/Plugins" "$dest/Plugins"
+  # only the extras file of this tree's ABI goes in (see kit_extras above), never extras.plg or modit.plg of an older release
+  rm -f "$dest/Plugins/Ext/extras.plg" "$dest/Plugins/Ext/modit.plg" "$dest"/Plugins/Ext/extras-*.plg
   [ ! -d "$card/Effects" ] || cp -R "$card/Effects" "$dest/Effects"
   if [ -n "$imx" ]; then
     # what the IMX image does not read: no Ext folder, no chip.plg (stock CHIP plays), no se_*.ptfx (built in)
@@ -205,11 +221,14 @@ if [ -n "$card" ]; then
   [ ! -d "$card/Patches" ] || cp -R "$card/Patches" "$dest/Patches"
   # the curated /Waves set (releases/waves, 143 AKWF-FREE single cycle waves, flat, with the CC0 credit and a readme): checked against its manifest first
   python3 -I "$root/synth-open/tools/waves_curated.py" stage "$dest" >&2 || { echo "package_release: the curated /Waves set does not match releases/waves/MANIFEST.txt" >&2; exit 1; }
+  # the OXIDE tape files (releases/oxide-tape, 4 WAVs of our own render in System/Synths/Samples/OXIDE, the CE sample root the Tape File row lists after /Waves)
+  python3 -I "$root/synth-open/tools/oxide_tape.py" stage "$dest" >&2 || { echo "package_release: the OXIDE tape files do not match releases/oxide-tape/MANIFEST.txt" >&2; exit 1; }
   # the example Scala tunings (releases/tunings/*.scl, Project Settings > Tuning > Scale file reads /Tunings)
   [ ! -d "$root/releases/tunings" ] || { mkdir -p "$dest/Tunings"; cp "$root"/releases/tunings/*.scl "$dest/Tunings/"; }
 fi
 [ -z "$ext" ] || { mkdir -p "$dest/Plugins/Ext"; cp "$ext" "$dest/Plugins/Ext/module.plg"; }
-[ -z "$modit" ] || { mkdir -p "$dest/Plugins/Ext"; cp "$modit" "$dest/Plugins/Ext/extras.plg"; }
+[ -z "$modit" ] || { mkdir -p "$dest/Plugins/Ext"; cp "$modit" "$dest/Plugins/Ext/$(python3 -I "$root/synth-open/plug/extras_name.py" "$modit")"; }
+[ -n "$modit" ] || [ -z "$kit_extras" ] || { mkdir -p "$dest/Plugins/Ext"; cp "$kit_extras" "$dest/Plugins/Ext/$(basename "$kit_extras")"; }
 cp "$root/LICENSE" "$root/NOTICE.md" "$root/UPGRADING.md" "$root/CONTRIBUTORS.md" "$docs/"
 
 # Full license texts that are files in the repository
@@ -258,7 +277,7 @@ case "$name" in
 esac
 case "$rev" in tag\ *) ;; *) rev="commit $rev" ;; esac
 # The words of the README that depend on the optional groups (none on: 14 plugin engines, CHIP among them since 1.3.0, ALCO since 1.4.0)
-nplug=14; nword=fourteen; ntotal=19; freeware="PHZ, PLK, ALCO, Console, Tube and Glue"
+nplug=14; nword=fourteen; ntotal=19; freeware="PHZ, PLK, ALCO, Console, Tube, Glue and OTT"
 nofactory="Factory patches are not part of this package."; patchesline=""
 for g in ${groups[@]+"${groups[@]}"}; do
   case "$g" in
@@ -293,7 +312,8 @@ What the card files do
 - Plugins/Synth/ holds the plugin synth engines. A synth part that uses one loads it when the part picks it, and without the file the part shows Missing and keeps its settings and its patch file. The stock CHIP engine plays CHIP, so there is no chip.plg in this zip.
 - Plugins/Master/ holds the master insert plugins.
 - Effects/ holds the optional effects. The nine Sample Editor effects are built into this image, so there are no se_*.ptfx files in this zip.
-- Waves/ holds 143 single cycle waves for ALCO Wave mode (A File and B File), flat in /Waves, from AKWF-FREE by Kristoffer Ekstrand (CC0 1.0, credit in Waves/AKWF-LICENSE.txt). Waves you already have in /Waves stay, nothing there is deleted. The full AKWF-FREE set (4,358 waves) is at https://github.com/KristofferKarlAxelEkstrand/AKWF-FREE
+- Waves/ holds 143 single cycle waves for ALCO Wave mode (A File and B File) and for the OXIDE Tape File row (the row is not shown on a card without a .wav in /Waves), flat in /Waves, from AKWF-FREE by Kristoffer Ekstrand (CC0 1.0, credit in Waves/AKWF-LICENSE.txt). Waves you already have in /Waves stay, nothing there is deleted. The full AKWF-FREE set (4,358 waves) is at https://github.com/KristofferKarlAxelEkstrand/AKWF-FREE
+- System/Synths/Samples/OXIDE/ holds four tape files for the OXIDE Tape File row (Bell_C4, Pad_C4, Pluck_C3, Thump_C2, our own sound, CC0 1.0). The row lists /Waves first and then this folder. Copy the folder with the rest of the zip.
 - Tunings/ holds five example Scala tunings (just intonation, Bohlen-Pierce, 22 shruti and the overtone series). Pick one in Project Settings > Tuning > Scale file. Put your own .scl files in the same folder.
 - No Plugins/Ext/extras.plg: the MOD and IT import and export, the custom themes, the factory self test and Capture are part of this image.
 EOF
@@ -323,9 +343,10 @@ Flash the image from this zip and not the .ptf alone, because the image needs th
 What the card files do
 - Without the synth plugins the projects that use the $nword plugin engines show Missing on those parts. A Missing part keeps its settings and its patch file.
 - When you update from 1.2.x or 1.1.0, Plugins/Synth/chip.plg is required: CHIP is no longer in the image and without chip.plg the CHIP parts show Missing.
-- Plugins/Ext/extras.plg holds the MOD and IT module. MOD import, IT import and MOD/IT export load it from the card on first use (about a second) and the image does not hold that code. It belongs to this exact image, so after a firmware update copy the extras.plg of the same release. A modit.plg from 1.4.0 is no longer read and can be deleted. Without it or with the one of another release the import and export keys say so and nothing else changes.
+- Plugins/Ext/$extras_name holds the card module of this release: MOD and IT import and export, custom themes, the factory self test, Capture and the random names, effect descriptions and long help texts. The image loads it from the card on first use (about a second). The file is named after its format version (abi1), not after the release, so every release with the same version reads the same file and a patch release brings no new file: unzip it over the old one and nothing changes. The extras.plg of 2.0.0 and the modit.plg of 1.4.0 are not read by this release and stay where they are. Without the file the import and export keys, the self test and Capture say so once, custom themes fall back to the default theme and new projects are named Untitled.
 - Effects/ holds the optional effects and the nine Sample Editor effects that are no longer in the image (se_*.ptfx: Amplifier, Overdrive, Delay, Bitcrusher, Chorus, Flanger, Equalizer, Limiter, Compressor). Without those files their rows in the Sample Editor show Missing.
-- Waves/ holds 143 single cycle waves for ALCO Wave mode (A File and B File), flat in /Waves, from AKWF-FREE by Kristoffer Ekstrand (CC0 1.0, credit in Waves/AKWF-LICENSE.txt). Waves you already have in /Waves stay, nothing there is deleted. The full AKWF-FREE set (4,358 waves) is at https://github.com/KristofferKarlAxelEkstrand/AKWF-FREE
+- Waves/ holds 143 single cycle waves for ALCO Wave mode (A File and B File) and for the OXIDE Tape File row (the row is not shown on a card without a .wav in /Waves), flat in /Waves, from AKWF-FREE by Kristoffer Ekstrand (CC0 1.0, credit in Waves/AKWF-LICENSE.txt). Waves you already have in /Waves stay, nothing there is deleted. The full AKWF-FREE set (4,358 waves) is at https://github.com/KristofferKarlAxelEkstrand/AKWF-FREE
+- System/Synths/Samples/OXIDE/ holds four tape files for the OXIDE Tape File row (Bell_C4, Pad_C4, Pluck_C3, Thump_C2, our own sound, CC0 1.0). The row lists /Waves first and then this folder. Copy the folder with the rest of the zip.
 - Tunings/ holds five example Scala tunings (just intonation, Bohlen-Pierce, 22 shruti and the overtone series). Pick one in Project Settings > Tuning > Scale file. Put your own .scl files in the same folder.${patchesline}
 EOF
 else

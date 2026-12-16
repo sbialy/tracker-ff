@@ -30,8 +30,10 @@ enum Source : uint8_t
     kSources = 2,
 };
 
-void releaseAll();                   // every key and pad the remote holds goes up
+// note(), cc() and releaseSource() run in the audio interrupt (the MIDI handlers): they only queue. The main loop plays the queue (drain)
+void releaseAll();                   // main loop: every key and pad the remote holds goes up
 void releaseSource(Source source);   // what one source holds goes up (the USB cable was pulled, no note off comes)
+void drain();                        // main loop (midiUiUpdate): the keys, pads and encoder steps the interrupt queued
 void set(bool on, uint8_t channel, uint8_t baseNote);   // channel 1..16
 bool note(uint8_t channel, uint8_t pitch, uint8_t velocity, bool down, Source source = kSourceUsb);   // true: consumed
 bool cc(uint8_t channel, uint8_t number, uint8_t value);                  // true: consumed

@@ -4,6 +4,8 @@
 #include "core_pins.h"
 #include "interruptsConfig.h"
 
+extern "C" volatile uint8_t usb_midi_tx_nowait;   // usb_midi.c (R2-14)
+
 namespace
 {
 IntervalTimer s_midiClockTimer;
@@ -16,7 +18,11 @@ void onMidiClockTimer()
     s_midiClockCallback = nullptr;
     if (cb != nullptr)
     {
+        // Priority 0: a USB MIDI clock with no free packet drops instead of spinning up to 40 ms (R2-14)
+        const uint8_t was = usb_midi_tx_nowait;
+        usb_midi_tx_nowait = 1;
         cb();
+        usb_midi_tx_nowait = was;
     }
 }
 } // namespace

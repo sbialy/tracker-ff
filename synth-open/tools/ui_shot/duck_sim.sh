@@ -16,6 +16,7 @@ PNG_DIR="${1:-}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/duck_sim.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 [ -x "$BIN" ] || { echo "duck_sim.sh: build first (make -C synth-open/tools/ui_shot)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 
 fails=0; checks=0
 pass() { checks=$((checks+1)); printf 'ok    %s\n' "$1"; }

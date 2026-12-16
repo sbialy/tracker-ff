@@ -85,6 +85,9 @@ class AudioFilterStateVariable : public AudioStream
         }
     }
 
+    // Drive mode of the overdrive stage (project.mtff drive.N via instrMods.h): 0 Clip (the stock curve, untouched), 1 Sin, 2 Fold, 3 Wrap
+    void setDriveMode(uint8_t mode) { driveMode = mode; }
+
     void setType(uint8_t type)
     {
         if (type != filterType)
@@ -106,6 +109,22 @@ class AudioFilterStateVariable : public AudioStream
         isEnabled = 0;
     }
     virtual void update(void);
+
+    // the Tracker+ and Mini voice mirror (AudioVoice.h): the running state (not the settings) of the two channels of a voice
+    bool sameStateAs(const AudioFilterStateVariable& o) const
+    {
+        return state_inputprev == o.state_inputprev && state_lowpass == o.state_lowpass && state_bandpass == o.state_bandpass &&
+               state_outputprev == o.state_outputprev && lastupdate_fmult == o.lastupdate_fmult && lastupdate_damp == o.lastupdate_damp;
+    }
+    void copyStateFrom(const AudioFilterStateVariable& o)
+    {
+        state_inputprev = o.state_inputprev;
+        state_lowpass = o.state_lowpass;
+        state_bandpass = o.state_bandpass;
+        state_outputprev = o.state_outputprev;
+        lastupdate_fmult = o.lastupdate_fmult;
+        lastupdate_damp = o.lastupdate_damp;
+    }
 
   private:
     enum
@@ -132,6 +151,7 @@ class AudioFilterStateVariable : public AudioStream
 #endif
     void update_fixed(const int16_t* in, int16_t* out, int samples);
     void update_overdrive(const int16_t* in, int16_t* out);
+    void update_drive_shaped(const int16_t* in, int16_t* out);
     void stabilize();
     int32_t lastupdate_fmult = 0;
     int32_t lastupdate_damp = 0;
@@ -145,6 +165,7 @@ class AudioFilterStateVariable : public AudioStream
     uint8_t isEnabled;
     uint8_t filterType;
     int32_t overdriveGain;
+    uint8_t driveMode = 0;
     uint8_t lastFilterType;
     uint8_t lastEnabled;
 };

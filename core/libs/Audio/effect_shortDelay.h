@@ -2,7 +2,7 @@
 #define LIBS_AUDIO_EFFECT_SHORTDELAY_H_
 #include "AudioStream.h"
 #include "stereo_sends.h"
-#ifdef AUDIO_NULL_IS_SILENCE
+#ifdef AUDIO_FX_MUTE
 #include "fx_mute_gate.h"
 #endif
 
@@ -33,6 +33,7 @@ class AudioEffectShortDelay : public AudioStream
     void setFeedback(float f);
     void setTime(float t);
     int getTime();
+    uint8_t getFeedbackRaw() const { return feedback; } // gapfill-g12 sim: 0..255
     void setRate(uint8_t r);
     void setPingpongEnable(bool pp);
 #ifdef FW_STEREO_SENDS
@@ -50,7 +51,7 @@ class AudioEffectShortDelay : public AudioStream
     {
         return silentSamplesCount >= timeInSamples;
     }
-#ifdef AUDIO_NULL_IS_SILENCE
+#ifdef AUDIO_FX_MUTE
     // Mixer Mute (fx_mute_gate.h): feed is the send mixer, muted the project's delayMute
     void setMuteFeed(AudioStream* feed) { muteGate.setFeed(feed); }
 #ifdef FW_STEREO_SENDS
@@ -88,7 +89,7 @@ class AudioEffectShortDelay : public AudioStream
 #endif
     uint32_t timeInSamples;
     uint8_t feedback;
-    bool noRefresh;
+    volatile bool noRefresh; // main loop sets it around a line rewrite, the audio interrupt reads it
     uint8_t
       isPingpong; // uint8_t allows to use conditionally execution instead conditionally branch
     bool isSync;
@@ -131,8 +132,15 @@ class AudioEffectShortDelay : public AudioStream
     // Consecutive samples (whole blocks) in which the values written to the lines that run were zero: the last timeInSamples of them
     // fill the delay window. With the filters at rest a block of silent input can be skipped bit exactly.
     uint32_t quietSamplesCount = 0;
+#endif
+#ifdef AUDIO_FX_MUTE
     FxMuteGate muteGate;
     void clearForWake();
+#ifdef PLATFORM_IMX
+    // the rare mute paths of update, out of line in flash (SRAM_ITC room)
+    void muteSleepSlow(uint8_t muteStep);
+    void muteFadeSlow(audio_block_t* left, audio_block_t* right);
+#endif
 #endif
 };
 

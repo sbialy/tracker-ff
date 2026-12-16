@@ -31,6 +31,7 @@ struct MasterModel
     bool onMaster = true;       // the Master module is the page on screen
     Disp disp = Disp::kValues;
     bool inserts = false;       // plugUiActive(): the Inserts page is up (displayType stays kValues)
+    bool tracks = false;        // trackUiActive(): the Track Settings overview is up (displayType stays kValues)
     bool delaySub = false;      // a values sub-screen (Reverb, Delay, Limiter, EQ)
     bool peeking = false;       // !showMasterVolumeOnHold
     Disp snapDisp = Disp::kValues;
@@ -38,13 +39,15 @@ struct MasterModel
     bool volumeScreen = false;  // the master volume peek is up
     int shownTitlePages = 3;
 
-    void toMaster() { inserts = false; disp = Disp::kValues; delaySub = false; }
-    void toMixer() { inserts = false; disp = Disp::kMixer; }
-    void toMixerDR() { inserts = false; disp = Disp::kMixerDelayReverb; }
+    void toMaster() { inserts = tracks = false; disp = Disp::kValues; delaySub = false; }
+    void toMixer() { inserts = tracks = false; disp = Disp::kMixer; }
+    void toMixerDR() { inserts = tracks = false; disp = Disp::kMixerDelayReverb; }
     void openInserts() { inserts = true; }
+    void openTracks() { tracks = true; }
     plugnav::Stop stop() const
     {
         if (inserts) return plugnav::Stop::kInserts;
+        if (tracks) return plugnav::Stop::kTracks;
         return disp == Disp::kValues ? plugnav::Stop::kValues
                                      : disp == Disp::kMixer ? plugnav::Stop::kMixer : plugnav::Stop::kGlobalMixer;
     }
@@ -52,11 +55,17 @@ struct MasterModel
     void switchScreen()
     {
         if (inserts) { toMaster(); return; }
+        if (tracks)
+        {
+            toMaster();
+            if (inCycle) openInserts();
+            return;
+        }
         if (disp == Disp::kValues) toMixer();
         else if (disp == Disp::kMixerDelayReverb)
         {
             toMaster();
-            if (inCycle) openInserts();
+            openTracks();
         }
         else if (disp == Disp::kMixer) toMixerDR();
     }
@@ -107,9 +116,11 @@ struct MasterModel
     void enterMaster()
     {
         onMaster = true;
+        const bool wasTracks = tracks;   // the overview is the page the module was left on: it opens again (cMasterParams::start)
         if (disp == Disp::kValues) toMaster();
         else if (disp == Disp::kMixer) toMixer();
         else toMixerDR();
+        if (wasTracks) openTracks();
     }
 };
 }   // namespace
@@ -204,12 +215,14 @@ int main()
     // ---- the Master button repeat-press cycle with the Inserts stop (plug_ui_nav.h, fMasterParams.cpp switchScreen)
     check(!insertsInCycle(0, false) && insertsInCycle(1, false) && insertsInCycle(0, true) && insertsInCycle(7, true),
           "Inserts is a stop with a plugin on the card or an assigned slot, hidden with neither");
-    check(cyclePages(true) == 4 && cyclePages(false) == 3, "titles read n/4 with the Inserts stop, n/3 without");
+    check(cyclePages(true) == 5 && cyclePages(false) == 4, "titles read n/5 with the Inserts stop, n/4 without (Track Settings is the 4th)");
     check(nextStop(Stop::kValues, true) == Stop::kMixer && nextStop(Stop::kMixer, true) == Stop::kGlobalMixer &&
-              nextStop(Stop::kGlobalMixer, true) == Stop::kInserts && nextStop(Stop::kInserts, true) == Stop::kValues,
-          "reference order with plugins: Master, Track Mixer, Global Mixer, Inserts, Master");
-    check(nextStop(Stop::kGlobalMixer, false) == Stop::kValues && nextStop(Stop::kInserts, false) == Stop::kValues,
-          "reference order without plugins: Global Mixer wraps to Master");
+              nextStop(Stop::kGlobalMixer, true) == Stop::kTracks && nextStop(Stop::kTracks, true) == Stop::kInserts &&
+              nextStop(Stop::kInserts, true) == Stop::kValues,
+          "reference order with plugins: Master, Track Mixer, Global Mixer, Track Settings, Inserts, Master");
+    check(nextStop(Stop::kGlobalMixer, false) == Stop::kTracks && nextStop(Stop::kTracks, false) == Stop::kValues &&
+              nextStop(Stop::kInserts, false) == Stop::kValues,
+          "reference order without plugins: Track Settings wraps to Master");
     for (int withPlugins = 1; withPlugins >= 0; withPlugins--)
     {
         MasterModel m;
@@ -234,7 +247,10 @@ int main()
         MasterModel c;
         c.inCycle = withPlugins;
         c.tap(); c.tap(); c.tap();
-        snprintf(what, sizeof what, "cycle (%s): third tap lands on %s", tag, withPlugins ? "Inserts" : "Master");
+        snprintf(what, sizeof what, "cycle (%s): third tap lands on Track Settings", tag);
+        check(c.stop() == Stop::kTracks && c.tracks && !c.inserts, what);
+        c.tap();
+        snprintf(what, sizeof what, "cycle (%s): fourth tap lands on %s", tag, withPlugins ? "Inserts" : "Master");
         check(c.stop() == (withPlugins ? Stop::kInserts : Stop::kValues), what);
         c.tap();
         snprintf(what, sizeof what, "cycle (%s): the tap after the last stop is Master (values, inserts closed)", tag);
@@ -284,7 +300,7 @@ int main()
         // hold from the Inserts page
         MasterModel i;
         i.inCycle = true;
-        i.tap(); i.tap(); i.tap();
+        i.tap(); i.tap(); i.tap(); i.tap();
         check(i.stop() == Stop::kInserts, "(on Inserts)");
         i.pressMaster(); i.holdMaster();
         check(i.volumeScreen && !i.inserts, "hold on Inserts shows the Master volume screen and closes Inserts");
@@ -292,7 +308,7 @@ int main()
         check(i.stop() == Stop::kValues && !i.inserts, "release returns to Master values (as before the Inserts stop)");
         // a hold never opens Inserts, whatever it starts from
         bool never = true;
-        for (int start = 0; start < 3; start++)
+        for (int start = 0; start < 4; start++)
         {
             MasterModel h;
             h.inCycle = true;
@@ -304,7 +320,7 @@ int main()
     }
     {
         // leaving by any top-row button works like leaving any Master page
-        for (int from = 0; from < 4; from++)
+        for (int from = 0; from < 5; from++)
         {
             MasterModel m;
             m.inCycle = true;

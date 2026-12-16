@@ -144,6 +144,7 @@ void cSongEditor::start(uint32_t /*options*/)
 
     pressedSongButton = false;
     exitOnButtonRelease = 0;
+    FF_SONG_TAP_START();
 
     newFileManager.updateActualPatternBitmask();
     readSong();
@@ -668,6 +669,7 @@ static void functTempo(uint8_t state)
 
 static void functEncoder(int16_t value)
 {
+    FF_SONG_TAP_SPOIL(); // Song + encoder is the tempo, not a tap
     if (SE->isBusy)
     {
         return;
@@ -1193,6 +1195,10 @@ void cSongEditor::changeSelectedPlayListPattern(int value)
 
 static void functPads(uint8_t pad, uint8_t state, int16_t)
 {
+    if (state == buttonPress)
+    {
+        FF_SONG_TAP_SPOIL(); // a pad while Song is held: not a tap
+    }
     if (SE->isBusy)
     {
         return;
@@ -1532,6 +1538,7 @@ static void functSwitchModeSong(uint8_t state)
 {
     if (state == buttonPress)
     {
+        FF_SONG_TAP_PRESS();
         if (SE->selectedPlace == 2)
         {
             return;
@@ -1543,6 +1550,7 @@ static void functSwitchModeSong(uint8_t state)
     }
     else if (state == buttonHold)
     {
+        FF_SONG_TAP_SPOIL(); // a long press is the peek, not a tap
         if (!SE->pressedSongButton)
         {
             SE->selectedPlace = 2;
@@ -1565,6 +1573,7 @@ static void functSwitchModeSong(uint8_t state)
         else
         {
             SE->activateLabelsBorder();
+            FF_SONG_TAP_RELEASE();
         }
     }
 }

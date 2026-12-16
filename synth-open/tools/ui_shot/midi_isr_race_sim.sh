@@ -10,6 +10,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 BIN="${1:-$ROOT/build/ui-shot/ui_shot}"
 [ -x "$BIN" ] || { echo "no $BIN (make -C synth-open/tools/ui_shot)"; echo "RESULT: RED (no binary)"; exit 1; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fails=0

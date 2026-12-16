@@ -16,6 +16,18 @@ namespace pm_read
 {
 constexpr int32_t kMax16Bit = 65535;
 
+// Oscillator Scan: the read position in the window a move leaves, [oldLs, oldLe), for the read position ip of the new window that starts at winLs.
+// The two have the same loop length unless Loop Start or End changed between the two moves (review 2.1 finding 14): then the position past the
+// old window's end wraps into it, so the read stays inside the old loop (and inside the sample when that window is the last cycle)
+static inline int32_t scanOldIndex(int32_t ip, int32_t winLs, int32_t oldLs, int32_t oldLe)
+{
+    const int32_t idx = oldLs + (ip - winLs);
+    if (idx < oldLe)
+        return idx;
+    const int32_t len = oldLe - oldLs;
+    return len > 0 ? oldLs + (idx - oldLs) % len : oldLs;
+}
+
 // in[0] and in[1] with one 32 bit load
 static inline __attribute__((always_inline)) void load2(const int16_t* in, int32_t& a, int32_t& b)
 {

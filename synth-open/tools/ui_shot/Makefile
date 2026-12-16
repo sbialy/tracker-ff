@@ -9,16 +9,17 @@ DEVTOOLS_WANT := $(CONSOLE)
 include $(ROOT)/devtools.mk
 # SAN=address,undefined: the same build with sanitizers (own OUT, make does not track flags)
 SAN     ?=
-# STACKMODEL=1: core/ and synth-open/ code calls the hooks of host_stackmodel.cpp, a virtual ARM stack (UISHOT_STACK_FRAMES=frame table)
+# STACKMODEL=1: core/ and synth-open/ code calls the hooks of host_stackmodel.cpp, a virtual ARM stack (UISHOT_STACK_FRAMES=frame table, synth-open/tools/stack/README.md)
 STACKMODEL ?=
 # EXTHOOKS=1: the runtime extension hooks of the one image (FEATURE_EXT_HOOKS, synth-open/ext_module.cpp): the loader rules run in
 # develop mode, the host never enters the console module (its image id is 0, a card module is refused), every hook stays null.
 # EXTHOOKS=1 also builds MOD/IT the way the release image has it (FEATURE_MODIT_MODULE): the three sources renamed (synth-open/modit/modit_names.h)
 # behind modit_dispatch.cpp, the image's forwarders (core/FileManager/fileManagerModit.cpp) call them through ext_hooks.modit, which
-# ext_module.cpp sets once /Plugins/Ext/modit.plg passed the loader rules (tools/modit/make_host_module.py writes a file that does)
+# ext_module.cpp sets once /Plugins/Ext/extras-abi<major>.plg passed the loader rules (tools/modit/make_host_module.py writes a file that does)
 EXTHOOKS ?=
 # MODIT_ID / MODIT_RUN (EXTHOOKS=1): the release image's id (CRC-32 of its flash, 0x...) and the run address of its extension slot (0x...) that the host's loader rules
-# compare modit.plg with (synth-open/ext_module.cpp, its host branch). Both set: only the release's own modit.plg is accepted. Unset: the stand-in module of make_host_module.py
+# compare the console module.plg with (synth-open/ext_module.cpp, its host branch). The extras file does not use them (it is bound to the extras ABI), a different MODIT_ID
+# stands for another build of the same ABI (extras_ver_sim.sh)
 MODIT_ID ?=
 MODIT_RUN ?=
 # USB_MSC=1: the USB drive of the original (FEATURE_USB_MSC): Config > USB > Storage, Config > Features > USB drive, the card gate
@@ -91,6 +92,8 @@ OVERLAY_SRCS := ptfx_loader.cpp fSampleEdit.cpp plug_synth.cpp mtAudioEngine.cpp
 CORE_DIRS := source libs interface effector FileManager Exporter AudioEngine synth
 CORE_CPP  := $(foreach d,$(CORE_DIRS),$(shell cd $(CORE) && find $(d) -name '*.cpp'))
 CORE_CPP  := $(filter-out $(foreach o,$(OVERLAY_SRCS),%/$(o)),$(CORE_CPP))
+# the picker and the keyboard of the sample editor effects are Tracker+ and Mini only (core/makefile leaves them out of the original image)
+CORE_CPP  := $(if $(PLUS_SIM),$(CORE_CPP),$(filter-out %/ptfx_picker.cpp %/fSampleEditPicker.cpp,$(CORE_CPP)))
 SO_OVERLAY := $(filter plug_host.cpp plug_insert.cpp plug_synth.cpp open_cold.cpp,$(OVERLAY_SRCS))
 CORE_CPP  := $(filter-out $(foreach e,$(filter-out $(SYNTH_ENGINES_SEL),$(SYNTH_ENGINES_ALL) CHIP),$(SYNTH_ENGINE_CORE_SRCS_$(e))),$(CORE_CPP))
 CORE_C    := $(shell cd $(CORE) && find libs -name '*.c')
@@ -114,10 +117,10 @@ endif
 CONSOLE_OBJS := $(patsubst %.cpp,$(OBJ)/devtools/core/%.o,$(DEVTOOLS_CORE_SRCS)) $(patsubst %.cpp,$(OBJ)/devtools/host/%.o,$(DEVTOOLS_HOST_SRCS)) \
         $(if $(DEVTOOLS_HOST_SRCS),$(OBJ)/plat/Keys.o)
 # Every master insert source comes from its module repository: Tape, Lo-Fi, BBD, Phaser and the Dirt wrapper from tracker-effects-os,
-# Console, Tube and Glue from tracker-effects (private). ui_shot.sh puts their source at the pinned tag into $(EXT) (engines/external.py), without it
+# Console, Tube, Glue and OTT from tracker-effects (private). ui_shot.sh puts their source at the pinned tag into $(EXT) (engines/external.py), without it
 # it writes a stub with the same entry point and the two inserts show as failed to load. Standalone, the rule below writes the stub
 EXT       ?= $(OUT)/external
-PLUG_EXT_C := ot_tape_plug ot_lofi_plug ot_bbd_plug ot_phaser_plug ff_console_plug ff_tube_plug ff_glue_plug ff_sweepgate_plug ff_dustbed_plug ff_monobass_plug
+PLUG_EXT_C := ot_tape_plug ot_lofi_plug ot_bbd_plug ot_phaser_plug ff_console_plug ff_tube_plug ff_glue_plug ff_ott_plug ff_sweepgate_plug ff_dustbed_plug ff_monobass_plug
 EXCLUDE   := $(shell cat $(HERE)/exclude.txt 2>/dev/null | grep -v '^\#')
 
 MODIT_SRCS := FileManager/fileManagerImportMod.cpp FileManager/fileManagerImportIt.cpp FileManager/fileManagerExportToMod.cpp
@@ -133,7 +136,10 @@ OBJS := $(patsubst %.cpp,$(OBJ)/core/%.o,$(filter-out $(EXCLUDE),$(CORE_CPP))) \
 # compiled into the sim, with the NXP USB and LPUART layer below them stubbed by host_imxmidi.cpp (imx_stub/). The ARDUINO define of the MK66 host
 # build is undone for them: the IMX image has none (midi_Defs.h would include Arduino.h). Raw MIDI goes in below the driver (usbmidi / dinmidi)
 .DEFAULT_GOAL := all
-IMXM_INC := -I$(HERE)/imx_stub -I$(ROOT)/platforms/imx/usb -I$(ROOT)/platforms/imx/source/Drivers -I$(ROOT)/platforms/imx/3rdparty/MIDI
+# IMXM_SRC: the directory the driver sources UsbMidiImpl.cpp / UartMidiImpl.cpp are taken from. Only imx_midi_mutant.sh sets it (a copy with one deliberate
+# break, own OUT, make does not track it), the headers still come from platforms/imx/source
+IMXM_SRC ?= $(ROOT)/platforms/imx/source
+IMXM_INC := -I$(HERE)/imx_stub -I$(ROOT)/platforms/imx/usb -I$(ROOT)/platforms/imx/source/Drivers -I$(ROOT)/platforms/imx/3rdparty/MIDI -I$(ROOT)/platforms/imx/source
 IMXM_FLAGS := -w -UARDUINO $(IMXM_INC)
 # usb_midi.c finds composite.h, usb_device_config.h and usb_device_descriptor.h of the real USB stack next to itself (a quote include looks in the
 # including file's directory first): their include guards are defined, so the stub types of imx_midi_stub.h are the ones it sees
@@ -141,12 +147,12 @@ IMXM_GUARDS := -D_USB_DEVICE_COMPOSITE_H_ -D_USB_DEVICE_CONFIG_H_ -D_USB_DEVICE_
 ifeq ($(PLUS_SIM),1)
 OBJS += $(OBJ)/imxmidi/usb_midi.o $(OBJ)/imxmidi/UsbMidiImpl.o $(OBJ)/imxmidi/UartMidiImpl.o
 $(OBJ)/host/host_platform.o $(OBJ)/host/host_imxmidi.o: CXXFLAGS += $(IMXM_INC)
-$(OBJ)/imxmidi/%.o: $(ROOT)/platforms/imx/source/%.cpp $(GEN)/.stamp
+$(OBJ)/imxmidi/%.o: $(IMXM_SRC)/%.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) $(IMXM_FLAGS) -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) $(IMXM_FLAGS) -MMD -MP -MT $@ -c $< -o $@
 $(OBJ)/imxmidi/usb_midi.o: $(ROOT)/platforms/imx/usb/usb_midi.c $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CCC) $(CFLAGS) $(IMXM_FLAGS) $(IMXM_GUARDS) -MMD -MP -c $< -o $@
+	$(CCC) $(CFLAGS) $(IMXM_FLAGS) $(IMXM_GUARDS) -MMD -MP -MT $@ -c $< -o $@
 endif
 
 INC := -I$(HERE) -I$(GEN)/inc -I$(GEN)/src -I$(GEN)/libs/Audio -I$(GEN)/libs/Audio/utility -I$(GEN)/libs/Audio/Polyverb -I$(GEN)/libs -I$(CORE)/include -I$(CORE)/config -I$(CORE)/source -I$(CORE)/synth -I$(CORE)/libs \
@@ -158,14 +164,14 @@ INC := -I$(HERE) -I$(GEN)/inc -I$(GEN)/src -I$(GEN)/libs/Audio -I$(GEN)/libs/Aud
 # The feature defines come from the release flavour (config/ff_release.mk, the list make original-release compiles with), never a copy here.
 # The sim knobs only take flags out of it, each for a named reason (synth-open/tools/ff_flags_check.sh proves EXTHOOKS=1 USB_MSC=1 == the release
 # core minus FF_SIM_BRIDGE_ONLY_DEFS):
-#   EXTHOOKS unset   no FEATURE_EXT_HOOKS / FEATURE_MODIT_MODULE / FEATURE_CAPTURE_MODULE / FEATURE_THEME_MODULE / FEATURE_SELFTEST_MODULE
+#   EXTHOOKS unset   no FEATURE_EXT_HOOKS / FEATURE_MODIT_MODULE / FEATURE_CAPTURE_MODULE / FEATURE_THEME_MODULE / FEATURE_SELFTEST_MODULE / FEATURE_TEXT_MODULE
 #                    (the plain sim, the goldens of most sims)
 #   USB_MSC unset    no FEATURE_USB_MSC (the drive rows need host_drive.h)
 #   PARTS=0          no FEATURE_PARTS (the compat runs of parts_sim.sh)
 #   SKIPBACK=1       no FEATURE_NO_SKIPBACK: Skip-back is built (EXTHOOKS=1, skipback_sim.sh, the 1.5 code the release leaves out)
 #   BRIDGE unset     no FF_SIM_BRIDGE_ONLY_DEFS (the Sample Editor effects as card bytes run only on the emulator bridge)
 include $(ROOT)/config/ff_release.mk
-SIM_FF_OFF := $(if $(filter 1,$(EXTHOOKS)),,-DFEATURE_EXT_HOOKS -DFEATURE_MODIT_MODULE -DFEATURE_CAPTURE_MODULE -DFEATURE_THEME_MODULE -DFEATURE_SELFTEST_MODULE) $(if $(filter 1,$(USB_MSC)),,-DFEATURE_USB_MSC) \
+SIM_FF_OFF := $(if $(filter 1,$(EXTHOOKS)),,-DFEATURE_EXT_HOOKS -DFEATURE_MODIT_MODULE -DFEATURE_CAPTURE_MODULE -DFEATURE_THEME_MODULE -DFEATURE_SELFTEST_MODULE -DFEATURE_TEXT_MODULE) $(if $(filter 1,$(USB_MSC)),,-DFEATURE_USB_MSC) \
   $(if $(filter 0,$(PARTS)),-DFEATURE_PARTS) $(if $(filter 1,$(SKIPBACK)),-DFEATURE_NO_SKIPBACK) $(if $(filter 1,$(BRIDGE)),,$(FF_SIM_BRIDGE_ONLY_DEFS)) $(addprefix -D,$(FF_STEREO_IO_ALL))
 SIM_FF_DEFS := $(filter-out $(SIM_FF_OFF),$(FF_RELEASE_CORE_DEFS)) $(filter -DFEATURE_USB_AUDIO,$(FF_RELEASE_PLATFORM_DEFS)) $(SYNTH_ENGINE_DEFINES)
 DEFS := -DAUDIO_PERFORMANCE_INFO_ENABLED -DMEMORY_USAGE_INFO_ENABLED -D__NEWLIB__ -DKINETISK -D__MK66FX1M0__ -DF_CPU=180000000 \
@@ -176,7 +182,7 @@ DEFS := -DAUDIO_PERFORMANCE_INFO_ENABLED -DMEMORY_USAGE_INFO_ENABLED -D__NEWLIB_
   "-D_GLIBCXX_THROW_OR_ABORT(x)=__builtin_abort()" "-Dstatic_assert(...)="
 # the Tracker+ core (as core/makefile adds them for PLATFORM=IMX): FEATURE_SYNTH is already on. FEATURE_SEND_DUCK stays on (P11)
 ifeq ($(PLUS_SIM),1)
-DEFS := $(filter-out -DFEATURE_NO_SKIPBACK -DFEATURE_USB_AUDIO -DFEATURE_THEME_MODULE -DFEATURE_SELFTEST_MODULE,$(DEFS)) -DPLATFORM_IMX -DUISHOT_PLUS -DFEATURE_FF_FEATURES -DFEATURE_EXT_IMX -DFEATURE_SYNTH_PATCHFX $(if $(filter MINI,$(PRODUCT)),-DTRACKER_MINI)
+DEFS := $(filter-out -DFEATURE_NO_SKIPBACK -DFEATURE_USB_AUDIO -DFEATURE_THEME_MODULE -DFEATURE_SELFTEST_MODULE -DFEATURE_TEXT_MODULE,$(DEFS)) -DPLATFORM_IMX -DUISHOT_PLUS -DFEATURE_FF_FEATURES -DFEATURE_EXT_IMX -DFEATURE_SYNTH_PATCHFX $(if $(filter MINI,$(PRODUCT)),-DTRACKER_MINI)
 endif
 # poly-stereo-io: the compile time flags of the stereo steps (make OUT=... SIO_DEFS="-DFEATURE_STEREO_REC -DFEATURE_RADIO_STEREO")
 DEFS += $(SIO_DEFS)
@@ -238,6 +244,8 @@ $(OBJ)/host/%.o $(OBJ)/so/%.o $(OBJ)/plugfx/%.o $(OBJ)/devtools/core/%.o $(OBJ)/
 $(OBJ)/plugfx/%.o: CFLAGS += -w
 $(OBJ)/gen/ext_module.cpp.o $(OBJ)/gen/plug_host.cpp.o $(OBJ)/gen/plug_insert.cpp.o $(OBJ)/gen/plug_synth.cpp.o $(OBJ)/gen/open_cold.cpp.o $(OBJ)/gen/open_synth.cpp.o: CXXFLAGS += -w
 endif
+# the FT812 rasteriser is the hottest code of every sim (about 60 % of the CPU of a capture_sim run, rect/blend per pixel): -O2, no -ffast-math, so the pixels stay bit identical
+$(OBJ)/host/eve_model.o: CXXFLAGS += $(if $(SAN),,-O2)
 CXXFLAGS := $(SANFLAGS) -std=gnu++20 $(OPT) -g -fno-rtti -fno-exceptions -include cstdint -include assert.h -fno-strict-aliasing -ferror-limit=20 $(WARN) $(INC) $(DEFS)
 CFLAGS   := $(SANFLAGS) $(OPT) -g -fno-strict-aliasing $(WARN) $(INC) $(DEFS)
 
@@ -262,17 +270,19 @@ endif
 $(patsubst %.cpp,$(OBJ)/core/%.o,$(MODIT_SRCS)) $(OBJ)/modit/modit_dispatch.o: CXXFLAGS += $(if $(filter 1,$(EXTHOOKS)),-include $(SO)/modit/modit_names.h)
 $(OBJ)/modit/modit_dispatch.o: $(SO)/modit/modit_dispatch.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) -MMD -MP -MT $@ -c $< -o $@
 
 # linked to a temp name and renamed (a new inode): a relink while sims run this binary (a sim's own make of the same OUT in run_tests'
 # pool) never changes the file a running process maps, macOS kills a process whose executable is rewritten under it (tape_range_sim
 # measured 0.0 ms for one run, poly-test-speed-r3)
 $(OUT)/ui_shot: $(OBJS)
-	$(CXX) -o $@.tmp.$$$$ $(OBJS) $(LDFLAGS) -lz && mv -f $@.tmp.$$$$ $@
-	@# the symbols of the host's own objects, and the symbol table of the link with a host/firmware flag per function: host_heapmodel.cpp
-	@# (UISHOT_HEAP=device) serves the host's own allocations from the system heap, uncounted
-	@nm -U -j $(filter $(OBJ)/host/%.o $(OBJ)/devtools/host/%.o $(OBJ)/plat/%.o,$(OBJS)) 2>/dev/null | grep -v ':$$' | sed 's/^_//' | sort -u > $(OUT)/host_syms.txt
-	@python3 -I $(HERE)/host_symtab.py $@ $(OUT)/host_syms.txt > $(OUT)/host_symtab.txt
+	@# gapfill-modsfix: the two symbol tables are written to temp names and renamed BEFORE the binary (a rename, never an in place `>`): a sim that
+	@# starts while a make relinks this OUT read a cut or empty host_symtab.txt (plus_smoke rc=139 in a loaded TIER=all: haveSyms false, every host
+	@# allocation counted in the IMX heap model, the 25 MB EveModel buffer returned null before the guard was armed)
+	t=$@.tmp.$$$$ && $(CXX) -o $$t $(OBJS) $(LDFLAGS) -lz && \
+	nm -U -j $(filter $(OBJ)/host/%.o $(OBJ)/devtools/host/%.o $(OBJ)/plat/%.o,$(OBJS)) 2>/dev/null | grep -v ':$$' | sed 's/^_//' | sort -u > $(OUT)/host_syms.txt.tmp.$$$$ && \
+	python3 -I $(HERE)/host_symtab.py $$t $(OUT)/host_syms.txt.tmp.$$$$ > $(OUT)/host_symtab.txt.tmp.$$$$ && \
+	mv -f $(OUT)/host_syms.txt.tmp.$$$$ $(OUT)/host_syms.txt && mv -f $(OUT)/host_symtab.txt.tmp.$$$$ $(OUT)/host_symtab.txt && mv -f $$t $@
 	@# host_heapmodel.o needs the arena allocator of the firmware (new_arena.h) when this tree has it
 
 $(GEN)/.stamp: $(HERE)/gen_overlay.py
@@ -281,26 +291,26 @@ $(GEN)/.stamp: $(HERE)/gen_overlay.py
 # make 3.81 (macOS) takes the first matching pattern rule: the specific ones go first
 $(OBJ)/core/libs/Audio/%.o: $(GEN)/libs/Audio/%.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) -MMD -MP -MT $@ -c $< -o $@
 $(OBJ)/core/libs/Audio/%.o: $(GEN)/libs/Audio/%.c $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CCC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CCC) $(CFLAGS) -MMD -MP -MT $@ -c $< -o $@
 $(OBJ)/core/%.o: $(CORE)/%.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) $(INSTR) -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) $(INSTR) -MMD -MP -MT $@ -c $< -o $@
 $(OBJ)/core/%.o: $(CORE)/%.c $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CCC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CCC) $(CFLAGS) -MMD -MP -MT $@ -c $< -o $@
 $(OBJ)/so/%.o: $(SO)/%.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) $(INSTR) -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) $(INSTR) -MMD -MP -MT $@ -c $< -o $@
 $(OBJ)/gen/%.o: $(GEN)/src/% $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) -I$(CORE)/interface/sampleRecorder -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) -I$(CORE)/interface/sampleRecorder -MMD -MP -MT $@ -c $< -o $@
 # the master plugins' own sources, natively, with the entry point renamed per file (host_twins.cpp)
 $(OBJ)/plugfx/%.o: $(EXT)/%.c $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CCC) $(CFLAGS) -Dplug_entry=plug_entry_$* -MMD -MP -c $< -o $@
+	$(CCC) $(CFLAGS) -Dplug_entry=plug_entry_$* -MMD -MP -MT $@ -c $< -o $@
 # kept after the build, so an unchanged stub does not rebuild its object
 .SECONDARY: $(patsubst %,$(EXT)/%.c,$(PLUG_EXT_C))
 $(EXT)/%.c:
@@ -309,13 +319,13 @@ $(EXT)/%.c:
 # CONSOLE=1 (console checkout): the console sources, and the firmware's own key queue with host stand-ins for the Teensy core headers
 $(OBJ)/devtools/core/%.o: $(DEVTOOLS_CORE_DIR)/%.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) -MMD -MP -MT $@ -c $< -o $@
 $(OBJ)/devtools/host/%.o: $(DEVTOOLS_HOST_DIR)/%.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) -MMD -MP -MT $@ -c $< -o $@
 $(OBJ)/plat/Keys.o: $(ROOT)/platforms/mk66/3rdparty/Buttons/Keys.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) -I$(DEVTOOLS_HOST_STUBS) -I$(ROOT)/platforms/mk66/3rdparty/I2C -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) -I$(DEVTOOLS_HOST_STUBS) -I$(ROOT)/platforms/mk66/3rdparty/I2C -MMD -MP -MT $@ -c $< -o $@
 $(OBJ)/host/host_heapmodel.o: CXXFLAGS += -I$(ROOT)/platforms/mk66/3rdparty/teensy_core
 # PLATFORM=IMX: the heap model of host_imxheap.cpp takes the size of the image's heap from its linker script (`_HeapSize = 0x...;`), the
 # start comes from a map at run time (UISHOT_IMX_HEAP_MAP) or is 8 aligned. The master insert host's direct malloc / free (plug_host.cpp
@@ -328,7 +338,7 @@ $(OBJ)/so/plug_host.o: CXXFLAGS += -include $(HERE)/imx_heap_shim.h
 endif
 $(OBJ)/host/%.o: $(HERE)/%.cpp $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(CXXC) $(CXXFLAGS) -MMD -MP -c $< -o $@
+	$(CXXC) $(CXXFLAGS) -MMD -MP -MT $@ -c $< -o $@
 
 # BRIDGE=1: bridge-check proves the pinned library is linked (nm finds uc_open, uc_close in ui_shot) and runs uc_smoke.c, a standalone uc_open / map / run / uc_close
 .PHONY: bridge-check
@@ -340,7 +350,7 @@ bridge-check: $(OUT)/ui_shot
 
 # BRIDGE=1: the bridge unit test (host_ucbridge_test.cc): every synth .plg of BRIDGE_CARD rendered through host_ucbridge from native code,
 # byte compared with the prototype's renders in BRIDGE_REF (synth-open/tools/emu_parity/run.sh output, uc_<name>.f32)
-BRIDGE_CARD ?= $(HOME)/prj/poly/build/emu/card-200/Plugins/Synth
+BRIDGE_CARD ?= $(HOME)/prj/poly/build/emu/current/card/Plugins/Synth
 BRIDGE_REF ?= $(HOME)/prj/poly/build/emu-parity/run1
 .PHONY: bridge-test
 bridge-test: $(OUT)/ui_shot $(OUT)/host_ucbridge_test
@@ -361,7 +371,7 @@ $(OUT)/host_synthcheck_test: $(HERE)/host_synthcheck_test.cc $(OBJ)/host/host_uc
 # BRIDGE=1: the insert and .ptfx proof of emu parity T6 (host_ucbridge_fx_test.cc): every master insert .plg and Sample Editor .ptfx of BRIDGE_FX_CARD
 # (Plugins/Master, Effects) run through host_ucbridge, byte compared with the Python Unicorn reference of emu_parity/fx_ref.py (the image's own libm).
 # bridge-fx-ref makes the reference (PY needs unicorn 2.1.4 and numpy, TOOLCHAIN=.../arm-none-eabi- for nm), bridge-fx-test compares
-BRIDGE_FX_CARD ?= $(HOME)/prj/poly/build/emu/card-200
+BRIDGE_FX_CARD ?= $(HOME)/prj/poly/build/emu/current/card
 BRIDGE_FX_REF ?= $(ROOT)/build/bridge-fx-ref
 PYENV_DIR ?= $(HOME)/prj/poly/build/pyenv
 # the pinned python (synth-open/tools/pyenv.sh makes it), an explicit PY= wins

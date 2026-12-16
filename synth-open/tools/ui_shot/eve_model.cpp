@@ -1,4 +1,5 @@
 // FT812 model, see eve_model.h. Host only.
+#include <array>
 #include "eve_model.h"
 
 #include "FT81x.h"   // CMD_* ids and the format constants of the firmware's own FT812 library
@@ -43,7 +44,12 @@ inline uint32_t dV2F(int x, int y) { return (1u << 30) | ((uint32_t(x) & 32767u)
 
 EveModel::EveModel() : ramg_(kRamG, 0), frame_(kW * kH, 0xFF000000u), work_(kW * kH, 0xFF000000u)
 {
+    for (auto& u : undo_) { u.old.reserve(kUndoBytes); u.cur.reserve(kUndoBytes); }
     dl_.reserve(kDlWords);
+    chipDl_[0].assign(kDlWords, 0);
+    chipDl_[1].assign(kDlWords, 0);
+    pendDl_.reserve(kDlWords);   // the lazy raster's copy of a list never allocates later
+    verts_.reserve(8);
 }
 
 void EveModel::getImgProps(uint32_t& addr, uint32_t& w, uint32_t& h)
@@ -57,13 +63,64 @@ void EveModel::writeDataRAMG(const uint8_t* d, uint32_t n, uint32_t dst)
 {
     HostFaultSuspend keep;
     if (dst + n > kRamG) { errors_++; log_ += "writeDataRAMG out of range\n"; return; }
+    ramgWillWrite(dst, n);   // a pending list reads its bitmaps from RAM_G as it is now
     memcpy(&ramg_[dst], d, n);
+}
+
+namespace
+{
+// the model's ROM font table (display.cpp fontMetrics reads the pointer at 0x2FFFFC, then 148 B per font 16..31): zero metrics
+constexpr uint32_t kRomFontPtr = 0x2FFFFC, kRomFontTable = 0x2E0000;
 }
 
 void EveModel::readDataRAMG(uint8_t* d, uint32_t n, uint32_t src)
 {
+    if (src == kRomFontPtr && n == 4) { const uint32_t t = kRomFontTable; memcpy(d, &t, 4); return; }
+    if (src >= kRomFontTable && src < kRomFontTable + 16 * 148)
+    {
+        // ROM fonts are not in the host build: the metrics of the first custom font stand in (as textRun does on the coprocessor
+        // path), and bitmapAt draws a ROM handle with that font's bitmap. Zero metrics drew ROM text (cSimpleText) blank
+        stats.romTextCalls++;
+        memset(d, 0, n);
+        uint32_t p = 0;
+        if (romSubstitute(&p) > 0) { const uint32_t k = n < 148 ? n : 148; if (p + k <= kRamG) memcpy(d, &ramg_[p], k); }
+        return;
+    }
     if (src + n > kRamG) { memset(d, 0, n); return; }
     memcpy(d, &ramg_[src], n);
+}
+
+// MCU display lists (display.cpp continueUpload): words go to the back buffer at a byte offset
+void EveModel::writeDisplayList(uint32_t offset, const uint32_t* words, uint32_t count)
+{
+    HostFaultSuspend keep;
+    const uint32_t at = offset / 4;
+    if (at + count > uint32_t(kDlWords)) { errors_++; log_ += "writeDisplayList past RAM_DL\n"; count = at < uint32_t(kDlWords) ? uint32_t(kDlWords) - at : 0; }
+    for (uint32_t i = 0; i < count; i++) chipDl_[back_][at + i] = words[i];
+}
+
+// REG_DLSWAP: the back buffer is shown (rendered now, the model has no frame wait), up to its DISPLAY word
+void EveModel::swapDisplayList()
+{
+    HostFaultSuspend keep;
+    const std::vector<uint32_t>& b = chipDl_[back_];
+    dl_.clear();
+    for (int i = 0; i < kDlWords; i++) { dl_.push_back(b[size_t(i)]); if (b[size_t(i)] == 0) break; }
+    swapRendered();
+}
+
+// a swap of whatever list dl_ holds: stats, the debug dump, the render, and the two buffers trade places
+void EveModel::swapRendered()
+{
+    if (dl_.empty() || dl_.back() != 0) emit(0);
+    if (const char* dp = getenv("UISHOT_EVE_DL"))
+    {   // debug: every frame's display list as hex words appended to the file (one frame header line, one word per line)
+        if (FILE* f = fopen(dp, "a")) { fprintf(f, "# frame %zu words\n", dl_.size()); for (uint32_t w : dl_) fprintf(f, "%08x\n", w); fclose(f); }
+    }
+    stats.frameWords = uint32_t(dl_.size());
+    if (stats.frameWords > stats.frameWordsMax) stats.frameWordsMax = stats.frameWords;
+    render();
+    back_ ^= 1;
 }
 
 // Device limit: the MK66 writes a list in one SPI burst at RAM_CMD + offset, the address wraps inside the 4 KB ring and REG_CMD_WRITE
@@ -200,14 +257,9 @@ void EveModel::exec(uint32_t id)
     {
         case CMD_DLSTART: dl_.clear(); break;
         case CMD_SWAP:
-            if (dl_.empty() || dl_.back() != 0) emit(0);
-            if (const char* dp = getenv("UISHOT_EVE_DL"))
-            {   // debug: every frame's display list as hex words appended to the file (one frame header line, one word per line)
-                if (FILE* f = fopen(dp, "a")) { fprintf(f, "# frame %zu words\n", dl_.size()); for (uint32_t w : dl_) fprintf(f, "%08x\n", w); fclose(f); }
-            }
-            stats.frameWords = uint32_t(dl_.size());
-            if (stats.frameWords > stats.frameWordsMax) stats.frameWordsMax = stats.frameWords;
-            render();
+            // the coprocessor built its list in the back buffer: it is the shown one after the swap
+            for (size_t i = 0; i < dl_.size() && i < size_t(kDlWords); i++) chipDl_[back_][i] = dl_[i];
+            swapRendered();
             break;
         case CMD_SETBASE: base_ = int(A()); break;
         case CMD_LOADIDENTITY: { int32_t i[6] = {65536, 0, 0, 0, 65536, 0}; memcpy(m_, i, sizeof m_); break; }
@@ -276,12 +328,12 @@ void EveModel::exec(uint32_t id)
             std::vector<uint8_t> tmp(num, 0);
             if (src >= kRamDl) { for (uint32_t i = 0; i < num; i++) { const size_t wi = (src - kRamDl + i) / 4; tmp[i] = wi < dl_.size() ? uint8_t(dl_[wi] >> (8 * ((src - kRamDl + i) & 3))) : 0; } }
             else if (src + num <= kRamG) memcpy(tmp.data(), &ramg_[src], num);
-            if (dst < kRamG && dst + num <= kRamG) memcpy(&ramg_[dst], tmp.data(), num);
+            if (dst < kRamG && dst + num <= kRamG) { ramgWillWrite(dst, num); memcpy(&ramg_[dst], tmp.data(), num); }
             else { errors_++; log_ += "MEMCPY out of RAM_G\n"; }
             break;
         }
-        case CMD_MEMZERO: { const uint32_t p = A(), n = A(); if (p + n <= kRamG) memset(&ramg_[p], 0, n); break; }
-        case CMD_MEMSET: { const uint32_t p = A(), v = A(), n = A(); if (p + n <= kRamG) memset(&ramg_[p], int(v & 0xFF), n); break; }
+        case CMD_MEMZERO: { const uint32_t p = A(), n = A(); if (p + n <= kRamG) { ramgWillWrite(p, n); memset(&ramg_[p], 0, n); } break; }
+        case CMD_MEMSET: { const uint32_t p = A(), v = A(), n = A(); if (p + n <= kRamG) { ramgWillWrite(p, n); memset(&ramg_[p], int(v & 0xFF), n); } break; }
         case CMD_SETFONT2:
         {
             // the chip rewrites the handle's BITMAP_SOURCE to the address of glyph 0 (the glyph of 'first' minus first cells), so a cell
@@ -361,6 +413,7 @@ void EveModel::exec(uint32_t id)
             // width of 1600 and 240 rows and then reads 3200 bytes per row, so rows are 800 pixels at 4 bytes here, whatever w says.
             const uint32_t fmt = A(), ptr = A(), xy = A(), wh = A();
             const int y0 = int(int16_t(xy >> 16)), rows = int(int16_t(wh >> 16));
+            settle();   // the frame is read (and RAM_G is written after it)
             if (fmt != 0x20) { errors_++; log_ += "SNAPSHOT2: only ARGB8 is modelled\n"; break; }
             for (int r = 0; r < rows; r++)
             {
@@ -435,14 +488,67 @@ void EveModel::render()
     swaps_++;
     // the frame starts with the default graphics context. The bitmap handle table survives (the firmware sets the font
     // handles once, in the display list of loadFont); SAVE_CONTEXT and RESTORE_CONTEXT save and restore it with the context
+    // the list runs for its state now (handle table, opcode counters), the pixels are drawn when the frame is read (rasterPending)
+    memcpy(pendBmp_, bmp_, sizeof bmp_);
+    pendDl_.assign(dl_.begin(), dl_.end());
+    pend_ = true;
+    undoN_ = 0;
+    undoBytes_ = 0;
+    g_ = Gfx();
+    sp_ = 0;
+    verts_.clear();
+    rasterOn_ = false;
+    draw(dl_.data(), dl_.size());
+    rasterOn_ = true;
+    flushPrim();
+}
+
+void EveModel::ramgWillWrite(uint32_t dst, uint32_t n)
+{
+    if (!pend_ || n == 0) return;
+    // keep the bytes this write replaces for the pending list (bounded: a big write or a long run of them draws the list first)
+    if (undoN_ >= kUndoMax || undoBytes_ + n > kUndoBytes || size_t(dst) + n > ramg_.size()) { settle(); return; }
+    Undo& u = undo_[undoN_++];
+    u.dst = dst;
+    u.old.assign(ramg_.begin() + dst, ramg_.begin() + dst + n);
+    u.cur.resize(n);
+    undoBytes_ += n;
+}
+
+void EveModel::rasterPending()
+{
+    HostFaultSuspend keep;
+    pend_ = false;
+    Bitmap post[32];
+    memcpy(post, bmp_, sizeof post);
+    const Stats counted = stats;   // the list was counted when it was swapped, the pixel pass must not count it again
+    const Gfx gKeep = g_;          // the state pass left the context where the list ended: so does the pixel pass
+    const int spKeep = sp_;
+    Gfx stackKeep[4];
+    memcpy(static_cast<void*>(stackKeep), static_cast<const void*>(stack_), sizeof stack_);
+    Bitmap bstackKeep[4][32];
+    memcpy(bstackKeep, bstack_, sizeof bstack_);
+    // RAM_G as it was at the swap: the bytes written since come out of the log (newest first), and go back after the pass
+    for (size_t i = 0; i < undoN_; i++) memcpy(undo_[i].cur.data(), &ramg_[undo_[i].dst], undo_[i].cur.size());
+    for (size_t i = undoN_; i-- > 0;) memcpy(&ramg_[undo_[i].dst], undo_[i].old.data(), undo_[i].old.size());
+    memcpy(bmp_, pendBmp_, sizeof bmp_);
     g_ = Gfx();
     sp_ = 0;
     verts_.clear();
     // a new frame renders on top of nothing: clear to the DL's own CLEAR
     for (auto& p : work_) p = 0xFF000000u;
-    draw(dl_.data(), dl_.size());
+    draw(pendDl_.data(), pendDl_.size());
     flushPrim();
     frame_ = work_;
+    for (size_t i = 0; i < undoN_; i++) memcpy(&ramg_[undo_[i].dst], undo_[i].cur.data(), undo_[i].cur.size());
+    undoN_ = 0;
+    undoBytes_ = 0;
+    stats = counted;
+    memcpy(bmp_, post, sizeof bmp_);
+    g_ = gKeep;
+    sp_ = spKeep;
+    memcpy(static_cast<void*>(stack_), static_cast<const void*>(stackKeep), sizeof stack_);
+    memcpy(bstack_, bstackKeep, sizeof bstack_);
 }
 
 void EveModel::blend(int x, int y, float sr, float sg, float sb, float sa)
@@ -450,14 +556,34 @@ void EveModel::blend(int x, int y, float sr, float sg, float sb, float sa)
     if (x < 0 || y < 0 || x >= kW || y >= kH) return;
     if (x < g_.scX || y < g_.scY || x >= g_.scX + g_.scW || y >= g_.scY + g_.scH) return;
     uint32_t& d = work_[size_t(y) * kW + x];
-    const float da = ((d >> 24) & 255) / 255.0f, dr = float((d >> 16) & 255), dg = float((d >> 8) & 255), db = float(d & 255);
+    auto q = [](float v) { return uint32_t(v < 0 ? 0 : (v > 255 ? 255 : v + 0.5f)); };
+    if (g_.colorMask != 15)
+    {   // COLOR_MASK (the MCU gradient writes the ramp into the alpha channel, then blends colour only): the masked channels keep their value
+        const uint32_t old = d;
+        const int keep = g_.colorMask;
+        g_.colorMask = 15;
+        blend(x, y, sr, sg, sb, sa);
+        g_.colorMask = keep;
+        uint32_t m = 0;
+        if (!(keep & 8)) m |= 0x00FF0000u;
+        if (!(keep & 4)) m |= 0x0000FF00u;
+        if (!(keep & 2)) m |= 0x000000FFu;
+        if (!(keep & 1)) m |= 0xFF000000u;
+        d = (d & ~m) | (old & m);
+        return;
+    }
+    // an opaque source over SRC_ALPHA / ONE_MINUS_SRC_ALPHA (the default blend): fs is 1 and fd is 0, so the destination drops out exactly
+    // (x * 1 + y * 0 is x for the finite 0..255 values here) and the alpha is 1: the same pixel without the divide and the mixes
+    if (sa == 1.0f && g_.blendSrc == 2 && g_.blendDst == 4) { d = (q(255.0f) << 24) | (q(sr) << 16) | (q(sg) << 8) | q(sb); return; }
+    // the destination alpha as float: the 256 values of the division by 255, once (the same quotients)
+    static const std::array<float, 256> kDa = [] { std::array<float, 256> t{}; for (int i = 0; i < 256; i++) t[size_t(i)] = i / 255.0f; return t; }();
+    const float da = kDa[(d >> 24) & 255], dr = float((d >> 16) & 255), dg = float((d >> 8) & 255), db = float(d & 255);
     auto fac = [&](int f) -> float {
         switch (f) { case 0: return 0; case 1: return 1; case 2: return sa; case 3: return da; case 4: return 1 - sa; case 5: return 1 - da; default: return 0; }
     };
     const float fs = fac(g_.blendSrc), fd = fac(g_.blendDst);
     // colour channels are premultiplied by the factor, the factor is the source alpha (SRC_ALPHA) or a constant
     const float nr = sr * fs + dr * fd, ng = sg * fs + dg * fd, nb = sb * fs + db * fd, na = sa * fs + da * fd;
-    auto q = [](float v) { return uint32_t(v < 0 ? 0 : (v > 255 ? 255 : v + 0.5f)); };
     d = (q(na * 255.0f) << 24) | (q(nr) << 16) | (q(ng) << 8) | q(nb);
 }
 
@@ -472,12 +598,14 @@ void EveModel::rect(float x0, float y0, float x1, float y1, float rad)
     // measured on a unit (bench c03, c04, c09, c21: the soft button bar, LINE_WIDTH 8, colour 10 comes out as 5 over the whole bar, LINE_WIDTH 16 and 24 as 10): a
     // rect with an explicit LINE_WIDTH between 2 and 15 draws at LINE_WIDTH/16 of its alpha, also inside the box
     const float al = (g_.color[3] / 255.0f) * ((g_.lineWidth >= 2 && g_.lineWidth < 16) ? g_.lineWidth / 16.0f : 1.0f);
+    // inside the box dx and dy are 0 and sqrtf(0) is 0: the coverage is one constant for every such pixel, no sqrt there (bit identical)
+    const float covIn = clamp01(0.5f + rad - 0.0f);
     for (int y = by0; y <= by1; y++)
         for (int x = bx0; x <= bx1; x++)
         {
             const float cx = x + 0.5f, cy = y + 0.5f;
             const float dx = std::max(std::max(x0 - cx, cx - x1), 0.0f), dy = std::max(std::max(y0 - cy, cy - y1), 0.0f);
-            const float cov = clamp01(0.5f + rad - sqrtf(dx * dx + dy * dy));
+            const float cov = (dx == 0.0f && dy == 0.0f) ? covIn : clamp01(0.5f + rad - sqrtf(dx * dx + dy * dy));
             if (cov > 0) blend(x, y, g_.color[0], g_.color[1], g_.color[2], cov * al);
         }
 }
@@ -544,7 +672,12 @@ void EveModel::gradient(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1
 static void texel(const std::vector<uint8_t>& ram, uint32_t base, uint32_t fmt, uint32_t stride, int x, int y, float out[4])
 {
     const uint32_t row = base + uint32_t(y) * stride;
-    auto byteAt = [&](uint32_t off) -> uint32_t { return (row + off) < ram.size() ? ram[row + off] : 0; };
+    auto byteAt = [&](uint32_t off) -> uint32_t {
+        const uint32_t a = row + off;
+        // the ROM gradient ramp of the MCU gradient (DisplayList.cpp gradient, BITMAP_SOURCE 0x200065, L8 512 x 1)
+        if (a >= 0x200065u && a < 0x200065u + 512u) { const int v = int(a - 0x200065u) - 128; return uint32_t(v < 0 ? 0 : (v > 255 ? 255 : v)); }
+        return a < ram.size() ? ram[a] : 0;
+    };
     switch (fmt)
     {
         case fL1: { const uint32_t b = byteAt(uint32_t(x) >> 3); out[3] = ((b >> (7 - (x & 7))) & 1) * 255.0f; out[0] = out[1] = out[2] = 255; break; }
@@ -560,16 +693,46 @@ static void texel(const std::vector<uint8_t>& ram, uint32_t base, uint32_t fmt, 
     }
 }
 
+// The stand-in for a ROM font: the lowest custom font handle (1..15). Fonts are bound by display list words (display.cpp bindFonts,
+// no CMD_SETFONT2 on the MCU path), so the metric block is found in RAM_G: 148 B before the glyph of the font's first character,
+// its format, stride and height (offsets 128, 132, 140) equal to the handle's. *metrics gets the block's address
+int EveModel::romSubstitute(uint32_t* metrics) const
+{
+    auto le = [this](uint32_t a) { return uint32_t(ramg_[a]) | (uint32_t(ramg_[a + 1]) << 8) | (uint32_t(ramg_[a + 2]) << 16) | (uint32_t(ramg_[a + 3]) << 24); };
+    for (int h = 1; h < 16; h++)
+    {
+        const Bitmap& b = bmp_[h];
+        if (b.stride == 0 || b.height == 0) continue;
+        const uint32_t cell = b.stride * b.height;
+        for (uint32_t first = 0; first < 128; first++)
+        {
+            const uint32_t at = b.source + first * cell;
+            if (at < 148 || at > kRamG) continue;
+            const uint32_t m = at - 148;
+            if (le(m + 128) == b.format && le(m + 132) == b.stride && le(m + 140) == b.height)
+            {
+                if (metrics) *metrics = m;
+                return h;
+            }
+        }
+    }
+    return -1;
+}
+
 void EveModel::bitmapAt(int ox, int oy, int handle, int cell)
 {
-    const Bitmap& b = bmp_[handle & 31];
+    int h = handle & 31;
+    // a ROM font handle (16..31) the firmware never set up itself: the stand-in custom font of readDataRAMG
+    if (h >= 16 && !font_[h].set && bmp_[h].stride == 0 && bmp_[h].source == 0) { const int sub = romSubstitute(nullptr); if (sub > 0) h = sub; }
+    const Bitmap& b = bmp_[h];
     stats.fmt[b.format & 31]++;
-    if (!b.width || !b.bheight) return;
+    // FT81x: a BITMAP_SIZE of 0 (with BITMAP_SIZE_H 0) is 2048 pixels (the MCU gradient draws its ramp over the whole screen that way)
+    const uint32_t bw = b.width ? b.width : 2048u, bh = b.bheight ? b.bheight : 2048u;
     const uint32_t cellBytes = b.stride * b.height;
     const uint32_t base = (b.source + uint32_t(cell) * cellBytes) & 0x3FFFFF;
     // transform: a b c / d e f, 8.8 (c f 16.8). The 1.15 form (p bit) is not emitted by the firmware.
-    const float A = b.xf[0] / (b.p[0] ? 32768.0f : 256.0f), B = b.xf[1] / (b.p[1] ? 32768.0f : 256.0f), C = b.xf[2] / 256.0f;
-    const float D = b.xf[3] / (b.p[2] ? 32768.0f : 256.0f), E = b.xf[4] / (b.p[3] ? 32768.0f : 256.0f), F = b.xf[5] / 256.0f;
+    const float A = g_.xf[0] / (g_.p[0] ? 32768.0f : 256.0f), B = g_.xf[1] / (g_.p[1] ? 32768.0f : 256.0f), C = g_.xf[2] / 256.0f;
+    const float D = g_.xf[3] / (g_.p[2] ? 32768.0f : 256.0f), E = g_.xf[4] / (g_.p[3] ? 32768.0f : 256.0f), F = g_.xf[5] / 256.0f;
     // pixels in one source row (stride bytes). A source column past it is transparent on the chip: the Song column headers draw 8 px wide L4 glyphs
     // (stride 4) in a 16 x 16 BITMAP_SIZE box turned by 270 degrees and the unit shows no second copy of the glyph, the model read the next row there
     int rowPx;
@@ -582,23 +745,34 @@ void EveModel::bitmapAt(int ox, int oy, int handle, int cell)
         default: rowPx = int(b.stride) / 2; break;
     }
     const float al = g_.color[3] / 255.0f;
-    for (uint32_t dy = 0; dy < b.bheight; dy++)
-        for (uint32_t dx = 0; dx < b.width; dx++)
+    // only the pixels of the box that the screen and the scissor keep (a 2048 box is the whole screen)
+    const int xa = std::max({0, g_.scX, ox}), xb = std::min({kW, g_.scX + g_.scW, ox + int(bw)});
+    const int ya = std::max({0, g_.scY, oy}), yb = std::min({kH, g_.scY + g_.scH, oy + int(bh)});
+    // a transparent texel changes the pixel only when the blend does not scale the source by its alpha (the gradient's ONE, ZERO pass)
+    const bool alphaBlend = g_.blendSrc == 2;
+    for (int py = ya; py < yb; py++)
+        for (int px = xa; px < xb; px++)
         {
+            const uint32_t dx = uint32_t(px - ox), dy = uint32_t(py - oy);
             const float fx = A * dx + B * dy + C, fy = D * dx + E * dy + F;
             int sxp = int(floorf(fx)), syp = int(floorf(fy));
             float t[4] = {0, 0, 0, 0};
-            bool inside = sxp >= 0 && syp >= 0 && sxp < int(b.width) && syp < int(b.bheight) && sxp < rowPx;
-            if (b.wrapx == 1 && b.width) sxp = ((sxp % int(b.width)) + int(b.width)) % int(b.width), inside = syp >= 0 && syp < int(b.bheight);
-            if (!inside) continue;
-            if (syp >= int(b.height)) continue;
+            const int sw = int(b.width ? b.width : 2048u), sh = int(b.bheight ? b.bheight : 2048u);
+            bool inside = sxp >= 0 && syp >= 0 && sxp < sw && syp < sh && sxp < rowPx;
+            if (b.wrapx == 1) sxp = ((sxp % sw) + sw) % sw, inside = syp >= 0 && syp < sh && sxp < rowPx;
+            if (b.wrapy == 1 && b.height) syp = ((syp % int(b.height)) + int(b.height)) % int(b.height), inside = inside || (sxp >= 0 && sxp < sw && sxp < rowPx);
+            if (!inside || syp >= int(b.height))
+            {
+                if (!alphaBlend) blend(px, py, g_.color[0], g_.color[1], g_.color[2], 0);
+                continue;
+            }
             texel(ramg_, base, b.format, b.stride, sxp, syp, t);
             const bool alphaOnly = b.format == fL1 || b.format == fL2 || b.format == fL4 || b.format == fL8;
             const float r = alphaOnly ? g_.color[0] : t[0] * g_.color[0] / 255.0f;
             const float g = alphaOnly ? g_.color[1] : t[1] * g_.color[1] / 255.0f;
             const float bl = alphaOnly ? g_.color[2] : t[2] * g_.color[2] / 255.0f;
             const float a = (t[3] / 255.0f) * al;
-            if (a > 0) blend(ox + int(dx), oy + int(dy), r, g, bl, a);
+            if (a > 0 || !alphaBlend) blend(px, py, r, g, bl, a);
         }
 }
 
@@ -606,6 +780,11 @@ void EveModel::flushPrim() { verts_.clear(); }
 
 void EveModel::vertex(int x, int y)
 {
+    if (!rasterOn_)
+    {   // state pass: no pixel, only what bitmapAt counts
+        if (g_.prim == kBitmaps) stats.fmt[bmp_[g_.handle & 31].format & 31]++;
+        return;
+    }
     // vertex coordinates are in 1/(1<<vfrac) pixel after the translate
     const float scale = 1.0f / float(1 << g_.vfrac);
     const float fx = (x + g_.vtx) * scale, fy = (y + g_.vty) * scale;
@@ -681,24 +860,25 @@ void EveModel::doDlWord(uint32_t w)
         case 16: g_.color[3] = uint8_t(w); break;
         // BITMAP_TRANSFORM_A..E: bit 17 is the format flag p (0 = 8.8, 1 = 1.15), the signed value is the 17 bits below it. Bit 16 is the SIGN of the
         // value, the model once took it for p, so every negative coefficient (the -256 of the 270 degree rotation of the vertical Song and Performance labels) was read as 1.15 and divided by 128
-        case 21: { Bitmap& b = bmp_[g_.handle & 31]; b.p[0] = (w >> 17) & 1; b.xf[0] = sx(w, 17); break; }
-        case 22: { Bitmap& b = bmp_[g_.handle & 31]; b.p[1] = (w >> 17) & 1; b.xf[1] = sx(w, 17); break; }
-        case 23: bmp_[g_.handle & 31].xf[2] = sx(w, 24); break;
-        case 24: { Bitmap& b = bmp_[g_.handle & 31]; b.p[2] = (w >> 17) & 1; b.xf[3] = sx(w, 17); break; }
-        case 25: { Bitmap& b = bmp_[g_.handle & 31]; b.p[3] = (w >> 17) & 1; b.xf[4] = sx(w, 17); break; }
-        case 26: bmp_[g_.handle & 31].xf[5] = sx(w, 24); break;
+        case 21: g_.p[0] = (w >> 17) & 1; g_.xf[0] = sx(w, 17); break;
+        case 22: g_.p[1] = (w >> 17) & 1; g_.xf[1] = sx(w, 17); break;
+        case 23: g_.xf[2] = sx(w, 24); break;
+        case 24: g_.p[2] = (w >> 17) & 1; g_.xf[3] = sx(w, 17); break;
+        case 25: g_.p[3] = (w >> 17) & 1; g_.xf[4] = sx(w, 17); break;
+        case 26: g_.xf[5] = sx(w, 24); break;
         case 27: g_.scX = int((w >> 11) & 2047); g_.scY = int(w & 2047); break;
         case 28: g_.scW = int((w >> 12) & 4095); g_.scH = int(w & 4095); break;
         case 31: flushPrim(); g_.prim = int(w & 15); break;
         case 33: flushPrim(); g_.prim = 0; break;
         case 34: if (sp_ < 4) { memcpy(bstack_[sp_], bmp_, sizeof bmp_); stack_[sp_++] = g_; } break;
         case 35: if (sp_ > 0) { g_ = stack_[--sp_]; memcpy(bmp_, bstack_[sp_], sizeof bmp_); } break;
+        case 32: g_.colorMask = int(w & 15); break;   // COLOR_MASK
         case 38:
             if (w & 4)
             {
                 const int xa = std::max(0, g_.scX), xb = std::min(kW, g_.scX + g_.scW), ya = std::max(0, g_.scY), yb = std::min(kH, g_.scY + g_.scH);
                 const uint32_t c = (uint32_t(g_.clearColor[3]) << 24) | (uint32_t(g_.clearColor[0]) << 16) | (uint32_t(g_.clearColor[1]) << 8) | g_.clearColor[2];
-                for (int y = ya; y < yb; y++) for (int x = xa; x < xb; x++) work_[size_t(y) * kW + x] = c;
+                if (rasterOn_) for (int y = ya; y < yb; y++) for (int x = xa; x < xb; x++) work_[size_t(y) * kW + x] = c;
             }
             break;
         case 39: g_.vfrac = int(std::min<uint32_t>(w & 7, 4)); break;
@@ -718,7 +898,7 @@ void EveModel::draw(const uint32_t* words, size_t n)
             if (i + 4 < n)
             {
                 const uint32_t p0 = words[i + 1], c0 = words[i + 2], p1 = words[i + 3], c1 = words[i + 4];
-                gradient(int16_t(p0 & 0xFFFF), int16_t(p0 >> 16), c0, int16_t(p1 & 0xFFFF), int16_t(p1 >> 16), c1);
+                if (rasterOn_) gradient(int16_t(p0 & 0xFFFF), int16_t(p0 >> 16), c0, int16_t(p1 & 0xFFFF), int16_t(p1 >> 16), c1);
             }
             i += 4;
             continue;
@@ -737,6 +917,7 @@ void EveModel::draw(const uint32_t* words, size_t n)
 // ------------------------------------------------------------------------------------------------------------------
 bool EveModel::savePng(const char* path) const
 {
+    settle();
     std::vector<uint8_t> raw;
     raw.reserve(size_t(kH) * (kW * 3 + 1));
     for (int y = 0; y < kH; y++)

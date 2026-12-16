@@ -31,6 +31,7 @@
 #   L  Performance Insert: what Performance plays (track 1 switched to pattern 2, track 3 muted) becomes a Part after the
 #      selected one, a second Insert appends after it, the Parts view shows them
 #   M  Arrange keys: F3 Go to Start, F4 Go to End, Shift + F3 the Part that played last, the window follows the playing Part
+#   Y  Song tap (2.1): a clean tap of Song on the Song screen switches Patterns <-> Parts, Song + encoder is still the tempo, the hold is still the peek
 #   V  Build: the arrows reach the Length and Repeats fields (cursor box), the encoder edits them, saved and restored (ref/parts-arrows.md)
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED (...)" (exit 1).
 set -uo pipefail
@@ -44,6 +45,7 @@ fail=0
 bad() { echo "FAIL: $*"; fail=$((fail+1)); }
 ok() { echo "ok: $*"; }
 [ -x "$BIN" ] || { echo "no $BIN"; echo "RESULT: RED (no binary)"; exit 1; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 [ -x "$BIN0" ] || { echo "no $BIN0 (make -C synth-open/tools/ui_shot PARTS=0)"; echo "RESULT: RED (no binary)"; exit 1; }
 
 run() { # run BIN SD LOG SCRIPT
@@ -564,6 +566,84 @@ echo "### V2 Arrange (Rec off) is unchanged: Left / Right still go to the table 
 SDV3="$W/sdV3"; rm -rf "$SDV3"; mkdir -p "$SDV3"
 run "$BIN" "$SDV3" "$W/V3.log" "$SETUP;$S4;$RB;tap Rec;tap Right 20;enc 3;parts"
 grep '^part 0 ' "$W/V3.log" | tail -1 | grep -q 'part 0 len 0 rep 1 ' && ok "Arrange: no Length or Repeats edit from the arrows" || bad "V arrange: $(grep '^part 0 ' "$W/V3.log" | tail -1)"
+echo "### W watchdog kick in Bake, Parts list edits under the lock (poly-rev210-r2-parts: finding 7, R2-12)"
+# Three Parts of pattern 1 on tracks 1 and 2, Part n repeats n times and transposes track 1 by n (pat.tsp.n): every Part has tsp[0] = repeats, so a
+# list record that is half moved (part[] moved, tsp[] not yet) shows as a pair that does not belong together
+SDW="$W/sdW"; rm -rf "$SDW"; mkdir -p "$SDW"
+WP='pat.parts.mode 1\npat.part.1 01010000000000000000000000000000 16 1 1 0\npat.part.2 01010000000000000000000000000000 16 2 1 0\npat.part.3 01010000000000000000000000000000 16 3 1 0\npat.tsp.1 01000000000000000000000000000000\npat.tsp.2 02000000000000000000000000000000\npat.tsp.3 03000000000000000000000000000000'
+run "$BIN" "$SDW" "$W/W0.log" "pattern 1; plen 16; setstep 0 0 60 48 0 0 0 0; setstep 1 0 62 49 0 0 0 0; dirty; pattern 2; wait 300; pattern 1; wait 300"
+run "$BIN" "$SDW" "$W/W1.log" "wait 500; put Workspace/project.mtff tffproj 1\\n$WP"
+cp -R "$SDW" "$W/sdW2"
+# W1 Bake kicks the watchdog once per pattern it writes (3 distinct Parts, 3 patterns), the main loop does not come round in the call
+run "$BIN" "$SDW" "$W/W2.log" "wait 500; tap Song; wait 300; wdogkicks; tap F5; wait 400; wdogkicks; parts"
+[ "$(grep -a '^wdogkicks' "$W/W2.log" | tr '\n' ' ')" = "wdogkicks 0 wdogkicks 3 " ] && grep -aq '^playlist ' "$W/W2.log" && ok "Bake kicked the watchdog 3 times for 3 patterns written (0 before)" || bad "W bake kicks: $(grep -a '^wdogkicks\|^playlist' "$W/W2.log" | tr '\n' '|')"
+# W2 Delete of the playing Part (Build mode, Shift + Delete, F8), W3 Insert after it, with the audio interrupt standing in at the points between
+# the moves of part[], start[] and tsp[]: under the lock it is deferred (as the CPU does), a torn record would be counted
+RACE='wait 500; tap Song; wait 300; audio 1; tap F2; wait 400; tap Rec; wait 200; partsrace on'
+run "$BIN" "$W/sdW2" "$W/W3.log" "$RACE; hold Shift; tap Delete; unhold Shift; wait 100; tap F8; wait 200; partsrace show; partsrace on; tap Insert; wait 100; partsrace show; parts"
+RACE_OUT=$(grep -a '^partsrace' "$W/W3.log" | tail -4 | tr '\n' '|')
+[ "$(grep -a '^partsrace' "$W/W3.log" | sed -n 2p)" = "partsrace fired 0 torn 0 deferred 1" ] && ok "Delete of the playing Part: the interrupt point inside the moves was deferred, no torn record read" || bad "W Delete race: [$RACE_OUT]"
+[ "$(grep -a '^partsrace' "$W/W3.log" | sed -n 4p)" = "partsrace fired 0 torn 0 deferred 1" ] && ok "Insert after the playing Part: the interrupt point inside the moves was deferred" || bad "W Insert race: [$RACE_OUT]"
+grep -a '^parts count 3 ' "$W/W3.log" | tail -1 | grep -q ' playing 1 ' && ok "the list edits ran while the Part played (3 Parts again after Delete + Insert)" || bad "W list after the edits: $(grep -a '^parts count' "$W/W3.log" | tail -1 | cut -c1-60)"
+
+echo "### W4 Insert and Delete before the playing Part: the playing index follows its record (poly-rev210-r9-leftovers: R2-12 s_cur)"
+# Part 3 (index 2, repeats 3, tsp 3) plays. Shift + Insert at Part 1 puts a copy before it: the playing Part is index 3 now, and the transpose the
+# sequencer reads (tsp[cur]) is still its own 3. Delete of Part 1 moves it back to index 1. Before the fix cur stayed 2 (the slot number)
+cp -R "$W/sdW2" "$W/sdW4"; cp -R "$W/sdW2" "$W/sdW5"
+PLAY3='wait 500; tap Song; wait 300; audio 1; tap Down; tap Down; wait 100; tap F2; wait 400; tap Rec; wait 200; tap Up; tap Up; wait 100'
+run "$BIN" "$W/sdW4" "$W/W4.log" "$PLAY3; parts; hold Shift; tap Insert; unhold Shift; wait 100; parts; tsp 0"
+grep -a '^parts count 3 ' "$W/W4.log" | head -1 | grep -q ' playing 1 cur 2 ' && ok "W4 setup: Part 3 (index 2) plays" || bad "W4 setup: $(grep -a '^parts count' "$W/W4.log" | head -1 | cut -c1-70)"
+grep -a '^parts count 4 ' "$W/W4.log" | tail -1 | grep -q ' playing 1 cur 3 ' && ok "Insert before the playing Part: it plays as index 3 (followed its record)" || bad "W4 Insert: $(grep -a '^parts count' "$W/W4.log" | tail -1 | cut -c1-70)"
+grep -aq '^tsp 0 3$' "$W/W4.log" && ok "the sequencer still reads the playing Part's own transpose (3)" || bad "W4 tsp: $(grep -a '^tsp ' "$W/W4.log" | tr '\n' '|')"
+# W5: Part 2 (index 1, tsp 2) plays, Delete of Part 1 moves it to index 0 (the clamp of changed() cannot hide a stale index here: 2 Parts left)
+PLAY2='wait 500; tap Song; wait 300; audio 1; tap Down; wait 100; tap F2; wait 400; tap Rec; wait 200; tap Up; wait 100'
+run "$BIN" "$W/sdW5" "$W/W5.log" "$PLAY2; hold Shift; tap Delete; unhold Shift; wait 100; tap F8; wait 200; parts; tsp 0"
+grep -a '^parts count 2 ' "$W/W5.log" | tail -1 | grep -q ' playing 1 cur 0 ' && ok "Delete before the playing Part: it plays as index 0" || bad "W5 Delete: $(grep -a '^parts count' "$W/W5.log" | tail -1 | cut -c1-70)"
+grep -aq '^tsp 0 2$' "$W/W5.log" && ok "after the Delete the sequencer reads transpose 2 (not Part 3's)" || bad "W5 tsp: $(grep -a '^tsp ' "$W/W5.log" | tr '\n' '|')"
+
+echo "### X Part writeback after a failed source read (Astra 04, review 2.1 1212)"
+# the H start (PartsTest plays, edit mode), then every read of pattern_01.mtp fails (cardfaults, host_simcard.cpp) while an edit of track 3 is
+# stored, writes still go through. Before the fix the store took the failed read as an empty pattern and wrote it back with only the edited
+# track: tracks 1 and 2 of pattern 1 (60 and 62 on step 0) were silence. Now the store stops, the source keeps its bytes while the card
+# fails and the edit is stored once it reads again
+cp -R "$SD" "$W/sdX"; SDX="$W/sdX"
+run "$BIN" "$SDX" "$W/X.log" 'projopen /Projects PartsTest;tap Song;wait 300;tap Up 3;tap F6;audio 1;tap F2;wait 100;tap Pattern;wait 100;tap Rec;wait 50;cardfaults read=pattern_01.mtp@0;setstep 2 8 50 50 0 0 0 0;dirty;wait 1000;parts;cardfaults -;wait 1000;parts;tap Play;wait 300;audio 0'
+XS1=$(grep -a '^parts count' "$W/X.log" | sed -n 1p | sed 's/.* stored \([0-9]*\).*/\1/'); XS2=$(grep -a '^parts count' "$W/X.log" | sed -n 2p | sed 's/.* stored \([0-9]*\).*/\1/')
+[ "${XS1:-x}" = 0 ] && ok "X1 no pattern written while the source does not read (stored ${XS1:-?})" || bad "X1 stored while the read failed: ${XS1:-?}"
+[ "${XS2:-0}" -ge 1 ] && ok "X2 the edit is stored once the card reads again (stored ${XS2:-?})" || bad "X2 the edit was not stored after the card recovered: ${XS2:-?}"
+run "$BIN" "$SDX" "$W/X2.log" 'pattern 1;step 0 0;step 1 0;step 2 8'
+grep -aq '^step 0 0 note 60 ' "$W/X2.log" && grep -aq '^step 1 0 note 62 ' "$W/X2.log" && ok "X3 tracks 1 and 2 of pattern 1 kept their notes" || bad "X3 pattern 1 lost tracks: $(grep -a '^step' "$W/X2.log" | tr '\n' ' ')"
+grep -aq '^step 2 8 note 50 ' "$W/X2.log" && ok "X4 pattern 1 has the edit of track 3" || bad "X4 pattern 1 lacks the edit: $(grep -a '^step 2 8' "$W/X2.log")"
+
+echo "### Y Song tap (2.1): a clean Song tap on the Song screen switches Patterns <-> Parts"
+# PartsTest opens with its view stored in the list. A tap on Song from the Pattern screen only enters (no switch). Then a tap switches, again
+# switches back. Song + encoder is the tempo and does not switch, Song held with the hold event is the peek (back to the Pattern screen at the
+# release, no switch), another key while Song is held spoils the tap, Shift + Song and Shift + F8 still switch
+yviews() { grep -a '^parts count' "$1" | sed 's/.* view \([01]\) .* screen \([a-z]*\).*/\1\2/' | tr '\n' ' '; }
+SDY="$W/sdY"; cp -R "$SD" "$SDY"
+run "$BIN" "$SDY" "$W/Y.log" 'projopen /Projects PartsTest;tap Pattern;wait 300;parts;tap Song;wait 300;parts;tap Song;wait 300;parts;tap Song;wait 300;parts;tap Song;wait 300;parts'
+YSEQ=$(yviews "$W/Y.log")
+Y0=$(echo "$YSEQ" | cut -d' ' -f2 | sed 's/song//'); Y1=$((1 - ${Y0:-0}))
+echo "$YSEQ" | grep -qE "^[01]pattern ${Y0}song ${Y1}song ${Y0}song ${Y1}song \$" && ok "Y1 Pattern -> Song enters in view $Y0, taps switch $Y1 $Y0 $Y1" || bad "Y1 tap sequence: [$YSEQ]"
+run "$BIN" "$SDY" "$W/Y2.log" 'projopen /Projects PartsTest;tap Pattern;wait 300;tap Song;wait 300;proj;parts;hold Song;enc 3;unhold Song;wait 300;proj;parts;hold Song;enc -1;unhold Song;wait 200;proj;parts'
+Y2T=$(grep -a '^proj tempo' "$W/Y2.log" | sed 's/proj tempo //' | tr '\n' ' '); Y2V=$(yviews "$W/Y2.log")
+echo "$Y2T" | awk '{exit !($2==$1+3 && $3==$2-1)}' && ok "Y2 Song + encoder changes the tempo ($Y2T)" || bad "Y2 tempo: [$Y2T]"
+echo "$Y2V" | awk '{exit !($1==$2 && $2==$3)}' && ok "Y3 Song + encoder does not switch the view ($Y2V)" || bad "Y3 views: [$Y2V]"
+run "$BIN" "$SDY" "$W/Y4.log" 'projopen /Projects PartsTest;tap Pattern;wait 300;parts;hold Song;repeat Song 3;wait 200;parts;unhold Song;wait 300;parts'
+Y4=$(yviews "$W/Y4.log")
+echo "$Y4" | awk '{exit !($1 ~ /pattern$/ && $2 ~ /song$/ && $3 ~ /pattern$/ && substr($2,1,1)==substr($3,1,1))}' && ok "Y4 hold-peek: Song held shows the Song screen, the release goes back to the Pattern screen ($Y4)" || bad "Y4 peek: [$Y4]"
+run "$BIN" "$SDY" "$W/Y5.log" 'projopen /Projects PartsTest;tap Pattern;wait 300;tap Song;wait 300;parts;hold Song;tap Left;unhold Song;wait 300;parts;hold Song;tap Rec;unhold Song;tap Rec;wait 300;parts;hold Song;repeat Song 2;unhold Song;wait 300;parts'
+Y5=$(yviews "$W/Y5.log")
+echo "$Y5" | awk '{exit !($1==$2 && $2==$3)}' && ok "Y5 another key or a hold while Song is held spoils the tap ($Y5)" || bad "Y5 spoiled taps: [$Y5]"
+run "$BIN" "$SDY" "$W/Y5b.log" 'projopen /Projects PartsTest;tap Pattern;wait 300;tap Song;wait 300;parts;hold Song;pad 3;unhold Song;wait 300;parts;tap Song;wait 300;tap Song;wait 300;hold Song;pad 3;unhold Song;wait 300;parts'
+Y5b=$(yviews "$W/Y5b.log")
+echo "$Y5b" | awk '{exit !($1==$2 && $3==$2)}' && ok "Y5b a pad while Song is held spoils the tap in either view ($Y5b)" || bad "Y5b pad: [$Y5b]"
+run "$BIN" "$SDY" "$W/Y6.log" 'projopen /Projects PartsTest;tap Pattern;wait 300;tap Song;wait 300;parts;hold Shift;tap Song;unhold Shift;wait 300;parts;hold Shift;tap F8;unhold Shift;wait 300;parts;hold Shift;tap Song;unhold Shift;wait 300;parts'
+Y6=$(yviews "$W/Y6.log")
+echo "$Y6" | awk '{exit !($2!=$1 && $3==$1 && $4!=$1)}' && ok "Y6 Shift + Song and Shift + F8 still switch and the Shift + Song release is no tap ($Y6)" || bad "Y6 shifted switches: [$Y6]"
+run "$BIN" "$SDY" "$W/Y7.log" 'projopen /Projects PartsTest;tap Pattern;wait 300;tap Song;wait 300;audio 1;tap F2;wait 300;tap Song;wait 300;parts'
+grep -a '^parts count' "$W/Y7.log" | tail -1 | grep -q ' play 1 ' && ok "Y7 a tap while a Part plays keeps the view (the switch is refused)" || bad "Y7 playing tap: $(grep -a '^parts count' "$W/Y7.log" | tail -1 | cut -c1-120)"
+
 echo "### model errors"
 grep -l 'model errors\|signal ' "$W"/*.log && bad "ui_shot model errors or a crash" || ok "no model error, no crash"
 

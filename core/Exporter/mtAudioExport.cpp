@@ -5,6 +5,7 @@
 #include "VoiceStreamManager.h"
 #include "fileManager.h"
 #include "mtAudioEngine.h"
+#include "modfx_base.h"
 #include "mtSequencer.h"
 #include "stereoPairs.h"
 
@@ -52,6 +53,11 @@ extern void unmuteAudioOutByKey();
 
 __NOINIT(EXTERNAL_RAM) static char stemsPaths[mtAudioExport::stem_totalCount][PATCH_SIZE];
 __NOINIT(EXTERNAL_RAM) static char stemsRawPath[PATCH_SIZE];
+// Astra 03: the files THIS export created (bit per stem, kRawCreated for the raw file). Cancel and the error path remove only these, never a
+// file of an earlier export whose path is still in stemsPaths / stemsRawPath
+static uint32_t s_createdFiles;
+constexpr uint32_t kRawCreated = 1u << 31;
+static_assert(mtAudioExport::stem_totalCount < 31, "a created bit per stem and one for the raw file");
 
 mtAudioExport exporter;
 
@@ -73,8 +79,23 @@ void mtAudioExport::init(FileSystem* fileSystem)
 
 void mtAudioExport::setOnLastStep()
 {
+    if (repeatLeft)
+    {   // the song wrapped to its first pattern and plays on: the voices and the send tails of the pass that ended run into the next one
+        repeatLeft--;
+        return;
+    }
     sequencer.stop();
     lastSequenceStep = true;
+}
+
+void mtAudioExport::endNow()
+{
+    repeatLeft = 0;
+    setOnLastStep();
+}
+void cbkEndExporterNow()
+{
+    exporter.endNow();
 }
 
 void mtAudioExport::setExternalSettings()
@@ -97,6 +118,8 @@ void mtAudioExport::setExternalSettings()
     engine.disableLineInImpact();
     engine.clearDelay();
     engine.clearReverb();
+    setSendReturns(bypassMask ? 0.0f : 1.0f);
+    engine.getMixerAndFx()->setModBypass((bypassMask & kBypassModFx) != 0);   // no ModFX send in the render, the ModFX has no stem
 
     switch (selectedMode)
     {
@@ -108,6 +131,24 @@ void mtAudioExport::setExternalSettings()
             sequencer.setOnPatternOrSelectionEnd(cbkSetCurrentExporterOnLastStep);
             break;
         default: sequencer.setOnPatternOrSelectionEnd(cbkSetCurrentExporterOnLastStep); break;
+    }
+}
+
+// The returns of the Delay and the Reverb into the master mix (inputs 1 and 2 of the tracks and sends mixer, 1.0 from boot). A bypassed send gets 0.
+// gain() only arms a one block ramp (previous = the old gain), and a mixer without AUDIO_NULL_IS_SILENCE (the Tracker+ and Mini image) keeps that
+// previous gain while the return sends no block: the Reverb is idle until the first note reaches it, so the ramp 1 to 0 ran over the first block
+// of the tail and leaked up to 863 LSB of it into a bypassed master. Calling gain() twice makes previous = target, the bypass is exact from block 0
+void mtAudioExport::setSendReturns(float g)
+{
+    auto* m = engine.getMixerAndFx();
+    for (auto ch : {MixerAndFxChannelType::kLeft, MixerAndFxChannelType::kRight})
+    {
+        auto* mix = m->getTracksAndSendsMixer(ch);
+        for (int snap = 0; snap < 2; snap++)
+        {
+            mix->gain(m->kDelayChannel, (bypassMask & kBypassDelay) ? g : 1.0f);
+            mix->gain(m->kReverbChannel, (bypassMask & kBypassReverb) ? g : 1.0f);
+        }
     }
 }
 
@@ -138,6 +179,9 @@ void mtAudioExport::callBackExternalSettings()
     unmuteAudioOutByKey();
 
     engine.enableLineInImpact();
+    setSendReturns(1.0f);
+    engine.getMixerAndFx()->setModBypass(false);
+    modfxbase::apply();   // the project base send back (a no-op when the ModFX never started)
 
     sequencer.setOnPatternOrSelectionEnd(emptyVoid);
     sequencer.setOnSongEnd(emptyVoid);
@@ -185,6 +229,13 @@ void mtAudioExport::start(const char* path, uint8_t mode)
 
     renderFinished = false;
 
+    repeatTotal = repeatCount < 1 ? 1 : (repeatCount > kRepeatMax ? kRepeatMax : repeatCount);
+    repeatLeft = (mode == exportSong || mode == exportSongStems) ? repeatTotal - 1 : 0;
+#ifdef FEATURE_PARTS
+    if (parts::enabled()) // a Parts song stops after its last Part (Sequencer::tick), it has no wrap to repeat
+        repeatTotal = 1, repeatLeft = 0;
+#endif
+
     setExternalSettings();
 
     // a linked stereo pair (stereoPairs.h) exports as ONE stereo stem "track1+2.wav": the leader's file holds L and R, the follower gets no file
@@ -197,6 +248,11 @@ void mtAudioExport::start(const char* path, uint8_t mode)
                 pairedStemMask |= uint16_t(1u << (stem_track_1 + tr));
         }
     }
+
+    s_createdFiles = 0;
+    for (uint8_t stemIdx = 0; stemIdx < stem_totalCount; stemIdx++)
+        stemsPaths[stemIdx][0] = 0;
+    stemsRawPath[0] = 0;
 
     for (uint8_t stemIdx = 0; stemIdx < stem_totalCount; stemIdx++)
     {
@@ -264,6 +320,8 @@ void mtAudioExport::start(const char* path, uint8_t mode)
         auto [isOpen, fileHandle] = fileSystem->openFile(
           stemsRawPath, FileSystem::FileOpenMode::kWriteCreateNew, &rawStemsFile);
 
+        if (isOpen)
+            s_createdFiles |= kRawCreated;
         if (!isOpen)
         {
             LOGE("rawStems open failed");
@@ -372,6 +430,8 @@ void mtAudioExport::saveMasterBufferToSD(uint8_t closeFile)
 
     [[maybe_unused]] auto [isOpen, fileHandle] =
       fileSystem->openFile(stemsPaths[stem_master], openMode, &wavStemsFile);
+    if (isOpen)
+        s_createdFiles |= 1u << stem_master;
 
     if (blocksBuffered > 0)
     {
@@ -516,6 +576,8 @@ void mtAudioExport::rawToWavs_startWav()
         // plik wav docelowy
         [[maybe_unused]] auto [isOpen, fileHandle] = fileSystem->openFile(
           stemsPaths[raw.stemIndex], FileSystem::FileOpenMode::kWriteCreateNew, &wavStemsFile);
+        if (isOpen)
+            s_createdFiles |= 1u << raw.stemIndex;
 
         fileSystem->writeFile((void*)renderBuffer, 44, wavStemsFile);
 
@@ -633,7 +695,7 @@ void mtAudioExport::handleStem(uint8_t idx)
 
         // A linked stereo pair (stereoPairs.h) exports as one real L/R stem: the leader's file holds the L chain on the left and the R chain
         // (the follower's right queue) on the right. The follower's raw slot stays silent and rawToWavs writes no file for it (pairedStemMask). Master and the sums are unchanged
-        bool silentStem = false;
+        bool silentStem = (idx == stem_delay && (bypassMask & kBypassDelay)) || (idx == stem_reverb && (bypassMask & kBypassReverb));
         if (idx >= stem_track_1 && idx <= stem_track_8)
         {
             const int tr = idx - stem_track_1;
@@ -801,13 +863,18 @@ void mtAudioExport::cancel()
     sequencer.stop();
     status = statusIdle;
 
+    if (fileSystem->isFileOpen(wavStemsFile))
+        fileSystem->closeFile(wavStemsFile, false);
+    if (fileSystem->isFileOpen(rawStemsFile))
+        fileSystem->closeFile(rawStemsFile, false);
     for (uint8_t tr = 0; tr < stem_totalCount; tr++)
     {
-        if (fileSystem->exists(stemsPaths[tr]))
+        if ((s_createdFiles & (1u << tr)) && fileSystem->exists(stemsPaths[tr]))
             fileSystem->remove(stemsPaths[tr]);
     }
-    if (fileSystem->exists(stemsRawPath))
+    if ((s_createdFiles & kRawCreated) && fileSystem->exists(stemsRawPath))
         fileSystem->remove(stemsRawPath);
+    s_createdFiles = 0;
 
     callBackExternalSettings();
 }
@@ -872,6 +939,8 @@ uint8_t mtAudioExport::getProgress()
                               sequencer.getPatternLength() - 1,
                               (songPos * 100) / (songLength),
                               ((songPos + 1) * 100) / (songLength));
+            if (repeatTotal > 1) // the passes done so far plus this one, over all of them
+                renderProgress = ((repeatTotal - 1 - repeatLeft) * 100 + renderProgress) / repeatTotal;
             if (exportOnlyMaster())
             {
                 return renderProgress;

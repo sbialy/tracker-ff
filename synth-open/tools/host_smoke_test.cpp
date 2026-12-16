@@ -20,6 +20,7 @@
 #include "open_patchdata.h"
 #include "open_patch.h"
 #include "SynthVaryRule.h"   // the IMX Vary rule (core/synth), checked against open::patchVary
+#include "plug_cpu_rules.h"   // ABI 1.5 cpu_rules of a plugin engine (the host copy and lookup)
 #include "PolySynth/FileSystem.h"
 #include <map>
 #include <set>
@@ -329,6 +330,7 @@ int main() {
           q.discrete = d.fmt == open::Fmt::kEnum || d.fmt == open::Fmt::kOnOff;
           q.whole = d.fmt == open::Fmt::kInt || d.fmt == open::Fmt::kSemi || d.fmt == open::Fmt::kRatio;
           q.skip = i == vd->volumeParam;
+          { const synthvary::CpuLimit lim = synthvary::cpuLimit(typeId, d.name); q.cap = lim.cap; q.mask = lim.mask; }
           float v = q.before;
           if (synthvary::draw(q, std::clamp(pcts[r], 1, 100), rb, v)) { pb->setParamValue(i, v, Patch::ParamChangeSource::kKnob); sets++; }
         }
@@ -344,6 +346,163 @@ int main() {
       bad += !(ok && rounds == 8 && sets > 0);
     };
     for (const auto& e : engines) varyParity(int(e.id), e.name);
+
+    // USER DECISION 2026-12-01: Randomize / Vary never switch ON a CPU-heavy option (SynthVaryRule.h cpuCap). Vary at 100 % many times:
+    // the heavy options that are off stay off, the ones that are on keep their value. (a) the real MK66 patchVary on the built-in ACD, whose
+    // Chord Mode (Para) is in the table, (b) the rule header over the ALCO parameter ranges (ALCO is a private plugin, not in this build):
+    // Antialias, Chord Mode, Chord Osc, A Wave, B Wave, Amp Release, Algorithm, with a control that the other params still move.
+#ifdef SYNTH_ENGINE_ACD
+    {
+      auto cp = std::shared_ptr<Patch>(store->createPatch(int(InstrumentTypeId::kSimpleAnalogSynth)));
+      const open::EngineDef* cd = static_cast<open::OpenPatch*>(cp.get())->getDef();
+      int cm = -1;
+      for (int i = 0; cd && i < cd->paramCount; i++) if (std::strcmp(cd->params[i].name, "Chord Mode") == 0) cm = i;
+      bool ok = cm >= 0;
+      for (int mode = 0; ok && mode < 2; mode++) {          // 0: Poly (off), 1: Para (on)
+        int moved = 0;
+        uint32_t rng = 4242u + uint32_t(mode);
+        float prev[open::kMaxParams];
+        cp->setParamValue(cm, float(mode), Patch::ParamChangeSource::kKnob);
+        for (int r = 0; ok && r < 400; r++) {
+          moved += open::patchVary(*cp, 100, rng, prev) > 0;
+          ok = *cp->getParamValue(cm) == float(mode);
+        }
+        ok = ok && moved > 300;   // the other params did move
+      }
+      printf("  vary cpu skip ACD Chord Mode stays %s\n", ok ? "OK" : "FAIL");
+      bad += !ok;
+    }
+#endif
+    {
+      struct P { const char* name; float lo, hi, def; bool discrete; synthvary::Curve c; };
+      const P ps[] = {
+        { "Antialias", 0, 3, 2, true, synthvary::Curve::kLinear }, { "Chord Mode", 0, 1, 0, true, synthvary::Curve::kLinear },
+        { "Chord Osc", 0, 1, 0, true, synthvary::Curve::kLinear }, { "A Wave", 0, 10, 2, true, synthvary::Curve::kLinear },
+        { "B Wave", 0, 9, 2, true, synthvary::Curve::kLinear },    { "Amp Release", 0, 10, 0.25f, false, synthvary::Curve::kSteep },
+        { "Cutoff", 20, 20000, 2400, false, synthvary::Curve::kExp }, { "Algorithm", 0, 19, 0, true, synthvary::Curve::kLinear },
+      };
+      // heavy "on" values the user may have set: kept. Light values: never above the cap.
+      const float heavy[] = { 3, 1, 1, 9, 7, 6.0f };
+      bool ok = true;
+      int moved[8] = {};
+      for (int heavyOn = 0; ok && heavyOn < 2; heavyOn++) {
+        uint32_t rng = 99u + uint32_t(heavyOn);
+        float cur[8];
+        for (int i = 0; i < 8; i++) cur[i] = (heavyOn && i < 6) ? heavy[i] : ps[i].def;
+        if (!heavyOn) cur[3] = 2;   // A Wave 2
+        for (int r = 0; ok && r < 3000; r++) {
+          const int pct = r % 3 == 0 ? 100 : (r % 3 == 1 ? 60 : 100);
+          for (int i = 0; i < 8; i++) {
+            synthvary::Param q;
+            q.lo = ps[i].lo; q.hi = ps[i].hi; q.before = cur[i]; q.curve = ps[i].c; q.discrete = ps[i].discrete; q.whole = false;
+            { const synthvary::CpuLimit lim = synthvary::cpuLimit(0x8E, ps[i].name); q.cap = lim.cap; q.mask = lim.mask; }
+            float v = q.before;
+            if (synthvary::draw(q, pct, rng, v)) { cur[i] = v; moved[i]++; }
+          }
+          for (int i = 0; i < 6; i++) {
+            const synthvary::CpuLimit lim = synthvary::cpuLimit(0x8E, ps[i].name);
+            ok = ok && (heavyOn ? cur[i] == heavy[i] : (cur[i] <= lim.cap && !synthvary::heavyValue(cur[i], lim.mask)));
+          }
+          if (!heavyOn) ok = ok && cur[0] <= 2 && cur[1] == 0 && cur[2] == 0 && !synthvary::heavyValue(cur[3], 0x2F0u) && !synthvary::heavyValue(cur[4], 0xF0u) && cur[5] <= 1.0f && !synthvary::heavyValue(cur[7], 0x5F2D4u);
+        }
+      }
+      ok = ok && moved[6] > 1000 && moved[7] > 500 && moved[5] > 500;   // Cutoff, Algorithm and the lighter Amp Release range still move
+      // an engine without an entry is unchanged (same draw, no cap)
+      ok = ok && synthvary::cpuCap(0x8F, "Antialias") == std::numeric_limits<float>::max() && synthvary::cpuCap(0x8E, "Cutoff") == std::numeric_limits<float>::max()
+               && synthvary::cpuCap(0x88, "Hi-Pass") == 0.0f && synthvary::cpuCap(0x86, "Sync") == 0.0f && synthvary::cpuCap(0x8E, "Amp Release") == 1.0f;
+      printf("  vary cpu skip ALCO ranges: heavy off stays off, heavy on stays on %s\n", ok ? "OK" : "FAIL");
+      bad += !ok;
+    }
+  }
+
+  // ---- ABI 1.5 cpu_rules (plug_ext_synth.cpu_rules, plug_cpu_rules.h): a module declares its CPU heavy options, Vary asks it first
+  {
+    auto chk = [&](bool ok, const char* what) { printf("  %-62s %s\n", what, ok ? "OK" : "FAIL"); bad += !ok; };
+    static const plug_synth_param kPs[4] = { {"Alpha", 0, 0, 1, PLUG_FMT_ON_OFF, PLUG_CURVE_LINEAR, nullptr}, {"Beta", 0, 0, 10, PLUG_FMT_ENUM, PLUG_CURVE_LINEAR, nullptr},
+                                             {"Gamma", 0, 0, 1, PLUG_FMT_PCT, PLUG_CURVE_LINEAR, nullptr}, {"Antialias", 0, 0, 3, PLUG_FMT_INT, PLUG_CURVE_LINEAR, nullptr} };
+    static const plug_cpu_rule kRules[] = { {0, PLUG_CPU_CAP, {0, 0}, 0.0f, 0}, {1, PLUG_CPU_MASK, {0, 0}, 0.0f, 0x0A0u}, {1, PLUG_CPU_CAP, {0, 0}, 8.0f, 0},
+                                            {9, PLUG_CPU_CAP, {0, 0}, 0.0f, 0}, {2, 7, {0, 0}, 0.0f, 0}, {3, PLUG_CPU_CAP, {0, 0}, 1.0f, 0} };
+    chk(sizeof(plug_cpu_rule) == 12 && PLUG_ABI_MINOR >= 5 && offsetof(plug_ext_synth, cpu_rules) == offsetof(plug_ext_synth, view) + sizeof(void*) &&
+        offsetof(plug_ext_synth, cpu_rule_count) == offsetof(plug_ext_synth, cpu_rules) + sizeof(void*), "abi 1.5: plug_cpu_rule 12 B, the tail follows view");
+    alignas(plug_ext_synth) static plug_ext_synth x;   // a fake descriptor, the host's reader and copy
+    memset(&x, 0, sizeof(x));
+    x.struct_size = sizeof(plug_ext_synth);
+    x.params = kPs;
+    x.param_count = 4;
+    x.cpu_rules = kRules;
+    x.cpu_rule_count = sizeof(kRules) / sizeof(kRules[0]);
+    plug::CpuRuleTable t;
+    t.k = 3;
+    const uint8_t kept = plug::cpuRulesCopy(t, &x, true);
+    chk(kept == 4, "cpu_rules: out of range index and unknown kind dropped, 4 of 6 kept");
+    float cap = 99.0f; uint32_t mask = 0;
+    bool a = plug::cpuRulesFind(t, kPs, 4, "Alpha", &cap, &mask);
+    chk(a && cap == 0.0f && mask == 0, "cpu_rules: a cap rule (Alpha cap 0)");
+    cap = 99.0f; mask = 0;
+    a = plug::cpuRulesFind(t, kPs, 4, "Beta", &cap, &mask);
+    chk(a && cap == 8.0f && mask == 0x0A0u, "cpu_rules: a mask rule and a cap rule of one param");
+    cap = 99.0f; mask = 0;
+    chk(!plug::cpuRulesFind(t, kPs, 4, "Gamma", &cap, &mask) && cap == 99.0f && mask == 0 && !plug::cpuRulesFind(t, kPs, 4, "Nothing", &cap, &mask),
+        "cpu_rules: no rule for a param (unknown kind) and an unknown name");
+    {   // 8-Type has three parameters named Sync: the rules of every one of them count for the name
+      static const plug_synth_param kDup[3] = { {"Sync", 0, 0, 1, PLUG_FMT_ON_OFF, PLUG_CURVE_LINEAR, nullptr}, {"Other", 0, 0, 1, PLUG_FMT_ON_OFF, PLUG_CURVE_LINEAR, nullptr},
+                                                {"Sync", 0, 0, 1, PLUG_FMT_ON_OFF, PLUG_CURVE_LINEAR, nullptr} };
+      static const plug_cpu_rule kDr[2] = { {0, PLUG_CPU_CAP, {0, 0}, 0.0f, 0}, {2, PLUG_CPU_CAP, {0, 0}, 0.0f, 0} };
+      plug_ext_synth y; memset(&y, 0, sizeof(y)); y.struct_size = sizeof(y); y.params = kDup; y.param_count = 3; y.cpu_rules = kDr; y.cpu_rule_count = 2;
+      plug::CpuRuleTable d; float c = 9.0f; uint32_t m = 0;
+      chk(plug::cpuRulesCopy(d, &y, true) == 2 && plug::cpuRulesFind(d, kDup, 3, "Sync", &c, &m) && c == 0.0f && !plug::cpuRulesFind(d, kDup, 3, "Other", &c, &m),
+          "cpu_rules: three parameters of one name (8-Type Sync) share the rule");
+    }
+    // an old struct_size (ABI 1.4 ends at view, 1.1 at set_send_tap): nothing is read past it, even when the bytes there say something
+    plug::CpuRuleTable o;
+    x.struct_size = offsetof(plug_ext_synth, cpu_rules);
+    chk(plug::cpuRulesCopy(o, &x, true) == 0, "cpu_rules: struct_size of ABI 1.4 (ends at view): not read");
+    x.struct_size = offsetof(plug_ext_synth, service);
+    chk(plug::cpuRulesCopy(o, &x, true) == 0, "cpu_rules: struct_size of ABI 1.1: not read");
+    x.struct_size = offsetof(plug_ext_synth, cpu_rule_count);   // covers cpu_rules but not the count
+    chk(plug::cpuRulesCopy(o, &x, true) == 0, "cpu_rules: struct_size that cuts the count: not read");
+    x.struct_size = sizeof(plug_ext_synth);
+    chk(plug::cpuRulesCopy(o, &x, false) == 0, "cpu_rules: table outside the engine's text: ignored");
+    x.cpu_rule_count = PLUG_CPU_RULES_MAX + 1;
+    chk(plug::cpuRulesCopy(o, &x, true) == 0, "cpu_rules: more than PLUG_CPU_RULES_MAX: ignored whole");
+    x.cpu_rule_count = 0;
+    chk(plug::cpuRulesCopy(o, &x, true) == 0, "cpu_rules: count 0: none");
+    // Vary: the module's rules first, the host table for the rest. The fake module says type 0x8E (ALCO's id), Antialias cap 1, Alpha cap 0
+    static plug::CpuRuleTable g;
+    static const plug_synth_param* gp = kPs;
+    g = t;
+    synthvary::g_moduleCpuRule = [](int typeId, const char* name, float* c, uint32_t* m) { return typeId == 0x8E && plug::cpuRulesFind(g, gp, 4, name, c, m); };
+    const synthvary::CpuLimit la = synthvary::cpuLimit(0x8E, "Antialias");      // module: cap 1 (host table says 2)
+    const synthvary::CpuLimit lb = synthvary::cpuLimit(0x8E, "Beta");          // module: mask and cap
+    const synthvary::CpuLimit lh = synthvary::cpuLimit(0x8E, "Chord Mode");    // not a param of the fake module: the host table, cap 0
+    const synthvary::CpuLimit lo = synthvary::cpuLimit(0x88, "Hi-Pass");       // another engine: the host table
+    chk(la.cap == 1.0f && la.mask == 0 && lb.cap == 8.0f && lb.mask == 0x0A0u && lh.cap == 0.0f && lo.cap == 0.0f,
+        "cpuLimit: the module's rule first, the host table for the rest");
+    // a 1.4 module has no rules: the host table still protects it (nothing registered for the type)
+    synthvary::g_moduleCpuRule = [](int, const char*, float*, uint32_t*) { return false; };
+    chk(synthvary::cpuLimit(0x8E, "Antialias").cap == 2.0f && synthvary::cpuLimit(0x8E, "A Wave").mask == 0x2F0u && synthvary::cpuLimit(0x86, "Sync").cap == 0.0f,
+        "cpuLimit: a module of ABI 1.4 stays on the host table");
+    synthvary::g_moduleCpuRule = nullptr;
+    chk(synthvary::cpuLimit(0x8E, "Antialias").cap == 2.0f, "cpuLimit: no module hook (build without a plugin host): the host table");
+    // a Vary draw over the module's rule: Alpha (cap 0) never goes on, Beta never lands on a masked value
+    synthvary::g_moduleCpuRule = [](int typeId, const char* name, float* c, uint32_t* m) { return typeId == 0x99 && plug::cpuRulesFind(g, gp, 4, name, c, m); };
+    bool ok = true;
+    uint32_t rng = 7u;
+    for (int r = 0; ok && r < 2000; r++)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            synthvary::Param q;
+            q.lo = kPs[i].min; q.hi = kPs[i].max; q.before = 0.0f; q.discrete = true;
+            const synthvary::CpuLimit lim = synthvary::cpuLimit(0x99, kPs[i].name);
+            q.cap = lim.cap; q.mask = lim.mask;
+            float v = q.before;
+            if (synthvary::draw(q, 100, rng, v)) { v = synthvary::capHeavy(v, q.before, lim.cap, lim.mask); }
+            ok = ok && (i == 0 ? v == 0.0f : (v <= 8.0f && !synthvary::heavyValue(v, 0x0A0u)));
+        }
+    }
+    synthvary::g_moduleCpuRule = nullptr;
+    chk(ok, "cpu_rules: Vary over a module's rules keeps the heavy options off");
   }
 
 #ifdef SYNTH_ENGINE_ACD

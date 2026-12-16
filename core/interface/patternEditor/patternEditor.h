@@ -157,6 +157,7 @@ class cPatternEditor : public ModuleBase
     void playheadNormalMode();
 
     void startExportSelection();
+    static int8_t firstFreeInstrument();   // the first inactive sample instrument slot, -1 when the list is full
     void endExportSelection();
 
     void showKeyboardExport();
@@ -419,5 +420,6 @@ class cPatternEditor : public ModuleBase
 };
 
 extern cPatternEditor patternEditor;
+extern bool renderLoadOn;   // Config > Features > Render to instrument
 
 #endif /* INTERFACE_PATTERNEDITOR_H_ */

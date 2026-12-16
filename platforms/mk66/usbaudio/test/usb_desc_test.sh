@@ -8,7 +8,7 @@
 #   mc   this tree, boot flag 2 (8+3 mono)                    golden/multi_on.txt, 11 channels, 990 B, 6 bytes and the names differ
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../../.." && pwd); tc=$root/platforms/mk66/3rdparty/teensy_core
-out=${TMPDIR:-/tmp}/usb_desc_test; rm -rf "$out"; mkdir -p "$out/ref"
+out=$(mktemp -d "${TMPDIR:-/tmp}/usb_desc_test.XXXXXX") || exit 1; trap 'rm -rf "$out"' EXIT; mkdir -p "$out/ref"   # own dir per run: two runs at once (two workers) shared one and failed each other
 ref=${1:-$(git -C "$root" log --format=%h -1 --diff-filter=A -- platforms/mk66/usbaudio/usb_audio_ff.h)~1}
 for f in usb_desc.c usb_desc.h; do git -C "$root" show "$ref:platforms/mk66/3rdparty/teensy_core/$f" > "$out/ref/$f" || exit 1; done
 D=(-DUSB_MIDI -D__MK66FX1M0__ -DF_CPU=180000000 -DTEENSYDUINO=142 -DLAYOUT_US_ENGLISH -w)

@@ -1,5 +1,7 @@
+#include "ff_hooks.h"
 #include "core/interfaceDefs.h"
 #include "fileManager.h"
+#include "mtTranspose.h"
 #include "mtAudioEngine.h"
 #include "mtChord.h"
 #include "mtPatternGen.h"
@@ -9,6 +11,7 @@
 #include "patternEditor/patternEditor.h"
 #include "stereoPairs.h"
 #include "tapeFx.h"
+#include "send_fx.h"
 #include "tables_format.h"
 
 #include "ctype.h"
@@ -248,10 +251,14 @@ uint8_t Sequencer::generateRandomFx()
         if (retVal != fx.FX_TYPE_TEMPO && retVal != fx.FX_TYPE_BREAK_PATTERN // breaka nie chcemy
             && retVal != fx.FX_TYPE_PATCH_CHANGE // a random patch switch is never wanted from the picker (no-op id in stock)
             && retVal != fx.FX_TYPE_R10         // the retired Tape Start id, a hole in the list
+            && retVal < fx.FX_TYPE_R14          // the newest FX (flow FX and the ids kept for the other M8 gap items) are never drawn: a random HOP would silence a track
+            && interfaceGlobals.fxIdToName(retVal) != 0 // any other id that is not in the list (m8g-djf: the ids 55..59 of the other M8 gap FX)
             && retVal != fx.FX_TYPE_TAPE        // a random pick would silence a track
 #if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
             && retVal != fx.FX_TYPE_PATCH_MORPH  // nor a random morph
 #endif
+            && retVal != fx.FX_TYPE_R14         // the id 55 of the TSP FX (m8g-transpose), not in this build
+            && retVal != fx.FX_TYPE_GRV         // a random groove would shift the timing of a track for the rest of the pass
             && retVal != fx.FX_TYPE_STRUM)      // a strum needs a MIDI Chord in the other slot
 
             break;
@@ -454,7 +461,7 @@ void Sequencer::fillLinearVolume(int16_t fillStep,
         for (uint8_t s = sel->firstStep, offset = 0; s <= sel->lastStep; s++, offset++)
         {
             strPattern::strTrack::strStep* step = &currentPattern->track[t].step[s];
-            if (isStepToFillProp(step, offset, step->volume >= 0, fillStep, density))
+            if (isStepToFillProp(step, offset, step->volume != STEP_VELO_DEFAULT, fillStep, density))
             {
                 float tempFloat = fromVal;
                 if (sel->firstStep != sel->lastStep)
@@ -487,7 +494,7 @@ void Sequencer::fillRandomVolume(int16_t fillStep,
         for (uint8_t s = sel->firstStep, offset = 0; s <= sel->lastStep; s++, offset++)
         {
             strPattern::strTrack::strStep* step = &currentPattern->track[t].step[s];
-            if (isStepToFillProp(step, offset, step->volume >= 0, fillStep, density))
+            if (isStepToFillProp(step, offset, step->volume != STEP_VELO_DEFAULT, fillStep, density))
             {
                 step->volume = clamp<int>(utilMathRandom::random(fromVal, toVal + 1), 0, 100);
             }
@@ -1197,14 +1204,37 @@ void Sequencer::changeSelectionVolume(int16_t value)
 
             if (step->volume >= 0)
             {
-                step->volume = clamp<int>(step->volume + value, 0, 100);
+                if (!isMultiSelection() && step->volume == 0 && value < 0)
+                {
+                    step->volume = STEP_VELO_OFF;
+                }
+                else
+                {
+                    step->volume = clamp<int>(step->volume + value, 0, 100);
+                }
                 somethingWasChanged = true;
             }
             else if (!isMultiSelection())
             {
-                int baseVol = step->note >= 0 ? getInstrumentVolume(step->instrument) : 50;
-                step->volume = clamp<int>(baseVol + value, 0, 100);
-                somethingWasChanged = true;
+                if (step->volume == STEP_VELO_OFF)
+                {
+                    if (value > 0)
+                    {
+                        step->volume = clamp<int>(value - 1, 0, 100);
+                        somethingWasChanged = true;
+                    }
+                }
+                else if (step->note == STEP_NOTE_EMPTY && value < 0)
+                {
+                    step->volume = STEP_VELO_OFF;
+                    somethingWasChanged = true;
+                }
+                else
+                {
+                    int baseVol = step->note >= 0 ? getInstrumentVolume(step->instrument) : 50;
+                    step->volume = clamp<int>(baseVol + value, 0, 100);
+                    somethingWasChanged = true;
+                }
             }
         }
     }
@@ -1278,7 +1308,7 @@ void Sequencer::changeSelectionFxType(uint8_t index, int16_t value)
 
                 uint8_t previousType = _fx->type;
 
-                _fx->type = clamp<int>(interfaceGlobals.fxNameToId(name), 0, fx.FX_TYPE_NNA); // the highest FX id (nna-fx: R13)
+                _fx->type = clamp<int>(interfaceGlobals.fxNameToId(name), 0, fx.FX_TYPE_VRE); // the highest FX id (gapfill-g12: 71)
 
                 if (previousType != _fx->type && !isMultiSelection())
                 {
@@ -1700,6 +1730,10 @@ void Sequencer::setPatternHeader(strPattern* patt)
 
 void Sequencer::clearPattern(strPattern* patt)
 {
+    ffHookPatternPoison(patt, sizeof(strPattern));   // ui_shot only: the stale bytes a pattern buffer holds on the unit (the sim starts zeroed)
+    // the buffer holds the last pattern it was used for: the stores below leave the header padding, tempoRezerwa and the fx values
+    // (only the types are cleared) alone, and they went into the .mtp file (MOD/IT import wrote different files on every run)
+    memset(patt, 0, sizeof(strPattern));
 
     patt->swingRez = 0.0;
     patt->rezerwa1 = 0;
@@ -1714,7 +1748,7 @@ void Sequencer::clearPattern(strPattern* patt)
 
     for (strPattern::strTrack& track : patt->track)
     {
-        track.length = DEFAULT_PATTERN_LENGTH - 1;
+        track.length = (defaultPatternLength ? int(defaultPatternLength) : int(DEFAULT_PATTERN_LENGTH)) - 1;
 
         for (strPattern::strTrack::strStep& step : track.step)
         {
@@ -2122,6 +2156,23 @@ AUDIO_CORE_RAM int16_t Sequencer::getFxMax(uint8_t fxID, bool forRandom)
         case fx.FX_TYPE_SNAP: return kSnapFxMax;
         case fx.FX_TYPE_TABLE: return tables::kFxValueMax;
         case fx.FX_TYPE_NNA: return kNnaFxMax;
+        case fx.FX_TYPE_TSP: return tsp::kFxMax;
+        case fx.FX_TYPE_GRV: return grooves::kFxValueMax;
+        case fx.FX_TYPE_HOP: return MAXSTEP + 1; // 0 stop, 1..128 the row
+        case fx.FX_TYPE_RMX: return MAXSTEP + 1;
+        case fx.FX_TYPE_INS: return kAllTracks - 1; // places to the right
+        case fx.FX_TYPE_DJF: return 255;
+        case fx.FX_TYPE_MODFX_SEND: return 100;
+        case fx.FX_TYPE_MODFX_TYPE: return 3; // ModFxCore::kTypes - 1
+        case fx.FX_TYPE_EQ: return 16; // trackeq::kBanks, 0 = the track's own EQ
+        case fx.FX_TYPE_XDT: return 96; // gapfill-g12: 16 steps in sixths
+        case fx.FX_TYPE_XDF: return DELAY_FEEDBACK_MAX;
+        case fx.FX_TYPE_XRZ: return 1;
+        case fx.FX_TYPE_XRS:
+        case fx.FX_TYPE_XRD:
+        case fx.FX_TYPE_VMX:
+        case fx.FX_TYPE_VDE:
+        case fx.FX_TYPE_VRE: return 100;
 #ifdef FEATURE_SYNTH_OPEN
         case fx.FX_TYPE_PATCH_CHANGE: return 15;
         case fx.FX_TYPE_PATCH_MORPH: return 100;
@@ -2158,6 +2209,9 @@ AUDIO_CORE_RAM int16_t Sequencer::getFxMin(uint8_t fxID, bool forRandom)
 
         case fx.FX_TYPE_BIT_DEPTH: return BIT_DEPTH_MIN;
         case fx.FX_TYPE_TAPE: return tapefx::kValueMin;
+        case fx.FX_TYPE_RMX: return 1;
+        case fx.FX_TYPE_INS: return 1;
+        case fx.FX_TYPE_XDT: return 1;
         default: return 0;
     }
 }
@@ -2179,6 +2233,22 @@ int16_t Sequencer::getFxDefault(uint8_t fxID)
         case fx.FX_TYPE_SNAP: return 1; // Nearest
         case fx.FX_TYPE_TABLE: return 1;
         case fx.FX_TYPE_NNA: return kNnaCut;
+        case fx.FX_TYPE_TSP: return tsp::kFxDefault;
+        case fx.FX_TYPE_GRV: return 1;
+        case fx.FX_TYPE_HOP: return 1; // row 1
+        case fx.FX_TYPE_RMX: return 1;
+        case fx.FX_TYPE_INS: return 1; // the next track
+        case fx.FX_TYPE_DJF: return 64; // a low-pass about half closed
+        case fx.FX_TYPE_MODFX_SEND: return 50;
+        case fx.FX_TYPE_EQ: return 1;
+        case fx.FX_TYPE_XDT: return sendfx::kTicksPerStep; // one step
+        case fx.FX_TYPE_XDF:
+        case fx.FX_TYPE_XRS:
+        case fx.FX_TYPE_XRD: return 50;
+        case fx.FX_TYPE_XRZ: return 1;
+        case fx.FX_TYPE_VMX: return 100;
+        case fx.FX_TYPE_VDE: return DEFAULT_DELAY_VOLUME;
+        case fx.FX_TYPE_VRE: return DEFAULT_REVERB_VOLUME;
 #if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
         case fx.FX_TYPE_PATCH_MORPH: return 50;
 #endif
@@ -2457,6 +2527,14 @@ void Sequencer::makeFxValLabelWithAlgin(char* ptr,
             strncpy(ptr, len > 4 ? snapFull[v] : snapCell[v], len);
             break;
         }
+        case fx.FX_TYPE_MODFX_TYPE:
+        {   // m8g-modfx: the type names, a 3 character cell in the grid
+            static const char* const modFull[4] = { "Chorus", "Phaser", "Flanger", "Comb" };
+            static const char* const modCell[4] = { "cho", "pha", "fla", "cmb" };
+            const uint8_t v = valueFromFx > 3 ? 3 : uint8_t(valueFromFx);
+            strncpy(ptr, len > 4 ? modFull[v] : modCell[v], len);
+            break;
+        }
         case fx.FX_TYPE_NNA:
         {   // the names of the New note block of the Synth page, a 3 character cell in the grid
             static const char* const nnaFull[kNnaFxMax + 1] = { "Release", "Continue", "Cut", "Fade" };
@@ -2465,6 +2543,31 @@ void Sequencer::makeFxValLabelWithAlgin(char* ptr,
             strncpy(ptr, len > 4 ? nnaFull[v] : nnaCell[v], len);
             break;
         }
+        case fx.FX_TYPE_TSP:
+        {   // semitones, 48 is no transpose
+            snprintf(ptr, len, "%+d", tsp::fxShift(valueFromFx));
+            break;
+        }
+        case fx.FX_TYPE_GRV:
+        {   // 0 none, 1..16 the groove
+            if (valueFromFx == 0)
+                strncpy(ptr, len > 4 ? "None" : "off", len);
+            else
+                snprintf(ptr, len, len > 4 ? "Groove %d" : "%3d", int(valueFromFx));
+            break;
+        }
+        case fx.FX_TYPE_HOP:
+        case fx.FX_TYPE_RMX:
+        {   // HOP: 0 stops the track for the rest of the pass, 1..128 the row. RMX: the row
+            if (valueFromFx == 0)
+                strncpy(ptr, len > 4 ? "Stop" : "stp", len);
+            else
+                snprintf(ptr, len, len > 4 ? "Row %d" : "%3d", int(valueFromFx));
+            break;
+        }
+        case fx.FX_TYPE_INS:
+            snprintf(ptr, len, len > 4 ? "Track +%d" : "+%d", int(valueFromFx));
+            break;
         case fx.FX_TYPE_TABLE:
         {   // 0 stops the table of the track, 1..16 the table
             if (valueFromFx == 0)

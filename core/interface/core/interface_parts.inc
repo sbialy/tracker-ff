@@ -18,4 +18,8 @@ bool Interface::tryPartsEntry()
     if (!songEditor.partsView) songEditor.partsEnterView(true);
     return true;
 }
+void Interface::spoilSongTap()
+{
+    songEditor.songTapArmed = false;
+}
 #endif

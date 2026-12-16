@@ -38,6 +38,7 @@ if [ -z "${BIN:-}" ] && [ -z "${UI_SHOT_BIN:-}" ]; then
 fi
 BIN="${BIN:-${UI_SHOT_BIN:-$BUILD/ui_shot}}"
 [ -x "$BIN" ] || { echo "synth_mpe_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 GOLD="$HERE/goldens/mpe_zone_off.txt"
 MUT="${MPE_MUTANT:-}"
 

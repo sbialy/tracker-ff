@@ -9,6 +9,7 @@
 //  - single shot, block by block with the state carried over (up to 40 blocks per run, until the sample has ended): the 128 output samples,
 //    the playhead, the pitch fraction, the last sample and the playing flag. interpolationDif is scratch (every read of it follows an
 //    assignment in the same loop), it is not compared
+//  - pm_read::scanOldIndex: the read of the Scan window a move leaves stays inside it whatever the two loop lengths (review 2.1 finding 14)
 //  - the read helper of the loop forward and granular forward loops and the one of the ping pong loop, for every playhead of buffers
 //    with random data, at all four alignments, with and without interpolation, both ping pong directions, at the first and last
 //    positions of the buffer (the neighbour of the first sample for a backward ping pong is in[-1], the neighbour of the last one in[len])
@@ -204,12 +205,35 @@ void testReadPingPong(uint32_t cases)
 }
 } // namespace
 
+// pm_read::scanOldIndex (review 2.1 finding 14): the read of the Scan window a move leaves stays inside that window for every read position of
+// the new window, whatever the two loop lengths (a Loop Start or End change between two moves). With equal lengths it is ip moved by the distance
+// of the two windows, as before (the renders of an unchanged loop stay the same)
+void testScanOldIndex()
+{
+    for (int32_t oldLen = 1; oldLen <= 40; oldLen++)
+        for (int32_t newLen = 1; newLen <= 40; newLen++)
+            for (int32_t oldLs : {0, 7, 1000})
+                for (int32_t winLs : {0, 5, 655})
+                    for (int32_t ip = winLs; ip < winLs + newLen; ip++)
+                    {
+                        const int32_t got = pm_read::scanOldIndex(ip, winLs, oldLs, oldLs + oldLen);
+                        const int32_t moved = oldLs + (ip - winLs);
+                        const bool inside = got >= oldLs && got < oldLs + oldLen;
+                        const bool same = newLen > oldLen || got == moved; // a window no longer than the old one reads where it always did
+                        const bool wrapped = got == oldLs + (moved - oldLs) % oldLen;
+                        checks++;
+                        if (!(inside && same && wrapped) && fails++ < 20)
+                            printf("scanOldIndex ip %d win %d old %d..%d (new len %d): %d\n", ip, winLs, oldLs, oldLs + oldLen, newLen, got);
+                    }
+}
+
 int main(int argc, char** argv)
 {
     const uint32_t scale = argc > 1 ? (uint32_t)atoi(argv[1]) : 1;
     testSingleShot(300000 * scale);
     testReadForward(3000 * scale);
     testReadPingPong(3000 * scale);
+    testScanOldIndex();
     printf("kern_sample_read_test: %llu comparisons, %llu failures\n", (unsigned long long)checks, (unsigned long long)fails);
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;

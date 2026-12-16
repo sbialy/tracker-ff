@@ -93,10 +93,11 @@ expect "random roll: note offs match the note ons" "$(ons <<<"$out" | sorted)" "
 out=$(run sample "instr 0; scale 24 2; snap 0 1; setstep 0 0 49 0 0 0 0 0; $(PLAY3); step 0 0")
 expect "sample track: the pattern keeps the written note" "step 0 0 note 49 instr 0 fx0 0:0 fx1 0:0" "$(grep '^step' <<<"$out")"
 
-# 9. Project Settings page (File, F7) > Scale snap on the real menu: down to Scale snap, F8, down to Track 3, F8, one detent (Nearest), F8 Apply
-out=$(run ui "tap File; wait 800; tap F7; wait 800; tap Down 14; tap F8; wait 200; $(shot snap-group); tap Down 2; tap F8; wait 100; enc 1; wait 100; $(shot snap-pick); snap; tap F8; wait 300; snap; tap Down 1; tap F8; wait 100; enc 3; wait 100; tap F8; wait 300; snap")
-expect "ui: the pick is not applied before Apply" "snap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" "$(grep '^snap' <<<"$out" | sed -n 1p)"
-expect "ui: Apply sets track 3 to Nearest" "snap 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0" "$(grep '^snap' <<<"$out" | sed -n 2p)"
+# 9. Track Settings page (Master x4) > Snap (F2) on the real page (the Scale snap group of Project Settings is gone): the page applies each step at once.
+#    Down 2 to Track 3, F2, one detent (Nearest), Down 1 to Track 4, three detents (Up)
+out=$(run ui "tap Master; wait 500; tap Master; wait 500; tap Master; wait 500; tap Master; wait 700; $(shot snap-group); snap; tap Down 2; tap F2; wait 100; enc 1; wait 100; $(shot snap-pick); snap; tap Down 1; enc 3; wait 100; snap")
+expect "ui: nothing is set before the first edit" "snap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" "$(grep '^snap' <<<"$out" | sed -n 1p)"
+expect "ui: one detent on Track 3 sets Nearest at once" "snap 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0" "$(grep '^snap' <<<"$out" | sed -n 2p)"
 expect "ui: track 4 to Up (three detents) with track 3 kept" "snap 0 0 1 3 0 0 0 0 0 0 0 0 0 0 0 0" "$(grep '^snap' <<<"$out" | sed -n 3p)"
 
 # 10. project.mtff: a mode is saved at the Workspace save (track.N.snap), a second start loads it, all Off removes the keys again

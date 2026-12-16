@@ -10,12 +10,12 @@ What 1.3.0 has:
 - Up to 4 voices per instrument, a shared voice pool and OpenTracker's governor.
 - `.patch` files that load and save from the SD card, a bank of 16 patch slots per synth part with the Patch step FX (see "Patch files"), and pitch bend.
 - Master insert plugins (`/Plugins/Master/`, two slots on the master bus, seven inserts with the release, Dirt among them), see `plug/README.md`. Both slots run from one 9.5 KB SRAM_L slot (9,728 B, 8,192 B before 1.4.0), so the image + bss of the two plugins together must fit 9,728 B (insert 1 from the bottom, insert 2 from the top). A pair that does not fit is refused (`Full:<name>` on the second insert, `host.txt` gives the bytes), every pair of two different shipped inserts fits, the largest is Glue + Phaser with 9,488 B (only Glue twice, 10,208 B, does not). No master insert ever writes the flash.
-- A flash trim (`TRIM=1`). It made the 16 built-in engines of 1.1.0 fit the original's flash, the release configuration uses it with five built-in engines and the rest as plugins.
+- A flash trim (every SYNTH_OPEN build, there is no TRIM switch). It made the 16 built-in engines of 1.1.0 fit the original's flash, the release configuration uses it with five built-in engines and the rest as plugins.
 - A set of audio CPU optimisations that remove work the stock firmware does for silence.
 
 ## Card plugin engines (PLUG_HOST builds)
 
-The PLUG_HOST image (`make original SYNTH_OPEN=1 TRIM=1 PLUG_HOST=1 SYNTH_ENGINES="ACD FAT VAP WTFM PERC"`)
+The PLUG_HOST image (`make original SYNTH_OPEN=1 SYNTH_ENGINES="ACD FAT VAP WTFM PERC"`)
 builds in only the five stock-named engines. Every other engine is a card plugin in `/Plugins/Synth/` (`plug/README.md`, Synth
 engine plugins): `ju6 fm4 btype phz dtype cstype atype ttype eight hand arc pluck chip` (`.plg` plus a `.plgi` logo each). They
 keep their stored numbers and patch ids (JU6 7, PHZ 8, FM4 9, D-Type 10, CS-Type 11, A-Type 12, T-Type 13, 8-Type 14,
@@ -112,7 +112,7 @@ The 18 names are ACD FAT VAP WTFM PERC CHIP JU6 PHZ FM4 DTYPE CSTYPE ATYPE TTYPE
 
 - One place per engine: a line in `engines.mk` (name, sources), one entry in `engine_list.h`, its `EngineDef` and sources.
 - Size guards: `FLASH_IMG_MAX` is 1,044,480 B (0xFF000, the last 4 KB sector stays free) and is checked three times: the post-build `size` check of the platform makefile and the linker ASSERT (both on text+data), and again in the top Makefile from the linked `.axf`, so a second `make` of an oversize set fails as well. An oversize set leaves no `.ptf` in `build/`. `SYNTH_FLASH_IMG_MAX=n` lowers the cap for one build. The real flash image is text + data. The FLASH line of ld leaves out the `.data` load image and is about 6.5 KB too optimistic.
-- Device-proven end and tail pad: `FLASH_IMG_PROVEN` (0xFEFFC, the end of the last image that was run on the unit: top-end test image T 2026-12-04 with the unit CRC over [0,end) equal to the image, a hardware proof that holds for every release line, was 0xFC2AC) is a second ceiling. `make original` warns when the image ends past it and `BUILD.txt` reports the free bytes against both ceilings. `release_gate.sh` FAILS before the simulator on an image past it (`PROVEN_END` changes the value), unless `ALLOW_UNPROVEN_END=1` is set, and that only together with the device row that proved the new end. The last 4 KB sector of the image must hold 0 or at least 0x800 B: `make original` sizes the pad (`FF_TAIL_PAD`, 0 to 2,064 B of rodata) from the linked image with `tools/tail_pad.py` and relinks once when it differs, instead of a fixed pad.
+- Device-proven end and tail pad: `FLASH_IMG_PROVEN` (0xFEFFC on release-2.1.0-int, the end of the last image that was run on the unit, top-end test image T 2026-12-04 with the unit CRC over [0,end) equal to the image, was 0xFC804 from device row V9 2026-12-03 and 0xFC2AC before) is a second ceiling. `make original` warns when the image ends past it and `BUILD.txt` reports the free bytes against both ceilings. `release_gate.sh` FAILS before the simulator on an image past it (`PROVEN_END` changes the value), unless `ALLOW_UNPROVEN_END=1` is set, and that only together with the device row that proved the new end. The last 4 KB sector of the image must hold 0 or at least 0x800 B: `make original` sizes the pad (`FF_TAIL_PAD`, 0 to 2,064 B of rodata) from the linked image with `tools/tail_pad.py` and relinks once when it differs, instead of a fixed pad. What follows the pad moves by up to 20 B more than the pad itself, so a pad that just passes leaves a surplus above the line: `make original` then tries the pad less that surplus (`tail_pad.py --trim`, a whole number of 8 B) and keeps it only when the image still passes, so the end lands at 0x800 to 0x80F into the last sector, not up to 0x20 B above it (release-2.1.0-int 0de7ef87: 0xFC81C became 0xFC804, the proven end, with no code change).
 - SDRAM floor: `BUILD.txt` also carries `sdram used:` and `sdram free:` (16 MiB minus the `.noinit_RAM4` of the linked image). `release_gate.sh` FAILS before the simulator when the free SDRAM is under `SDRAM_MIN` (16,384 B), and exits 2 when the image has no `BUILD.txt` of its own next to it (`SDRAM_FREE=N` gives the figure directly, `SDRAM_FREE=1000` is the negative control).
 - The `.ptf` name has two shapes. A build image (rc, dev, test, console, the default) is `PolyendTracker_<TAG>_<sha7>.ptf`, with sha7 the `BUILD_TAG` baked into the image and reported by the console `ping`, so file name, ping and commit match (`PolyendTracker_FF_1234567.ptf`, 29 chars). TAG is `FF` for TRIM builds and `SO` for plain SYNTH_OPEN builds, or `PTF_TAG=` of 1 to 4 chars (test and development images). A public release is built with `RELEASE=1` and is `PolyendTracker_<TAG>_<A.B.C>.ptf` (`PolyendTracker_FF_1.3.0.ptf`, 27 chars). `RELEASE=1` is the only switch: give it to `make original` and to `make package-release`. `synth-open/tools/check_ptf_name.sh` enforces the shapes (a build image TAG over 4 chars is refused before the build starts), and the name never changes the image bytes. The firmware list (`platforms/mk66/3rdparty/SD/SD.cpp`) shows only names that start with `PolyendTrac`, are lowercase `.ptf` and are at least 15 chars long. The bootloader reads at most 31 chars (15 + 4 TAG + 1 + 7 sha7 + 4 = 31). The engine list is in `build/BUILD.txt`, written next to the `.ptf` after a successful build (firmware name, commit, engines, image size, free bytes, bytes per engine from the link map).
 - `make synth-engines` links all engines once with the cap lifted for that one link, sums the input sections that survive `--gc-sections` per engine archive member and prints the cost per engine, the base without engines and the estimate for the selection. The estimate is within about 1 KB of a real link, the real size is always the one `make original` prints.
@@ -346,14 +346,14 @@ Against the last device readings (max 76 %, avg 50 % on the test song, see Summa
 
 **Checks.** `tools/dirt_render.sh` renders a synthetic loop dry and through each entry into `build/dirt-wav/` and checks that wet 0 passes the input bit for bit, that a full scale square followed by silence leaves a finite state and that silence in gives exactly zero out, for every entry and for every Bits setting 4 to 16. `tools/dirt_cycles/run_bench.sh check` runs the firmware build of the per block code in the emulator and compares its output block with the host code: 0 LSB difference for Fold, Asym and Crush (the quantiser's `qadd` and mask against the host's 64 bit add), 1 LSB on 1 of 256 samples for Soft and Hard (neither has a quantiser, the same 1 LSB is there before the quantiser change). Not done: a device run, and the audio graph bench (`tools/audio_opt`) does not contain the insert.
 
-## Flash trim (TRIM=1)
+## Flash trim
 
-`TRIM=1` is an opt-in build switch for the "no feature loss" trims. It frees about 157 KB of the original's 1 MB flash, which is what lets the 16 release engines link. The plain build is untouched, and `TRIM=1` without `SYNTH_OPEN=1` is an error (stock `make original` has no trims, by design).
+The "no feature loss" trims are part of every `SYNTH_OPEN=1` build (there is no TRIM switch since 2.1.0). It frees about 157 KB of the original's 1 MB flash, which is what lets the 16 release engines link. Stock `make original` has no trims, by design.
 
 ```
-make original SYNTH_OPEN=1 TRIM=1 \
+make original SYNTH_OPEN=1 \
   SYNTH_ENGINES="ACD FAT VAP WTFM PERC CHIP JU6 PHZ FM4 DTYPE CSTYPE ATYPE TTYPE 8TYPE BTYPE ARCTYPE"
-make synth-engines TRIM=1 [SYNTH_ENGINES="..."]   # budget table of the trim image
+make synth-engines [SYNTH_ENGINES="..."]   # budget table of the trim image
 ```
 
 What it does:
@@ -364,11 +364,11 @@ What it does:
 4. The PERC icons are out of the bitmap table unless PERC or T-Type is picked (`FW_ICON_PERC`), and the other lettered icons follow the same rule.
 5. `-Os` (appended after `-O2`, per-path pattern rules `TRIM_OS_PATHS` in `core/makefile`) for `interface FileManager libs/NewDisplay effector Exporter synth source` and for the whole MK66 platform (teensy core, FatFs, SDMMC, USB, I2S). A list of `AudioEngine` files that run once at start or once per event, not per block, is also `-Os` (`TRIM_OS_FILES`: AudioInput, MixerAndFxs, AudioVoice, AudioOutput, ExportQueues, mtAudioPerformanceMode, mtAudioNoteOnHandle and mtAudioSequencer). The sequencer entry is the one that paid for the merge of upstream's relicense and file hardening. Only the note on handler of that file runs in the sequencer interrupt, a few hundred cycles per note at worst. Not touched: the per-block audio code in `AudioEngine`, `libs/Audio` and the engine DSP, which keeps its own flags (`SYNTH_OPT_ENGINES` `-O2`, FM4 and B-Type `-O3`, PHZ and PLK `-O2 -ffp-contract=off`, an explicit per-object `EXTRA_OPT` wins over the TRIM pattern rules).
 6. `platforms/mk66/source/fastmem.S`, a word-wise `memcpy` and `memset`, see "Idle audio load".
-7. `-DFW_SE_PTFX` (TRIM only): the Sample Editor effects Amplifier, Overdrive, Delay, Bitcrusher, Chorus, Flanger, Equalizer, Limiter and Compressor (`core/effector/mtEffect*.cpp`) are not in the image, 7,364 B. Their list rows are the `.ptfx` files `/Effects/se_<name>.ptfx` (tracker-effects-os, `src/ptfx/`, bit identical to the built-in code, checked by `make ptfx-ab` there). `PtfxManager` names a row `Missing: <name>` when its file is not on the card, `cSampleEditor::selectListedEffect()` routes a row to the modular effect and `canApplyCurrentEffect()` is false while no plugin is loaded. Stock builds (no TRIM) keep every effect built in. Normalizer, Crop, Reverse, Fade In/Out, WT Smoother and Timestretch stay built in: the `.ptfx` ABI streams a block in, a block out and cannot express them.
+7. `-DFW_SE_PTFX` (TRIM only): the Sample Editor effects Amplifier, Overdrive, Delay, Bitcrusher, Chorus, Flanger, Equalizer, Limiter and Compressor (`core/effector/mtEffect*.cpp`) are not in the image, 7,364 B. Their list rows are the `.ptfx` files `/Effects/se_<name>.ptfx` (tracker-effects-os, `src/ptfx/`, bit identical to the built-in code, checked by `make ptfx-ab` there). `PtfxManager` names a row `Missing: <name>` when its file is not on the card, `cSampleEditor::selectListedEffect()` routes a row to the modular effect and `canApplyCurrentEffect()` is false while no plugin is loaded. Stock builds (no SYNTH_OPEN) keep every effect built in. Normalizer, Crop, Reverse, Fade In/Out, WT Smoother and Timestretch stay built in: the `.ptfx` ABI streams a block in, a block out and cannot express them.
 
-Source level trims sit behind `-DFW_TRIM`. TRIM uses its own build directories (`core/build-MK66-ORIGINAL-SYNTHOPEN[-E<names>]-trim` and `platforms/mk66/build-trim`) so trim and plain objects never mix. Not in TRIM: LTO, font recompression, a printf replacement and any feature removal. The three size guards and `make synth-engines` all work with TRIM=1.
+Source level trims sit behind `-DFW_TRIM`. The SYNTH_OPEN build uses its own build directories (`core/build-MK66-ORIGINAL-SYNTHOPEN[-E<names>]-trim` and `platforms/mk66/build-trim`) so trim and plain objects never mix. Not in TRIM: LTO, font recompression, a printf replacement and any feature removal. The three size guards and `make synth-engines` all work on the trim build.
 
-The cold shim code is split for the same reason: `open_synth.cpp` keeps the render path (instrument, voice pool, `OpenPatch::effective`) at `-O2`, and everything else (`open_cold.cpp`, `open_patchio.cpp`, `stub_fmt.cpp`) is built at `-Os` (`SYNTH_OPT_COLD`). The knobs `SYNTH_OPT_ENGINES`, `SYNTH_OPT_GUI`, `SYNTH_OPT_SHIM`, `SYNTH_OPT_COLD`, `SYNTH_OPT_FAT`, `SYNTH_OPT_CHIP`, `SYNTH_OPT_FM4`, `SYNTH_OPT_BTYPE`, `SYNTH_OPT_PHZ` and `SYNTH_OPT_PLK` set the `-O` level of each file group. A stray `<iostream>` anywhere pulls about 150 KB of locale code on MK66, so after a change `nm` the `.axf` for `std::locale`.
+The cold shim code is split for the same reason: `open_synth.cpp` keeps the render path (instrument, voice pool, `OpenPatch::effective`) at `-O2`, and everything else (`open_cold.cpp`, `open_patchio.cpp`, `stub_fmt.cpp`) is built at `-Os` (`SYNTH_OPT_COLD`). The variables `SYNTH_OPT_ENGINES`, `SYNTH_OPT_GUI`, `SYNTH_OPT_SHIM`, `SYNTH_OPT_COLD`, `SYNTH_OPT_FAT` and `SYNTH_OPT_PHZ` in `core/makefile` set the `-O` level of each file group (fixed values, no command line override). A stray `<iostream>` anywhere pulls about 150 KB of locale code on MK66, so after a change `nm` the `.axf` for `std::locale`.
 
 ### Flash budget of the 1.1.0 image
 
@@ -378,7 +378,7 @@ Sizes are text+data from `arm-none-eabi-size` against the cap of 1,044,480 B.
 |---|---:|---:|---|
 | `SYNTH_OPEN=1 TRIM=1`, the 16 release engines (Dirt insert on, the default) | 1,031,056 | 13,424 | 0xFBB90 |
 
-The highest image end known to boot on a device is 0xFC2AC (1,032,876 B, an early pre-release image), so the release image ends 1,820 B below it. Without TRIM the 16 engine set does not link. The flash cost of each engine in the 16 engine TRIM link (`make synth-engines TRIM=1`, within about 1 KB of the real marginal cost) is ACD 9,374, FAT 12,952, VAP 15,514, WTFM 14,793, PERC 23,655, CHIP 10,685, JU6 6,108, PHZ 15,154, FM4 7,291, DTYPE 9,868, CSTYPE 10,507, ATYPE 9,989, TTYPE 14,025, 8TYPE 15,474, BTYPE 9,740 and ARCTYPE 13,939 B, with a base of about 824,800 B without engines. HANDTYPE costs about 9,140 B when it is picked. Re-run the target for exact figures, they move with every merge.
+The highest image end known to boot on a device is 0xFC2AC (1,032,876 B, an early pre-release image), so the release image ends 1,820 B below it. Without TRIM the 16 engine set does not link. The flash cost of each engine in the 16 engine TRIM link (`make synth-engines`, within about 1 KB of the real marginal cost) is ACD 9,374, FAT 12,952, VAP 15,514, WTFM 14,793, PERC 23,655, CHIP 10,685, JU6 6,108, PHZ 15,154, FM4 7,291, DTYPE 9,868, CSTYPE 10,507, ATYPE 9,989, TTYPE 14,025, 8TYPE 15,474, BTYPE 9,740 and ARCTYPE 13,939 B, with a base of about 824,800 B without engines. HANDTYPE costs about 9,140 B when it is picked. Re-run the target for exact figures, they move with every merge.
 
 RAM of the 16 engine TRIM image (`-print-memory-usage`): about 139.3 KB of 256 KB (`.data` 5.7 KB, `.bss` 110.2 KB, `.dmabuffers` 20.7 KB) and about 15.6 MB of the 16 MB SDRAM. Static RAM of the engine objects: JU6 1,536 B (chorus lines), T-Type 48 B and PERC 48 B, the other engines 0 B of `.bss` and 8 to 12 B of `.data`. The remaining flash levers, none of them needed now: a printf smaller than nano's float one (about 7.5 KB) and font recompression.
 
@@ -397,7 +397,7 @@ Cause: newlib-nano's `memcpy` and `memset` are byte loops. The stock link has no
 
 The audio interrupt calls them every block (the whole block is 522,240 cycles): `AudioStream::receiveWritable` (256 B copy of every shared block), `MonoToStereo::update` (every active voice), the bypass copy of `AudioFilterStateVariable::update`, `AudioOutputStream::update` (three 256 B copies or clears), `applyGain` and `applyGainAndCopy` (clear of a muted channel) and the envelope clears. Three 256 B copies per playing voice cost about 5.3 k cycles more than stock, so 8 playing tracks are about 8 points of a block before the mixer and output stages.
 
-Fix: `platforms/mk66/source/fastmem.S`, word-wise `memcpy` and `memset` (ldm and stm, 4 words per iteration, byte loop for a misaligned pointer, +98 B), linked only with `TRIM=1` (`TRIM_FASTMEM=0` leaves it out for comparison builds). Checked in Unicorn against both libcs: 12,000 random cases per implementation (size 0 to 600, all source and destination offsets 0 to 7, fill values with high bits set, guard bytes before and after, r4 and r5 preserved). `memmove`, `memcmp` and `strlen` stay nano's, they are not on the audio path. The teensy_core `memcpy-armv7m.S` and `memset.S` are guarded by `__OPTIMIZE_SIZE__` and the platform `.S` rule passes no `-O`, so they assemble to empty objects in every build.
+Fix: `platforms/mk66/source/fastmem.S`, word-wise `memcpy` and `memset` (ldm and stm, 4 words per iteration, byte loop for a misaligned pointer, +98 B), linked only into SYNTH_OPEN images. Checked in Unicorn against both libcs: 12,000 random cases per implementation (size 0 to 600, all source and destination offsets 0 to 7, fill values with high bits set, guard bytes before and after, r4 and r5 preserved). `memmove`, `memcmp` and `strlen` stay nano's, they are not on the audio path. The teensy_core `memcpy-armv7m.S` and `memset.S` are guarded by `__OPTIMIZE_SIZE__` and the platform `.S` rule passes no `-O`, so they assemble to empty objects in every build.
 
 Ruled out in code: the `FW_TRIM` float math (it runs at init, and `expf` instead of `exp` is cheaper), libm (nano.specs does not change it), data placement (no hot object moved between flash, SRAM and SDRAM) and code placement (no audio code runs from RAM in either build, `.audio_ram_functions` has no effect on MK66).
 
@@ -510,7 +510,7 @@ All output bit identical or below -119 dBFS, all SYNTH_OPEN or plugin only (the 
 - `saturateSoftClip` (`SynthVoiceSDK.h`, twice per sounding part per block) multiplies by `1 / 6.72` instead of dividing, 3,328 cycles per part and block. 1.3 % of the results move 1 ulp (at most -144.5 dBFS). Stock keeps the divide.
 - The plugin runtime's `memset` and `memcpy` store words when aligned (see the CPU table).
 
-`-ffp-contract=off` on the engines takes another 0.7 to 10.4 points (`SYNTH_TAG=-fpc SYNTH_OPT_ENGINES="-O2 -ffp-contract=off" SYNTH_OPT_FAT=... SYNTH_OPT_FM4="-O3 -ffp-contract=off" SYNTH_OPT_BTYPE=...`, plugins with `SYNTH_PLUG_OPT_ENGINES` and `SYNTH_PLUG_OPT_O3`). It changes the output and its cost model is not device calibrated. The 1.2.0 release ships it on every engine and plugin (see "Release 1.2.0 lines" below).
+`-ffp-contract=off` on the engines takes another 0.7 to 10.4 points (`SYNTH_OPT_ENGINES` and `SYNTH_OPT_FAT` in `core/makefile` are `-O2 -ffp-contract=off`, plugins with `SYNTH_PLUG_OPT_ENGINES` and `SYNTH_PLUG_OPT_O3`). It changes the output and its cost model is not device calibrated. The 1.2.0 release ships it on every engine and plugin (see "Release 1.2.0 lines" below).
 
 ### Summary
 
@@ -538,11 +538,11 @@ You need `make`, `python3` and the Arm GNU Toolchain 12.3.rel1 (in `./agt/12.3.r
 
 ```
 # the 16 engine release image, build/PolyendTracker_FF_1.1.0.ptf (without RELEASE=1 it is build/PolyendTracker_FF_<BUILD_TAG>.ptf)
-make original SYNTH_OPEN=1 TRIM=1 RELEASE=1 \
+make original SYNTH_OPEN=1 RELEASE=1 \
   SYNTH_ENGINES="ACD FAT VAP WTFM PERC CHIP JU6 PHZ FM4 DTYPE CSTYPE ATYPE TTYPE 8TYPE BTYPE ARCTYPE"
 
 # folder and zip with the .ptf, LICENSE, NOTICE.md and every third party license text, in build/release/
-make package-release SYNTH_OPEN=1 TRIM=1 RELEASE=1
+make package-release SYNTH_OPEN=1 RELEASE=1
 ```
 
 ### Release lines (Arm GNU 12.3.rel1)
@@ -554,14 +554,12 @@ The release image is **FF**: five built in engines (ACD FAT VAP WTFM PERC), the 
 ```
 E=-EACD_FAT_VAP_WTFM_PERC_CHIP
 # the 1.3.0 release image, build/PolyendTracker_FF_1.3.0.ptf: ONE recipe, RELEASE_ARGS in the top Makefile. It is the `make original-autof` flavour below plus
-# USB_AUDIO=1 and CUSTOM_DEFINES="-DFEATURE_EXT_HOOKS -DFEATURE_NO_SKIPBACK" (Features page, USB audio, the flags of every device round, no Skip-back in 1.4.0),
+# USB_AUDIO=1 and CUSTOM_DEFINES="-DFEATURE_NO_SKIPBACK" (no Skip-back in 1.4.0, the extension hooks come with SYNTH_OPEN=1),
 # named FF like 1.2.0. The stack ratchet, the lint delta and the README build the same flags (make original-release, ...-release targets).
 make original-release BUILD_TAG=$(git rev-parse --short HEAD) TOOLCHAIN=...
 # the same as spelled out (without the last line it is make original-autof, PTF_TAG=AUTOF: no USB_AUDIO, no EXT_HOOKS, SYNTH_TAG=-fpc):
-make original SYNTH_OPEN=1 TRIM=1 PLUG_HOST=1 RELEASE=1 SYNTH_ENGINES="ACD FAT VAP WTFM PERC" \
-  SYNTH_OPT_ENGINES="-O2 -ffp-contract=off" SYNTH_OPT_FAT="-O2 -ffp-contract=off" \
-  SYNTH_OPT_FM4="-O3 -ffp-contract=off" SYNTH_OPT_BTYPE="-O3 -ffp-contract=off" \
-  USB_AUDIO=1 CUSTOM_DEFINES="-DFEATURE_EXT_HOOKS -DFEATURE_NO_SKIPBACK" BUILD_TAG=$(git rev-parse --short HEAD) TOOLCHAIN=...
+make original SYNTH_OPEN=1 RELEASE=1 SYNTH_ENGINES="ACD FAT VAP WTFM PERC" \
+  USB_AUDIO=1 CUSTOM_DEFINES="-DFEATURE_NO_SKIPBACK" BUILD_TAG=$(git rev-parse --short HEAD) TOOLCHAIN=...
 # every plugin of the release: the four module repositories at the tags pinned in engines/external.lock.json, rebuilt from local
 # checkouts (or python3 -I engines/external.py fetch OUT/modules for the published files), checked against the lock, checkSynth, logos
 TOOLCHAIN=... PY=/path/to/venv/bin/python engines/rebuild_pinned.sh OUT autof
@@ -574,7 +572,7 @@ The release package (zip) is made from the image and the pinned modules (`Plugin
 A build without the flag stays possible: the same two lines without the `-ffp-contract=off` flags (engine DSP `-O2`, FM4 and B-Type `-O3`, the OpenTracker modules fused as the compiler defaults). It is not part of the release package.
 
 ```
-make original SYNTH_OPEN=1 TRIM=1 PLUG_HOST=1 RELEASE=1 PTF_TAG=AUTO SYNTH_TAG=-pa SYNTH_ENGINES="ACD FAT VAP WTFM PERC" SYNTH_ENGINES_TAG=$E \
+make original SYNTH_OPEN=1 RELEASE=1 PTF_TAG=AUTO SYNTH_TAG=-pa SYNTH_ENGINES="ACD FAT VAP WTFM PERC" SYNTH_ENGINES_TAG=$E \
   BUILD_TAG=$(git rev-parse --short HEAD) TOOLCHAIN=...
 TOOLCHAIN=... PY=/path/to/venv/bin/python engines/rebuild_pinned.sh OUT fused
 ```

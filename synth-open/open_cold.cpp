@@ -8,6 +8,7 @@
 #include "open_load.h"
 #include "open_fileops.h"
 #include "wave_path.h"
+#include "SynthVaryRule.h" // synthvary::cpuCap: the CPU-heavy options Vary never switches on
 
 #include "PolySynth/PatchStore.h"
 #include "PolySynth/sdk/InstrumentType.h"
@@ -57,7 +58,7 @@ namespace
 // entry of the list the host holds for the engine (value - 1). The list is built once per session (the engine's first read does it at the latest),
 // after that this is a lookup in SDRAM: turning the encoder reads no card.
 //   - a stored path that is not on the card (the engine plays its sine): "? " and the stored name, so the patch still says which wave it wants
-//   - value 0 and no path: "Sine", what ALCO plays for no file
+//   - value 0 and no path: the engine's word for none (ParamDef.enumNames[0] of a wave file parameter, OXIDE "None"), else "Sine", what ALCO plays
 //   - an index past the end of the list (a card with fewer files): "Missing", the engine plays its sine
 constexpr size_t kWaveLabel = 20;
 std::string cutName(const char* base, size_t n, size_t limit)
@@ -73,7 +74,7 @@ std::string cutName(const char* base, size_t n, size_t limit)
     return cut;
 }
 
-std::string waveLabel(const Patch& patch, int param, float v)
+std::string waveLabel(const Patch& patch, int param, float v, const char* zero)
 {
     char path[open::kWavePath];
     const int u = int(std::lround(v));
@@ -82,7 +83,7 @@ std::string waveLabel(const Patch& patch, int param, float v)
     {
         if (u <= 0)
         {
-            return "Sine";
+            return zero ? zero : "Sine";
         }
         if (!open::waveListName(u - 1, path, sizeof(path)))
         {
@@ -248,7 +249,7 @@ void fillFromDef(InstrumentType* type, const EngineDef& def)
             if (open::waveFileShape(d))
             {
                 // a wave file parameter shows a word or the file's name, never its number (a 16 byte capture stays in the std::function)
-                p.valueFormatter = [&d, &def](const Patch& patch, float v) { return waveLabel(patch, int(&d - def.params), v); };
+                p.valueFormatter = [&d, &def](const Patch& patch, float v) { return waveLabel(patch, int(&d - def.params), v, d.enumNames ? d.enumNames[0] : nullptr); };
             }
             else
             {
@@ -2341,9 +2342,9 @@ int patchVary(Patch& p, int percent, uint32_t& rng, float* prev)
         const float before = op.getParamValue(i).value_or(def->params[i].def);
         prev[i] = before;
         const ParamDef& d = def->params[i];
-        if (i == def->volumeParam || !(d.max > d.min))
+        if (i == def->volumeParam || !(d.max > d.min) || open::waveFileShape(d))
         {
-            continue;
+            continue;   // a wave file row is never varied: Randomize and Vary never pick a file (SynthVaryRule.h waveFileRow)
         }
         float v;
         if (varyDiscrete(d.fmt))
@@ -2372,6 +2373,8 @@ int patchVary(Patch& p, int percent, uint32_t& rng, float* prev)
             }
         }
         v = std::clamp(v, d.min, d.max);
+        const synthvary::CpuLimit lim = synthvary::cpuLimit(def->typeId, d.name);
+        v = synthvary::capHeavy(v, before, lim.cap, lim.mask); // never switch a CPU-heavy option on (SynthVaryRule.h)
         if (v != before)
         {
             op.setParamValue(i, v, Patch::ParamChangeSource::kKnob);

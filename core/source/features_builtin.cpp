@@ -19,6 +19,8 @@
 #include "skipback.h"
 #endif
 
+extern bool renderLoadOn;   // fPatternEdit.cpp
+
 namespace features
 {
 namespace
@@ -343,6 +345,24 @@ const feat_desc kCapture = {
     "Hold button 3 to forget the take. After 30 s with no note held the next note starts a new take.", FEAT_F_DEFAULT_ON, 0,
     nullptr, 0, captureBoot, captureApply, nullptr, nullptr, nullptr, nullptr,
 };
+
+// ---- Render to instrument (m8g-render): Pattern editor > Render Selection. On (default), the right Render button also loads the WAV into the next free
+// instrument, the left one writes the WAV only. Off keeps the stock buttons (left Render & Load, right Render Selection).
+void renderLoadApply(uint8_t on, const uint8_t*, uint8_t)
+{
+    renderLoadOn = on != 0;
+}
+
+void renderLoadBoot(uint8_t on, const uint8_t* v)
+{
+    renderLoadApply(on, v, 0xFF);
+}
+
+const feat_desc kRenderLoad = {
+    sizeof(feat_desc), FEAT_ABI, 1, "rndload", "Render to instr",
+    "On: Render Selection also loads the WAV into the next free instrument. The other Render button writes the WAV only.", FEAT_F_DEFAULT_ON, 0,
+    nullptr, 0, renderLoadBoot, renderLoadApply, nullptr, nullptr, nullptr, nullptr,
+};
 }   // namespace
 
 void registerBuiltins()
@@ -371,6 +391,7 @@ void registerBuiltins()
         hideUnlessOn(demo);
     }
     add(&kCapture);
+    add(&kRenderLoad);
     setRestartNow(restartNowFn);
 #else
     // Tracker+ and Mini: the features of the core that need no USB audio and no restart mode (no power path to restart through)
@@ -386,6 +407,7 @@ void registerBuiltins()
         hideUnlessOn(demo);
     }
     add(&kCapture);
+    add(&kRenderLoad);
 #endif
 }
 }   // namespace features

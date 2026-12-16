@@ -7,7 +7,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-$HERE/../../../build/plug-guest-test}"
-CARD="${CARD:-$HOME/prj/poly/build/emu/card-200}"
+. "$HERE/../ui_shot/smoke_defaults.sh"
+CARD="${CARD:-$(smoke_card_dir)}"   # RT_STANDIN=<dir>/card when set (smoke_defaults.sh)
 PY="${PY:-$HOME/prj/poly/build/pyenv/bin/python}"
 if ! ls "$CARD"/Plugins/Synth/*.plg >/dev/null 2>&1; then
     echo "plug_guest_test: SKIP (no card with Plugins/Synth/*.plg at $CARD, set CARD)"; exit 0

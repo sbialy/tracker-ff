@@ -21,6 +21,10 @@ HEADER_SIZE = 472
 LIMIT = 32 * 1024  # code + bss on MK66
 
 
+# effects that return fewer samples than they get (the selection is cut to what they produced)
+TRIM_FX = {"delete_selection"}
+
+
 def toolchain():
     p = os.path.join(ROOT, "agt", "12.3.rel1", "bin", "arm-none-eabi-")
     return p if os.path.exists(p + "gcc") else ""
@@ -40,7 +44,7 @@ def read_header(path):
 
 
 def main():
-    srcs = sys.argv[1:] or sorted(glob.glob(os.path.join(SDK, "effects", "ot_*.c")))
+    srcs = sys.argv[1:] or sorted(glob.glob(os.path.join(SDK, "effects", "ot_*.c")) + [os.path.join(SDK, "effects", n + ".c") for n in sorted(TRIM_FX) + ["voice_character"]])
     eff_dir = os.path.join(SDK, "build", "Effects")
     host_dir = os.path.join(ROOT, "build", "ptfx-host")
     wav_dir = os.path.join(ROOT, "build", "ptfx-wav")
@@ -61,6 +65,26 @@ def main():
             continue
         h = read_header(out)
         problems = []
+        if base in TRIM_FX:   # shortens the selection (Delete): no params, no tone: the trim contract instead of the render checks
+            tb = os.path.join(host_dir, base + "_trim")
+            r = subprocess.run(["clang", "-O2", "-Wall", "-Wextra", f"-I{SDK}", "-o", tb, os.path.join(HERE, "ptfx_trim_check.c"), src], capture_output=True, text=True)
+            if r.returncode != 0:
+                print(f"[{base}] TRIM COMPILE FAILED\n{r.stderr}")
+                problems.append("trim compile")
+            else:
+                r = subprocess.run([tb], capture_output=True, text=True)
+                sys.stdout.write(r.stdout)
+                if r.returncode != 0:
+                    problems.append("trim contract")
+            if h["magic"] != 0x58465450:
+                problems.append("bad magic")
+            if h["flags"] & 0x10:
+                problems.append("IMX_ONLY set")
+            print(f"[{base}] built: '{h['name']}' params={h['nparams']} code={h['code']} bss={h['bss']} file={h['size']}")
+            status = "OK" if not problems else "FAIL: " + ", ".join(problems)
+            bad += 1 if problems else 0
+            rows.append((base, status, h))
+            continue
         if h["magic"] != 0x58465450:
             problems.append("bad magic")
         if h["flags"] & 0x10:

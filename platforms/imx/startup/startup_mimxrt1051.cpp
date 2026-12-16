@@ -410,6 +410,7 @@ extern "C"
     extern void __main(void);
 #endif
     extern int main(void);
+    extern void ffFaultBootTake(void); // FaultRestart.cpp: the boot cause latch of the fault restart rule
 
     //*****************************************************************************
     // External declaration for the pointer to the stack top from the Linker Script
@@ -713,6 +714,7 @@ __attribute__((naked, section(".after_vectors.reset"))) void ResetISR(void)
         SectionLen = *SectionTableAddr++;
         bss_init(ExeAddr, SectionLen);
     }
+    ffFaultBootTake(); // FaultRestart.cpp: did a fault restart begin this boot (review 2.1 finding 8), before any code that can fault
 
 #if __GNUC__ >= 11
     // GCC 11+ (IMX_GCC12 study): pointer arithmetic on the address of a function (the linker symbols are declared as functions) is a hard

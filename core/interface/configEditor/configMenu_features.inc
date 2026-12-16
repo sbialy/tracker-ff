@@ -42,7 +42,7 @@ void featurePageFill()
             }
             else
             {
-                featIntSetup[p] = { features::valueRef(i, p), q.min, q.max, 1, uint8_t(q.shown) };
+                featIntSetup[p] = { features::valueRef(i, p), q.min, q.max, 1, int8_t(q.shown) };
                 featRows[row].rebind(q.name, q.help ? q.help : (d->help ? d->help : d->name), menuTypeItemListValues, &featIntSetup[p]);
             }
         }

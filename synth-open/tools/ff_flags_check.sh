@@ -47,8 +47,8 @@ make -s -C "$ROOT/synth-open/tools/ui_shot" print-defs EXTHOOKS=1 USB_MSC=1 "STE
 { comm -23 "$T/core" "$T/bridge"; grep -x -- -DFEATURE_USB_AUDIO "$T/plat"; mkvar SYNTH_ENGINE_DEFINES | feat; } | sort -u > "$T/sim_exp"
 cmp "sim EXTHOOKS=1 USB_MSC=1 == release core - bridge only + USB_AUDIO" "$T/sim_exp" "$T/sim_rel"
 make -s -C "$ROOT/synth-open/tools/ui_shot" print-defs 2>/dev/null | feat > "$T/sim_plain"
-grep -vxE -- '-DFEATURE_(EXT_HOOKS|MODIT_MODULE|CAPTURE_MODULE|THEME_MODULE|SELFTEST_MODULE|USB_MSC)' "$T/sim_exp" | grep -vxFf "$T/stereo" > "$T/plain_exp"
-cmp "sim plain == release flavour - EXT_HOOKS, MODIT_MODULE, CAPTURE_MODULE, THEME_MODULE, SELFTEST_MODULE, USB_MSC" "$T/plain_exp" "$T/sim_plain"
+grep -vxE -- '-DFEATURE_(EXT_HOOKS|MODIT_MODULE|CAPTURE_MODULE|THEME_MODULE|SELFTEST_MODULE|TEXT_MODULE|USB_MSC)' "$T/sim_exp" | grep -vxFf "$T/stereo" > "$T/plain_exp"
+cmp "sim plain == release flavour - EXT_HOOKS, MODIT_MODULE, CAPTURE_MODULE, THEME_MODULE, SELFTEST_MODULE, TEXT_MODULE, USB_MSC" "$T/plain_exp" "$T/sim_plain"
 # 3 ff_config.h against every flavour (c++ -fsyntax-only, the defines of the flavour), then each illegal combination must fail
 CXX=${CXX:-c++}
 cfg() {  # expect(ok|fail) name defines...

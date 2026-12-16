@@ -72,6 +72,10 @@ static usb_packet_t *rx_packet=NULL;
 static usb_packet_t *tx_packet=NULL;
 static uint8_t transmit_previous_timeout=0;
 static uint8_t tx_noautoflush=0;
+// Set by callers that run in a priority 0 interrupt (the MIDI clock timer, R2-14): with no free packet the
+// write drops at once instead of spinning up to TX_TIMEOUT with yield(), which would stall the audio ISR and
+// the USB IRQ that frees the packets. A drop here does not latch transmit_previous_timeout.
+volatile uint8_t usb_midi_tx_nowait=0;
 
 
 // When the PC isn't listening, how long do we wait before discarding data?
@@ -120,6 +124,11 @@ void usb_midi_write_packed(uint32_t n)
                         	tx_packet = usb_malloc();
 				__asm__ volatile("cpsid i" ::: "memory");
                         	if (tx_packet) break;
+                	}
+                	if (usb_midi_tx_nowait) {
+				tx_noautoflush = 0;
+				__asm__ volatile("msr primask, %0" ::"r"(irq_state) : "memory");
+                        	return;
                 	}
                 	if (++wait_count > TX_TIMEOUT || transmit_previous_timeout) {
                         	transmit_previous_timeout = 1;

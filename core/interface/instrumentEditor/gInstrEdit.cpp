@@ -1,3 +1,4 @@
+#include "instrMods.h"
 #include "core/songTimer.h"
 #include "instrumentEditor/instrumentEditor.h"
 #include "mtWavetableEnvelopes.h"
@@ -97,17 +98,14 @@ const char* const envelopesLabels[autoDestCount] = {
 
 #if GUI_SYNTH_AUTO
 // shared with the Synth Automation page (SynthAutomation.cpp)
-extern const char* const lfoShapeLabels[lfoShapeCount];
+extern const char* const lfoShapeLabels[instrmods::kShapeAll];
 extern const char* const lfoSpeedLabels[ENVELOPE_SPEED_OTHER_COUNT];
 #endif
 
 const char* const envStateLabels[5] = { "Off", "Envelope", "LFO", "WT Env", "WT LFO" };
 
-const char* const lfoShapeLabels[lfoShapeCount] = { "Rev Saw",
-                                                    "Saw",
-                                                    "Triangle",
-                                                    "Square",
-                                                    "Random" };
+// the five stock shapes, then the instrMods.h ones (Envelope slots other than Amp, project.mtff instr.N.mods)
+const char* const lfoShapeLabels[instrmods::kShapeAll] = { "Rev Saw", "Saw", "Triangle", "Square", "Random", "Exp Up", "Exp Down", "Drunk", "Tri Once", "Sqr Once", "Rnd Once" };
 
 const char* const lfoSpeedLabels[ENVELOPE_SPEED_OTHER_COUNT] = {
     "128 steps", "96 steps",  "64 steps",  "48 steps",  "32 steps", "24 steps",
@@ -237,9 +235,9 @@ void cInstrumentEditor::initDisplayControls()
     prop.data = &list2Data;
     list2Control = display.createControl<cList>(&prop);
 
-    list3Data.linesCount = lfoShapeCount;
+    list3Data.linesCount = instrmods::kShapeAll;
     list3Data.start = 0;
-    list3Data.length = lfoShapeCount;
+    list3Data.length = instrmods::kShapeAll;
     list3Data.data = (char**)lfoShapeLabels;
     prop.x = (800 / 8) * (3) + 1;
     prop.y = 29;
@@ -383,12 +381,13 @@ void cInstrumentEditor::initDisplayControls()
 }
 
 // The Table page is the last page of both editors, so the page counts in the titles grow by one with it
+// The Modulators page (G11) is the third page of a sample instrument
 #if GUI_TABLES
-#define PAGE_COUNT_SAMPLE "3"
+#define PAGE_COUNT_SAMPLE "4"
 #define PAGE_COUNT_SYNTH "4"
 #define PAGE_COUNT_SYNTH_NOAUTO "3"
 #else
-#define PAGE_COUNT_SAMPLE "2"
+#define PAGE_COUNT_SAMPLE "3"
 #define PAGE_COUNT_SYNTH "3"
 #define PAGE_COUNT_SYNTH_NOAUTO "2"
 #endif
@@ -412,6 +411,7 @@ void cInstrumentEditor::showTitleBar()
             }
             break;
         case mtInstEditModeEnv: label = "Instrument Automation 2/" PAGE_COUNT_SAMPLE; break;
+        case mtInstEditModeMods: label = "Instrument Modulators 3/" PAGE_COUNT_SAMPLE; break;
 #if GUI_TABLES
         case mtInstEditModeTable:
             label = isSynthInstrument(mtProject.values.lastUsedInstrument)
@@ -757,7 +757,9 @@ void cInstrumentEditor::showEffectScreen()
 {
     showTitleBar();
     showSendScreenFrame();
-    frameData.placesCount = 5;
+    // the frame values 0..6 are the columns (the fifth one, MIDI Mapping, is a button and no place): Repitch sits in 5 and Drive in 6. 5 here
+    // clamped the Repitch frame onto the MIDI Mapping column
+    frameData.placesCount = 7;
 
     for (uint8_t i = 0; i < 8; i++)
     {
@@ -802,8 +804,6 @@ void cInstrumentEditor::showEffectScreen()
     display.setControlText2(label[4], "MIDI Mapping");
 
     display.setControlText(label[5], "Repitch");
-    display.setControlText(label[6], "");
-    display.setControlText2(label[6], "");
     display.setControlText(label[7], "Back");
     display.setControlText2(label[7], "");
 
@@ -816,6 +816,7 @@ void cInstrumentEditor::showEffectScreen()
     showParamsOverdrive();
     showParamsBitDepth();
     showParamsRepitch();
+    showParamsDrive();
 
     display.setRemoveControlStyle(label[1], controlStyleShowBitmap);
     display.setRemoveControlStyle(label[6], controlStyleShowBitmap);
@@ -861,11 +862,11 @@ void cInstrumentEditor::showEffectScreen()
 
 void cInstrumentEditor::showSendScreenFrame()
 {
-    if (selectedPlaceSends > 4)
+    if (selectedPlaceSends > kSendPlaceDrive)
         return;
 
-    // place 4 is the Repitch row in the sixth column (the fifth is the MIDI Mapping button)
-    display.setControlValue(frameControl, selectedPlaceSends == 4 ? 5 : selectedPlaceSends);
+    // place 4 is the Repitch row in the sixth column (the fifth is the MIDI Mapping button), place 5 the Drive mode in the seventh
+    display.setControlValue(frameControl, selectedPlaceSends >= 4 ? selectedPlaceSends + 1 : selectedPlaceSends);
     display.setControlShow(frameControl);
     display.refreshControl(frameControl);
 }
@@ -1550,6 +1551,7 @@ void cInstrumentEditor::showLfoShape()
         shape = 0;
         editorInstrument->lfo[envSlot].shape = 0;
     }
+    shape = instrmods::uiShape(shape, instrmods::var(instrmods::store(), mtProject.values.lastUsedInstrument, envSlot), editorInstrument->lfo[envSlot].wtSust);
     display.setControlText2(label[3], lfoShapeLabels[shape]);
     display.refreshControl(label[3]);
 
@@ -1838,17 +1840,37 @@ void cInstrumentEditor::showParamsBitDepth()
     display.refreshControl(barControl[1]);
 }
 
-// Tempo repitch of the sample modes (Steps in the top byte of wavetableCurrentWindow): the played part of the sample lasts that many steps
+// Tempo repitch of the sample modes (Steps in the top byte of wavetableCurrentWindow): the played part of the sample lasts that many steps.
+// Left of Off the row takes a BPM (bit 22, G14): the part Start..End loops at the speed tempo / BPM whatever the note.
+// The Oscillator modes have no Repitch (a cycle has no length to fit) and show Osc retrig in its place: Restart or Keep (bit 23 of the same field)
 void cInstrumentEditor::showParamsRepitch()
 {
-    if (!editorInstrument->takesRepitch())
+    const bool osc = isOscillatorMode(editorInstrument->playMode);
+    display.setControlText(label[5], osc ? "Osc retrig" : "Repitch");
+    if (osc)
+        strcpy(labelText[5], editorInstrument->oscKeep() ? "Keep" : "Restart");
+    else if (!editorInstrument->takesRepitch())
         strcpy(labelText[5], "-");
-    else if (editorInstrument->repitchSteps() == 0)
+    else if (const int16_t v = editorInstrument->repitchValue(); v == 0)
         strcpy(labelText[5], "Off");
+    else if (v > 0)
+        sprintf(labelText[5], "%d steps", v);
     else
-        sprintf(labelText[5], "%d steps", editorInstrument->repitchSteps());
+        sprintf(labelText[5], "%d BPM", -1 - v); // Repitch BPM (G14): the sample loops at tempo / BPM
     display.setControlText2(label[5], labelText[5]);
     display.refreshControl(label[5]);
+}
+
+// Drive mode of the overdrive stage (G4, instrMods.h drive, project.mtff instr.N.drive): the seventh column of the effects page. A MIDI or
+// synth instrument has no sample voice to drive and shows "-"
+const char* const driveModeLabels[instrmods::kDriveMax + 1] = { "Clip", "Sin", "Fold", "Wrap" };
+void cInstrumentEditor::showParamsDrive()
+{
+    const int instr = mtProject.values.lastUsedInstrument;
+    display.setControlText(label[6], "Drive");
+    strcpy(labelText[6], instr < instrmods::kInstr ? driveModeLabels[instrmods::drive(instrmods::store(), instr)] : "-");
+    display.setControlText2(label[6], labelText[6]);
+    display.refreshControl(label[6]);
 }
 
 void cInstrumentEditor::refreshFramePosition()

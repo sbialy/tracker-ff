@@ -168,6 +168,8 @@ class UsbAudio
     virtual void finishFillData() = 0;
     // the host is sending audio to us right now (the USB input of the In+Out mode has a live stream). Default: no
     virtual bool isInputActive() const { return false; }
+    // a host records from us right now (Tracker+ / Mini: configured and the isochronous IN stream started). Default: no
+    virtual bool isOutputActive() const { return false; }
 };
 
 class UsbMidi : public Midi

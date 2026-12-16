@@ -15,6 +15,7 @@
 #   O6  the M FX bend is added to the tuning bend of the notes of its instrument (a sounding note moves, the next one starts with it), not to another instrument
 #   O7  RPN 6 (zone) and RPN 0 (bend range 48) go out once on enable, again only for a new member count, and 0 members when it is switched off
 #   O8  the Project Settings row, through the real UI: the zone is on after the row is set, project.mtff has mpe.out only when it is on, it is read back
+# On the Mini sim (MPE_OUT_UI=mini) O8 walks the Mini's own keys: Menu box to File, F7, the last row, F8 / Down / F8.
 # imx_midi_mpe_sim.sh part 2 runs this file on the plus and mini sims (UI_SHOT_BIN): there the MIDI out is the REAL UsbMidiImpl::send -> usb_midi.c midiUsbSend/midiUsbTx
 # -> the send buffer ring -> the USB IN packet sink of host_imxmidi.cpp, decoded back to the same "midi ..." lines
 # Ends with "RESULT: GREEN" (exit 0) or "RESULT: RED (n failing)".
@@ -30,6 +31,7 @@ mkdir -p "$BUILD"
 [ -n "${UI_SHOT_BIN:-}" ] || [ -n "${BIN_OVERRIDE:-}" ] || make -s -C "$HERE" -j"$(sh "$HERE/../jobs.sh" n)" ${SAN:+SAN=$SAN} >"$BUILD.make.log" 2>&1 || { tail -30 "$BUILD.make.log"; exit 2; }
 BIN="${BIN_OVERRIDE:-$BIN}"
 [ -x "$BIN" ] || { echo "mpe_out_sim.sh: no ui_shot at $BIN" >&2; exit 99; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 GOLD="$HERE/goldens/mpe_off.txt"
 
 fails=0; checks=0
@@ -147,21 +149,30 @@ check "O7 switched off again: RPN 6 = 0 members on channel 1 and nothing else (2
 run o7e "mpeout 0; wait 300; $CH3; $PLAY"
 check "O7 control (Off from the start): no RPN, no bend, not one CC line in a whole run" "$(eq x "0 0" "$(cfg o7e | wc -l | tr -d ' ') $(grep -c '^midi pb' "$WORK/o7e.mid")")"
 
-# MPE_OUT_SKIP_UI=1 (the Mini sim: its keys are Fn1..Fn4, the File / F7 / F8 walk to Project Settings does not exist there, O8 is not run)
-if [ -n "${MPE_OUT_SKIP_UI:-}" ]; then echo "info  O8 skipped (MPE_OUT_SKIP_UI): the Project Settings UI walk is for the original and the Tracker+ keys"; else
-# --- O8 the row through the real UI (File F7 opens Project Settings, the last row is MPE out), project.mtff, the read back
-GO="tap File; wait 800; tap F7; wait 800; tap Down 20; wait 200;"
+# MPE_OUT_UI=mini (the Mini sim, set by imx_midi_sim.sh): the Mini has no File key and no encoder. Its walk to Project Settings is the Menu box: Pattern box, hold Menu,
+# Down, Right x2 opens File, F7 is Project Settings. The value list of the row opens with F8 (Enter), Down / Up move through Off 1 2 3.., F8 applies it (the
+# Plus1 / Minus1 keys are the master volume there). MPE_OUT_SKIP_UI=1 leaves O8 out (imx_midi_mutant.sh does, its break is in the note path)
+if [ -n "${MPE_OUT_SKIP_UI:-}" ]; then echo "info  O8 skipped (MPE_OUT_SKIP_UI)"; else
+# --- O8 the row through the real UI (File F7 opens Project Settings, MPE out is the last row), project.mtff, the read back
+if [ "${MPE_OUT_UI:-}" = mini ]; then
+    OPEN="tap Pattern; wait 300; hold Menu; tap Down; tap Right; tap Right; unhold Menu; wait 800; tap F7; wait 800;"
+    SET3="tap Down 3;"; SET0="tap Up 3;"
+else
+    OPEN="tap File; wait 800; tap F7; wait 800;"
+    SET3="enc 3;"; SET0="enc -3;"
+fi
+GO="$OPEN tap Down 30; wait 200;"
 ui() { rm -rf "$WORK/o8sd"; rm -f "$WORK/poke" "$WORK/poke.out"
        UISHOT_POKE="$WORK/poke" "$BIN" "$WORK/o8sd" "wait 500; audio 1; midilog 1; $1" >"$WORK/o8.raw" 2>>"$WORK/o8.err" || true; }
 mtff="$WORK/o8sd/Workspace/project.mtff"
 ui "poke projsave"
 check "O8 a project with MPE out Off saves no mpe line (the file it had before)" "$(grep -qs '^mpe\.' "$mtff" && echo "has an mpe line" || echo ok)"
-ui "$GO tap F8; wait 200; enc 3; tap F8; wait 500; poke projsave"
+ui "$GO tap F8; wait 200; $SET3 tap F8; wait 500; poke projsave"
 check "O8 the last Project Settings row set to 3 through the UI: the zone is configured (RPN 6 = 3 on channel 1)" "$(eq x 1 "$(grep -c '^midi cc 6 3 ch 1' "$WORK/o8.raw")")"
 check "O8 project.mtff gets mpe.out 3 and no other new line" "$(eq x "mpe.out 3" "$(grep '^mpe\.' "$mtff" | tr '\n' ' ' | sed 's/ $//')")"
 rm -f "$WORK/poke" "$WORK/poke.out"; "$BIN" "$WORK/o8sd" "wait 300; audio 1; midilog 1; wait 400" >"$WORK/o8b.raw" 2>>"$WORK/o8.err" || true
 check "O8 the next power up reads it back: the zone with 3 members goes out when the MIDI out is on" "$(eq x 1 "$(grep -c '^midi cc 6 3 ch 1' "$WORK/o8b.raw")")"
-ui "$GO tap F8; wait 200; enc 3; tap F8; wait 500; $GO tap F8; wait 200; enc -3; tap F8; wait 300; poke projsave"
+ui "$GO tap F8; wait 200; $SET3 tap F8; wait 500; $GO tap F8; wait 200; $SET0 tap F8; wait 300; poke projsave"
 check "O8 set to 3 and back to Off: the line is gone again and RPN 6 = 0 went out" "$(eq x "0 1" "$(grep -c '^mpe\.' "$mtff" | tr -d ' ') $(grep -c '^midi cc 6 0 ch 1' "$WORK/o8.raw")")"
 fi
 

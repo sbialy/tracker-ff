@@ -42,7 +42,7 @@ class ProjectSave : public FileManagerOperation
     bool copyInstruments(int idx, uint8_t& copyState);
     void saveProjectFinish();
 
-    void listProjectExistingInstruments();
+    bool listProjectExistingInstruments();
     void clearExistingInstrumentList();
     void operationError();
 

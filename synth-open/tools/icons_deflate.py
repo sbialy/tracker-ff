@@ -50,6 +50,9 @@ def read_arrays(img_dir):
         t = re.sub(r"//[^\n]*", "", t)
         for m in ARR.finditer(t):
             out[m.group(1)] = bytes(int(x, 0) & 255 for x in re.findall(r"0[xX][0-9A-Fa-f]+|\d+", m.group(2)))
+    ff = os.path.join(img_dir, "ff")   # the logos with the FF suffix (ff_logo/gen.py) replace the stock ones, this file feeds the original only (FW_TRIM)
+    if os.path.isdir(ff):
+        out.update(read_arrays(ff))
     return out
 
 

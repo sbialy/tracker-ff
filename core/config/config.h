@@ -45,7 +45,7 @@ static constexpr int kSynthMaxVoices = 8;
 static constexpr int kSynthCCs = 8;
 static constexpr int kSends = 2;
 
-const char* const kPatchesFolder = "Patches";
+// the patch library folder is resolved on the card (CardLayout.h kPatches: <system root>/Synths/Patches or the old /Patches)
 const char* const kWorkspaceFolder = "Workspace";
 
 #endif /* CONFIG_CONFIG_H_ */

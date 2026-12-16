@@ -168,6 +168,29 @@ class cSampleEditor : public ModuleBase
     void setCommonFunctions();
     void setMainScreenFunctions();
     void setParamsScreenFunctions();
+#ifdef PLATFORM_IMX
+    // Tracker+ and Mini only (fSampleEditPicker.cpp, ptfx_picker.h): file picker for Load Effect and file parameters, keyboard for text parameters
+    void setTextParamKeyboardFunctions();
+    void openModularParamTextKeyboard(int paramIdx);
+    void openLoadEffectPicker();
+    void openParamFilePicker(int paramIdx);
+    // the last page of a loaded effect: Load Preset, Save Preset, Reset Params (Tracker+ and Mini)
+    bool isModularPresetPage() const;
+    void openModularPresetLoad();
+    void openModularPresetSave();
+    void resetModularEffectParams();
+    void closePicker();
+    void refreshPicker();
+    void setPickerFunctions();
+    void showPickerScreen(const char* const texts[8]);
+    void showOverlayScreen(const char* const texts[8]);
+    void restoreModularFiles();
+    void leaveOverlay();   // closes the picker or the keyboard, shows the screen again
+    void abandonOverlay(); // the module is left with an overlay open: state only, no drawing
+#else
+    static constexpr bool isModularPresetPage() { return false; } // no presets page on the original
+#endif
+    void onEffectRowChanged();
     void switchScreen(enScreenType s);
     void restoreFunctions();
     void setStopSeqFunctions();
@@ -388,6 +411,12 @@ class cSampleEditor : public ModuleBase
 
     // params screen
     char parameterValueLabel[kMaxParametersInEffect][16];
+    char parameterFileText[kMaxParametersInEffect][40] = {};
+#ifdef PLATFORM_IMX
+    // the picker is open: the effect list control shows the folder, the buttons move in it
+    bool pickerActive = false;
+    strList pickerListData;
+#endif
 
     char* const parameterValueLabelPtr[kMaxParametersInEffect] = {
         &parameterValueLabel[0][0], &parameterValueLabel[1][0],  &parameterValueLabel[2][0],
@@ -434,7 +463,6 @@ class cSampleEditor : public ModuleBase
 
     // Modular effect state & dynamic UI definitions
     uint16_t selectedEffectListIdx = 0;
-    uint16_t currentModularPluginIdx = 0;
     strEffectDisplayConstantParams s_modularEffectParams = {};
     char s_modularLabelStorage[kMaxParametersInEffect][8] = {};
     char s_modularUnitStorage[kMaxParametersInEffect][8] = {};
@@ -450,6 +478,9 @@ class cSampleEditor : public ModuleBase
     void selectListedEffect();
     const strEffectDisplayConstantParams& getCurrentEffectDisplayParams() const;
     bool isParameterList(uint8_t paramIdx) const;
+    // 't' text, 'w' file, 's' save file, 0 for every other parameter (those are turned, these are chosen)
+    char fileOrTextType(uint8_t paramIdx) const;
+    const char* getParameterFileText(uint8_t paramIdx) const;
     uint8_t getParameterListCount(uint8_t paramIdx) const;
     char** getParameterListItems(uint8_t paramIdx) const;
 };

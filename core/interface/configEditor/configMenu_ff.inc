@@ -17,10 +17,7 @@ constexpr uint8_t featuresGroupCount = 0;
 
 #ifdef FEATURE_FF_CORE
 // the Config group Project Settings: its nine per-project rows are on the Project Settings page (configMenu_projpage.inc), the group is one row that opens it
-static const char* const moveProjDesc =
-  "The project settings of this group (Notes scale, Root note, Notes layout, Pattern divider, Anti-aliasing, Limiter mode, Sends mode, "
-  "Extra headroom, Snap to zero) are on the Project Settings page now, with the other settings of the project. "
-  "The File screen opens it with F7. Press the button to open it from here. Performance presets moved to General.";
+static const char moveProjDesc[] = EXTRAS_TEXT_REF(EXTRAS_TEXT_H_MOVE_PROJ);   // the text is in extrasTextsData.cpp
 #define FF_CFG_PROJECT_GROUP_ROWS()                                                                                                          \
     const strItemTypeActionButton openProjectPageSetup{ openProjectPageAction, nullptr };                                                    \
     cMenuItem melOpenProjectPage(menuProject, "Open the page", moveProjDesc, menuTypeItemActionButton, &openProjectPageSetup);

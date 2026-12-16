@@ -41,6 +41,57 @@ uint16_t getMaxTextLengthThatFitSpecificWidth(const strFont* font,
     return length;
 }
 
+void cDisplayControl::drawGlyphs(int16_t x, int16_t y, const char* text, int32_t length)
+{
+    if (font == nullptr || text == nullptr || y > 479 || y < -(int16_t)font->height)
+        return;
+
+    for (int32_t i = 0; length <= 0 || i < length; i++)
+    {
+        const uint8_t ch = (uint8_t)text[i];
+        if (ch == 0)
+            break; // a text box may ask for more than is left of its last line, CMD_TEXT stopped at the terminator
+        const uint8_t advance = font->data[ch];
+
+        if (advance != 0 && ch != ' ' && x <= 799 && x >= -(int16_t)font->width)
+        {
+            if (x < 0 || x > 511 || y < 0)
+            {
+                API_CELL(ch);
+                API_VERTEX2F(x, y);
+            }
+            else
+            {
+                API_VERTEX2II(x, y, font->handle, ch);
+            }
+        }
+        x += advance;
+    }
+}
+
+void cDisplayControl::drawTextLine(int16_t x, int16_t y, const char* text, int32_t length, uint16_t options)
+{
+    if (font == nullptr)
+    {
+        return;   // no font, nothing to draw with (the coprocessor path below read font->handle through the null pointer)
+    }
+    if (text == nullptr || (options & ~OPT_CENTERY) != 0)
+    {
+        API_CMD_TEXT(x, y, font->handle, options, text, length);
+        return;
+    }
+
+    if (options & OPT_CENTERY)
+        y -= font->data[140] / 2; // the metric block's font height, as the coprocessor centres on it
+
+    API_SAVE_CONTEXT();
+    API_BITMAP_HANDLE(font->handle);
+    API_BEGIN(BITMAPS);
+    drawGlyphs(x, y, text, length);
+    API_END();
+    API_RESTORE_CONTEXT();
+}
+
 void cDisplayControl::string2Bitmaps(int16_t x,
                                      int16_t y,
                                      const char* string,

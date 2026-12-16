@@ -16,11 +16,12 @@ NAME=microtune_snap_sim
 . "$(cd "$(dirname "$0")" && pwd)/microtune_p3_lib.sh"
 EVID="${1:-}"; [ -n "$EVID" ] && mkdir -p "$EVID"
 TUN="$ROOT/releases/tunings"
-# the Scale snap group is row 14 of the Project Settings page (after the nine rows of the old Config group, before Stereo pairs and Tuning): its Track 1 row takes M steps (Off Nearest Down Up)
+# the Snap column (F2) of the Track Settings page (Master x4, the Mini: Fn4) takes M steps on its first row, Track 1 (Off Nearest Down Up), each step applies at once
 snapmode() {   # M
-    local t="tap File; wait 800; tap F7; wait 800; tap Up 20; tap Down 14; tap F8; wait 300; tap F8; wait 200;" m=$1
-    while [ "$m" -gt 0 ]; do if [ "${LISTKEYS:-enc}" = tap ]; then t="$t tap Down; wait 50;"; else t="$t enc 1;"; fi; m=$((m-1)); done
-    echo "$t tap F8; wait 200;"; }
+    local mk="tap Master"; [ "${LISTKEYS:-enc}" = tap ] && mk="tap Fn4"
+    local t="tap F7; wait 300; tap F7; wait 800; tap Pattern; wait 800; $mk; wait 500; $mk; wait 500; $mk; wait 500; $mk; wait 700; tap F2; wait 200;" m=$1
+    while [ "$m" -gt 0 ]; do if [ "${LISTKEYS:-enc}" = tap ]; then t="$t tap Plus1; wait 50;"; else t="$t enc 1;"; fi; m=$((m-1)); done
+    echo "$t wait 200;"; }
 # play RELS (key offsets from the 1/1 key ROOT) on track 1 after UI commands X, SCALE index, snap mode M: the MIDI notes sent minus 24 minus ROOT, in order
 play() {   # X SCALE M ROOT "rels"
     local sd="$WORK/p-$RANDOM" x=$1 sc=$2 m=$3 root=$4 steps="" i=0 r
@@ -29,7 +30,7 @@ play() {   # X SCALE M ROOT "rels"
     "$BIN" "$sd" "$GO $x $(snapmode "$m") scale 24 $sc; instr 48; $steps audio 1; midilog 1; tap Play; wait $((i*470+700)); tap Play; wait 200; midilog 0; snap; tune" 2>>"$WORK/p.err" \
         | grep -E '^(midi on|snap |tune n)' | awk -v b=$((root+24)) -v c=$i '/^midi on/ && n < c {printf "%s%d", (n++ ? " " : ""), $3 - b} END {print ""}'; }
 # one case: LABEL X SCALE MODE ROOT RELS WANT
-case1() { local got; got=$(play "$2" "$3" "$4" "$5" "$6"); if [ "$got" = "$7" ]; then check "$1: $6 -> $7" ok; else check "$1" "written $6 want '$7' got '$got'"; fi; }
+case1() { local got; got=$(play "$2" "$3" "$4" "$5" "$6"); if [ "$got" = "$7" ]; then check "$1: $6 -> $7" ok; else check "$1" "written $6 want '$7' got '$got'$([ -n "$got" ] || echo " (no output: ui_shot died or froze, last stderr: $(tail -c 300 "$WORK/p.err" 2>/dev/null | tr '\n' ' '))")"; fi; }
 T31="$(ed 0 19)"; T17="$(ed 0 5)"; T19="$(ed 0 7)"; T22="$(ed 0 10)"; T24="$(ed 0 12)"; T13="$(ed 0 1)"
 MAJ=2; MIN=1; CHR=0
 

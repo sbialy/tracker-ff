@@ -2,6 +2,7 @@
 
 #include "fileManager.h"
 #include "fileManagerDefs.h"
+#include "fileReplace.h"
 #include "fileTransfer.h"
 
 #include <cstring>
@@ -16,20 +17,32 @@ void SampleMemorySave::update()
         case SampleMemorySaveStep::initStep:
         {
             sampleMemorySaveInit();
+            // The new instrument file is written whole to <file>.tmp and takes the place of the old one when it is complete
+            // (fileReplace.h). Written in place a card that fills up half way left a cut file and the old copy was gone (r4 1212).
+            char instrFilePath[PATCH_SIZE];
+            snprintf(instrFilePath, sizeof(instrFilePath), cWorkspaceInstrumentFileFormatNew, currentInstrument + 1);
+            const char* tmp = filereplace::tmpOf(instrFilePath);
+            if (tmp != nullptr && newFileManager.getFileSystem()->exists(tmp))
+            {
+                newFileManager.getFileSystem()->remove(tmp);   // left by a power cut
+            }
             nextStep = SampleMemorySaveStep::saveInstrumentStructToWorkspace;
             break;
         }
         case SampleMemorySaveStep::saveInstrumentStructToWorkspace:
         {
             newFileManager.setInstrumentStructChanged(currentInstrument);
-            bool result = newFileManager.saveInstrumentStructToWorkspace(currentInstrument);
-            if (result)
+            char instrFilePath[PATCH_SIZE];
+            snprintf(instrFilePath, sizeof(instrFilePath), cWorkspaceInstrumentFileFormatNew, currentInstrument + 1);
+            const char* tmp = filereplace::tmpOf(instrFilePath);
+            if (tmp != nullptr && newFileManager.writeInstrumentStructToPath(currentInstrument, tmp))
             {
+                newFileManager.clearInstrumentChanged(uint8_t(currentInstrument));
                 nextStep = SampleMemorySaveStep::saveInstrumentSampleToWorkspace;
             }
             else
             {
-                stopOperationWithError(fmImportSampleFromSampleEditorError);
+                failSave();
             }
             break;
         }
@@ -39,8 +52,23 @@ void SampleMemorySave::update()
               currentInstrument, memoryAddressL, memoryAddressR, memorySizeBytes);
             if (result)
             {
+                nextStep = SampleMemorySaveStep::commitInstrumentFile;
+            }
+            break;
+        }
+        case SampleMemorySaveStep::commitInstrumentFile:
+        {
+            char instrFilePath[PATCH_SIZE];
+            snprintf(instrFilePath, sizeof(instrFilePath), cWorkspaceInstrumentFileFormatNew, currentInstrument + 1);
+            const char* tmp = filereplace::tmpOf(instrFilePath);
+            if (tmp != nullptr && filereplace::commitOn(newFileManager.getFileSystem(), tmp, instrFilePath))
+            {
                 nextStep = SampleMemorySaveStep::finishStep;
                 newFileManager.clearSampleChanged(currentInstrument);
+            }
+            else
+            {
+                failSave();
             }
             break;
         }
@@ -76,10 +104,17 @@ bool SampleMemorySave::saveStereoDataToWorkspace(int idx,
     volatile int pathSize = sizeof(instrFilePath);
     snprintf(instrFilePath, pathSize, cWorkspaceInstrumentFileFormatNew, idx + 1);
 
+    const char* tmp = filereplace::tmpOf(instrFilePath);
+    if (tmp == nullptr)
+    {
+        failSave();
+        return false;
+    }
+
     uint8_t saveStatus = fileTransfer.saveSampleRawDataToFile(
       dataSourceAddressL,
       dataSizeBytes, // single buffer size (L/R)
-      instrFilePath,
+      tmp,
       sizeof(strInstrumentFile),
       (dataSourceAddressR != dataSourceAddressL && dataSourceAddressR != nullptr)
         ? dataSourceAddressR
@@ -89,16 +124,25 @@ bool SampleMemorySave::saveStereoDataToWorkspace(int idx,
     {
         return true;
     }
-    else if (saveStatus == fileTransferFileNoValid)
+    else if (saveStatus == fileTransferFileNoValid || saveStatus >= fileTransferError)
     {
-        stopOperationWithError(fmImportSampleFromSampleEditorError);
-    }
-    else if (saveStatus >= fileTransferError)
-    {
-        stopOperationWithError(fmImportSampleFromSampleEditorError);
+        failSave();
     }
 
     return false;
+}
+
+// The card did not take the new file: the half written .tmp goes, the old instrument file was never touched
+void SampleMemorySave::failSave()
+{
+    char instrFilePath[PATCH_SIZE];
+    snprintf(instrFilePath, sizeof(instrFilePath), cWorkspaceInstrumentFileFormatNew, currentInstrument + 1);
+    const char* tmp = filereplace::tmpOf(instrFilePath);
+    if (tmp != nullptr && newFileManager.getFileSystem()->exists(tmp))
+    {
+        newFileManager.getFileSystem()->remove(tmp);
+    }
+    stopOperationWithError(fmImportSampleFromSampleEditorError);
 }
 
 void SampleMemorySave::sampleMemorySaveFinish()

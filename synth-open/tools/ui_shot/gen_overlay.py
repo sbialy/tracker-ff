@@ -223,9 +223,9 @@ BRIDGE_PLUG_HOST = [SECTION,
     # hostAlloc's SRAM heap (malloc on the unit) is the guest heap, unload frees it there
     (re.compile(r'void\* p = malloc\(bytes\);   // SRAM heap'), 'void* p = ucb::heapAlloc(bytes);   // SRAM heap'),
     (re.compile(r'for \(uint8_t i = 0; i < s\.nHeap; i\+\+\) free\(s\.heap\[i\]\);'), 'for (uint8_t i = 0; i < s.nHeap; i++) ucb::heapFree(s.heap[i]);'),
-    # the native services behind the image's patched hostAlloc, hostCycles, hostQuery, and the Strum depth a plugin reads through query
+    # the native services behind the image's patched hostAlloc, hostCycles, hostQuery, and the Strum depth and the note velocity (PLUG_EXT_NOTE, ABI 1.6) a plugin reads through query
     (re.compile(r'(const plug_host s_host = \{[^}]*\};)'),
-     '\\1\nconst bool s_ucbServices = (ucb::setServices({hostAlloc, hostCycles, hostQuery}),\n    ucb::shadow(ucb::sym("strumramp::g_depth", sizeof(strumramp::g_depth)), &strumramp::g_depth, sizeof(strumramp::g_depth)), true);'),
+     '\\1\nconst bool s_ucbServices = (ucb::setServices({hostAlloc, hostCycles, hostQuery}),\n    ucb::shadow(ucb::sym("strumramp::g_depth", sizeof(strumramp::g_depth)), &strumramp::g_depth, sizeof(strumramp::g_depth)),\n    ucb::shadow(ucb::sym("notevel::g_note", sizeof(notevel::g_note)), &notevel::g_note, sizeof(notevel::g_note)), true);'),
     # host.txt prints the device text address of process() and the guest instance, as the unit does
     (re.compile(r'\(unsigned long\)\(s\.desc \? uintptr_t\(s\.desc->process\) & ~1u : 0\), \(unsigned long\)uintptr_t\(s\.inst\)'),
      '(unsigned long)(s.desc ? ucb::guestProcess(s.desc) & ~1u : 0), (unsigned long)ucb::h2gOr0(s.inst)'),
@@ -333,13 +333,62 @@ BRIDGE_PTFX_LOADER = [
      'static void ucbSetExtraSamples(void* uc)\n{\n    hostSetExtraSamples(ucb::reg(uc, 0), ucb::reg(uc, 1));\n}\n'
      '[[maybe_unused]] static const bool s_ucbPtfxApi = ucb::override(ucb::sym("hostSetExtraSamples"), ucbSetExtraSamples);'),
     (re.compile(r'    return externalRamScratchBuff;'), '    return ucbScratch();'),
+    # the secondary sample (the decoded .wav of a file parameter) sits in the same window, +512 KB
+    (re.compile(r'reinterpret_cast<(const )?int16_t\*>\(externalRamScratchBuff \+ kPtfxSecondarySampleOffset\)'),
+     lambda m: 'reinterpret_cast<' + (m.group(1) or '') + 'int16_t*>(ucbScratch() + kPtfxSecondarySampleOffset)'),
+    # CE 1.1 host functions of the table that reach firmware state: native too. Guest pointers are translated at the edge, the answers that
+    # are host pointers (the secondary sample, the stored path of a parameter) are handed out as guest addresses
+    (re.compile(r'(static const char\* hostGetSelectedFilePath\(uint8_t paramIndex\)\n\{\n    return PtfxLoader::getSelectedFilePath\(paramIndex\);\n\})'),
+     lambda m: m.group(1) + """
+// read_file(path, buffer, max_bytes) and write_file(path, src, num_bytes): r0..r2
+static void ucbReadFile(void* uc)
+{
+    const char* path = reinterpret_cast<const char*>(ucb::g2h(ucb::reg(uc, 0), 1));
+    void* buf = ucb::g2h(ucb::reg(uc, 1), ucb::reg(uc, 2) ? ucb::reg(uc, 2) : 1);
+    ucb::setReg(uc, 0, uint32_t(path && buf ? hostReadFile(path, buf, ucb::reg(uc, 2)) : -1));
+}
+static void ucbWriteFile(void* uc)
+{
+    const char* path = reinterpret_cast<const char*>(ucb::g2h(ucb::reg(uc, 0), 1));
+    const void* src = ucb::g2h(ucb::reg(uc, 1), ucb::reg(uc, 2) ? ucb::reg(uc, 2) : 1);
+    ucb::setReg(uc, 0, uint32_t(path && src ? hostWriteFile(path, src, ucb::reg(uc, 2)) : -1));
+}
+// get_secondary_sample(uint32_t* frames, uint8_t* channels): the samples are in the scratch window, answered as a guest address
+static void ucbGetSecondary(void* uc)
+{
+    uint32_t* outFrames = reinterpret_cast<uint32_t*>(ucb::g2h(ucb::reg(uc, 0), 4));
+    uint8_t* outChannels = ucb::g2h(ucb::reg(uc, 1), 1);
+    uint32_t frames = 0;
+    uint8_t channels = 0;
+    const int16_t* p = hostGetSecondarySample(&frames, &channels);
+    if (outFrames) *outFrames = frames;
+    if (outChannels) *outChannels = channels;
+    ucb::setReg(uc, 0, p ? ucb::h2gOr0(p, frames * channels * 2u) : 0u);
+}
+// get_selected_file_path(index) and get_text_param(index): the string is copied to the guest heap, one slot per parameter
+static void ucbGetPath(void* uc)
+{
+    static char* slots = static_cast<char*>(ucb::heapAlloc(12 * (kMaxFilePathLen + 1)));
+    const uint32_t idx = ucb::reg(uc, 0) & 0xFFu;
+    uint32_t g = 0;
+    if (slots && idx < 12)
+    {
+        char* d = slots + idx * (kMaxFilePathLen + 1);
+        const char* src = hostGetSelectedFilePath(uint8_t(idx));
+        snprintf(d, kMaxFilePathLen + 1, "%s", src ? src : "");
+        g = ucb::h2gOr0(d, kMaxFilePathLen + 1);
+    }
+    ucb::setReg(uc, 0, g);
+}
+[[maybe_unused]] static const int s_ucbPtfxApi2 = int(ucb::override(ucb::sym("hostReadFile"), ucbReadFile)) & int(ucb::override(ucb::sym("hostWriteFile"), ucbWriteFile)) &
+    int(ucb::override(ucb::sym("hostGetSecondarySample"), ucbGetSecondary)) & int(ucb::override(ucb::sym("hostGetSelectedFilePath"), ucbGetPath));"""),
     (re.compile(r'reinterpret_cast<void\*>\(externalRamScratchBuff \+ kPtfxScratchOffset\)'), 'reinterpret_cast<void*>(ucbScratch() + kPtfxScratchOffset)'),
     (re.compile(r'    syncInstructionCache\(codeBuf, totalCodeSize\);'), '    ucb::codeChanged();   // ui_shot: the K66 cache registers are the translation flush of every Unicorn lane\n    (void)totalCodeSize;'),
     # IMX only: the D-cache clean before the load writes SCB->DCCIMVAC (0xE000EF70), a wild store on the host (the crash of every card .ptfx on the Tracker+ and Mini sim)
     (re.compile(r'    cleanInvalidateDCache\(codeBuf, getMaxCodeSize\(\)\);'), '    (void)cleanInvalidateDCache;   // ui_shot: no SCB cache registers, the host has no D-cache to clean'),
     (re.compile(r'    uintptr_t base = reinterpret_cast<uintptr_t>\(codeBuf\);'), '    const uintptr_t base = ucb::h2gOr0(codeBuf);   // the guest address of the code\n    if (!base) return false;'),
-    (re.compile(r'(    outProcessBlock = reinterpret_cast<PtfxProcessBlockFunc>\(\(base \+ outHeader\.process_block_offset\) \| 0x1\);)'),
-     '\\1\n    ucb::mirrorPtfx(uint32_t((base + outHeader.init_offset) | 1u), uint32_t((base + outHeader.set_param_offset) | 1u),\n                    uint32_t((base + outHeader.process_block_offset) | 1u), outInit, outSetParam, outProcessBlock);')]
+    (re.compile(r'(    outProcessBlock = reinterpret_cast<PtfxProcessBlockFunc>\(\(base \+ header\.process_block_offset\) \| 0x1\);)'),
+     '\\1\n    ucb::mirrorPtfx(uint32_t((base + header.init_offset) | 1u), uint32_t((base + header.set_param_offset) | 1u),\n                    uint32_t((base + header.process_block_offset) | 1u), outInit, outSetParam, outProcessBlock);')]
 if os.environ.get('UISHOT_BRIDGE') == '1':
     SOURCES['synth-open/plug_host.cpp'] = BRIDGE_PLUG_HOST
     SOURCES['synth-open/plug_synth.cpp'] = BRIDGE_PLUG_SYNTH

@@ -420,6 +420,8 @@ int main()
     take();
     expect("R11 CC 11 on another channel than the page's is not taken, the morph stays", "0|50", std::to_string(sp::controlChange(sp::kUsb, 5, 11, 0)) + "|" + std::to_string(sp::value[sp::kMorph]));
     sp::value[sp::kChannel] = 0;
+    sp::controlChange(sp::kUsb, 1, 11, 255);
+    expect("R11 CC 11 = 255 (a malformed USB data byte) is seen as 127: morph 100, never negative", "100", std::to_string(sp::value[sp::kMorph]));
     float prev = -1.0f, worst = 0.0f;
     bool mono = true;
     for (int m = 0; m <= 100; m++)

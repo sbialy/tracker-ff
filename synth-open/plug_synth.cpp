@@ -21,9 +21,12 @@
 #include "log.h"
 #include "plug_bank.h"
 #include "plug_files.h"
+#include "sample_slot.h"
 #include "plug_logo.h"
 #include "plug_work.h"
 #include "plug/plug_chord.h"
+#include "plug_cpu_rules.h"
+#include "SynthVaryRule.h" // synthvary::g_moduleCpuRule (ABI 1.5 cpu_rules)
 
 #include "DisplayDriver.h"
 #include "Platform.h"
@@ -33,6 +36,7 @@
 #include "open_engine.h"
 #include "open_load.h"
 
+#include <atomic>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,9 +82,12 @@ constexpr const char* kNamesPath = "/Plugins/names.txt";
 // the 3 plus the one being picked 6,184 B, so a pool of 6,656 B would still do but then hold CHIP, JU6 and a few others only, and
 // picking a 5th engine could rewrite the flash (plug_bank_test prints both). 7,680 B costs 4,608 B of SRAM heap over 3,072 B.
 constexpr uint32_t kPoolBytes = 7680;
-// one engine's image + bss while it is rebased for the flash (SDRAM, not flash: an engine of 8 sectors still fits the bank). 33,792 B, 1 KB over
-// the 8 sectors: ALCO 1.1.1 of the 1.4.0 set is image 31,940 + bss 1,276 = 33,216 B on 12.3, 576 B of room
-constexpr uint32_t kStageBytes = 33792;
+// one engine's image + bss while it is rebased for the flash (SDRAM, not flash: an engine of 8 sectors still fits the bank). 35,840 B (35 KiB)
+// since 2.1.0, 3 KiB over the 8 sectors (it was 33,792 B up to 2.0.x and 1.4.x: ALCO 1.1.3 is 33,776 B, 16 B under that). The FlexNVM bank and so
+// this buffer exist on the original Tracker only (plug_synth.cpp is not linked into Tracker+ and Mini, whose engines run from the 36,864 B SDRAM code
+// slots, plug_load.h kImxSynthSlotBytes): an engine over that slot installs here but does not run on Tracker+ and Mini, so 36,864 B is the ceiling of
+// a shared engine. An engine over 33,792 B fails install on 2.0.x and older (err 13 in synth.txt), see docs/plugin_sdk.md
+constexpr uint32_t kStageBytes = 35840;
 
 __attribute__((aligned(8))) uint8_t s_pool[kPoolBytes];
 __NOINIT(EXTERNAL_RAM) __attribute__((aligned(8))) uint8_t s_bstage[kStageBytes];
@@ -204,6 +211,21 @@ inline EngineDef& def(int k)
     return *reinterpret_cast<EngineDef*>(s_defRaw[k]);
 }
 
+// ABI 1.5 cpu_rules (plug_abi.h): the rules of an attached engine, copied out of its flash into this side table (not into EngineDef or
+// ParamDef: their layout is the engines' and static_asserted above). A pool of a few slots, the parts that play an engine are 3 (4 during
+// a switch). A full pool or a module without rules leaves the engine on the host table (SynthVaryRule.h cpuRule). Filled by start() with
+// the rules that passed the checks, freed by placeholder (detach and a failed attach)
+constexpr int kCpuSlots = 12;
+using CpuSlot = CpuRuleTable;
+static_assert(std::is_trivially_default_constructible_v<CpuSlot>, "SDRAM: no static constructor");
+__NOINIT(EXTERNAL_RAM) CpuSlot s_cpu[kCpuSlots];
+
+void cpuDrop(int k)
+{
+    for (CpuSlot& c : s_cpu)
+        if (c.k == k) c.k = -1;
+}
+
 // The last installs, for synth.txt
 struct Install
 {
@@ -232,6 +254,8 @@ struct NvmFlash
     }
 };
 
+int libOf(const BankEntry& e);   // the library entry of the same file (uid and crc), -1 none
+
 struct SdIo
 {
     // after moving back an interrupted replace's installed.txt.bak (writeText). -1 for no file and for a card error alike: the
@@ -242,7 +266,8 @@ struct SdIo
     const uint8_t* image(const BankEntry& e)
     {
         char p[64];
-        snprintf(p, sizeof(p), "%s/%s", kSynthDir, e.file);
+        const int k = libOf(e);
+        snprintf(p, sizeof(p), "%s/%s", kSynthDir, bankFile(e, k >= 0 ? s_sidx[k].file : nullptr));
         Place pl;
         pl.textDst = s_bstage;
         pl.textLen = kStageBytes;
@@ -250,8 +275,10 @@ struct SdIo
         pl.rwRun = e.rwRun;
         pl.run = false;
         Loaded l;
-        if (load(s_sfs, p, pl, PLUG_KIND_SYNTH, l) != kOk || l.hdr.uid != e.uid || l.hdr.crc32 != e.fileCrc) return nullptr;
-        memset(s_bstage + l.hdr.image_size, 0, e.len - l.hdr.image_size);   // padding: zeros, bss follows the rw bytes
+        uint32_t pad = 0;
+        if (load(s_sfs, p, pl, PLUG_KIND_SYNTH, l) != kOk || l.hdr.uid != e.uid || l.hdr.crc32 != e.fileCrc || !bankPad(e.len, l.hdr.image_size, pad))
+            return nullptr;
+        memset(s_bstage + l.hdr.image_size, 0, pad);   // padding: zeros, bss follows the rw bytes
         return s_bstage;
     }
 };
@@ -321,6 +348,8 @@ bool checkSynth(const plug_ext_synth* x, uintptr_t t, uint32_t tn, uintptr_t rw,
             for (uint32_t k = 0; k < ne; k++)
                 if (!in(p.enum_names[k], t, tn)) return false;
         }
+        else if (p.enum_names && (!in(p.enum_names, t, tn) || !in(p.enum_names[0], t, tn)))
+            return false;   // a wave file parameter's word for 0 (open_cold.cpp waveLabel), the only use of names on a number
     }
     if (x->section_count && (!in(x->sections, t, tn) || !in(x->sections + x->section_count - 1, t, tn))) return false;
     for (uint32_t s = 0; s < x->section_count; s++)
@@ -370,9 +399,41 @@ int8_t chordStrum(const plug_ext_chord* c, const plug_ext_synth* x)
     return st.fmt == PLUG_FMT_INT && st.min == -63.0f && st.max == 63.0f ? int8_t(c->strum_param) : int8_t(-1);
 }
 
+// Copy the rules of x (ABI 1.5, struct_size covers them, the table inside the engine's text): an entry whose param is not below
+// param_count or whose kind is unknown is dropped, a table of more than PLUG_CPU_RULES_MAX or outside the text is ignored whole
+void cpuStore(int k, const plug_ext_synth* x, uintptr_t t, uint32_t tn)
+{
+    cpuDrop(k);
+    const bool inText = PLUG_HAS(x, plug_ext_synth, cpu_rule_count) && x->cpu_rules && x->cpu_rule_count <= PLUG_CPU_RULES_MAX &&
+                        x->cpu_rule_count && in(x->cpu_rules, t, tn) && in(x->cpu_rules + x->cpu_rule_count - 1, t, tn);
+    CpuSlot* c = nullptr;
+    for (CpuSlot& s : s_cpu)
+        if (s.k < 0)
+        {
+            c = &s;
+            break;
+        }
+    if (!c || !cpuRulesCopy(*c, x, inText)) return;
+    c->k = int16_t(k);
+}
+
+// synthvary::g_moduleCpuRule: the rules the attached engine of type typeId declares for the parameter `name` (a CAP and a MASK rule
+// of the same param both count). False = the module has none for it, the host table answers
+bool moduleCpuRule(int typeId, const char* name, float* cap, uint32_t* mask)
+{
+    for (const CpuSlot& c : s_cpu)
+    {
+        if (c.k < 0 || !s_lib[c.k].attached || s_sidx[c.k].synthType != typeId) continue;
+        const EngineDef& d = def(c.k);
+        return cpuRulesFind(c, reinterpret_cast<const plug_synth_param*>(d.params), d.paramCount, name, cap, mask);
+    }
+    return false;
+}
+
 // The definition of an engine that is not attached: its name and type only, as the shim's missing placeholder
 void placeholder(int k)
 {
+    cpuDrop(k);
     s_lib[k].chord = s_lib[k].mode = s_lib[k].strum = -1;
     EngineDef& d = def(k);
     d.params = nullptr;
@@ -420,6 +481,7 @@ int start(int k, const plug_ext_synth** out)
     if (x->stored != ix.synthStored || x->patch_engine != ix.synthPatch || x->type_id != ix.synthType ||
         strncmp(x->name, s_lib[k].name, sizeof(s_lib[k].name)) != 0)
         return 8;
+    cpuStore(k, x, t, e.text);
     *out = x;
     return 0;
 }
@@ -659,7 +721,7 @@ void status()
 // Installs (when needed) and attaches library entry k. want / keep: as synthEnsure
 bool loadEngine(int k, const int* want, int nWant, const int* keep, int nKeep)
 {
-    if (s_safe)
+    if (s_safe || safeStart())   // the crash marker, or Shift held at power on (review 2.1 R2-4: the inserts stopped, the engines did not)
     {
         s_lib[k].err = 7;
         LOGEF("syn%d safe", k);
@@ -879,6 +941,117 @@ const void* filesQuery()
     return &kFiles;
 }
 
+// ------------------------------------------------------------------------------------------------ PLUG_EXT_SAMPLE (firmware 2.1.0)
+namespace
+{
+constexpr int kSmpParts = polysynth::open::kPatchBankParts;
+// The sample memory: one slice per part, PLUG_SAMPLE_FRAMES int16 (64 KB), SDRAM, 192 KB in all. No internal RAM.
+__NOINIT(EXTERNAL_RAM) __attribute__((aligned(8))) int16_t s_smpData[kSmpParts][PLUG_SAMPLE_FRAMES];
+// What the audio code reads (get), and what each part has in place: the key (the stored path, or "#<value>" for a list entry with
+// no path) and the answer load gave for it. SDRAM, set up at the first load (s_smpUp in the bss).
+struct SmpPart
+{
+    char key[PLUG_FILES_PATH + 8];
+    int32_t status;
+    uint16_t calls;   // sample_slot.h: the cache hits since a NONE or CARD answer, a retry at kSampleRetryCalls
+};
+__NOINIT(EXTERNAL_RAM) plug_sample s_smp[kSmpParts];
+__NOINIT(EXTERNAL_RAM) SmpPart s_smpPart[kSmpParts];
+bool s_smpUp;
+uint32_t s_smpSerial;
+const plug_sample kNoSample = {nullptr, 0, 0, 60, 0};
+
+void smpUp()
+{
+    if (s_smpUp) return;
+    memset(s_smp, 0, sizeof(s_smp));
+    memset(s_smpPart, 0, sizeof(s_smpPart));
+    s_smpUp = true;
+}
+
+int32_t smpLoad(uint32_t part, uint32_t param)
+{
+    if (!s_inService || !s_sfs) return PLUG_FILES_E_CONTEXT;
+    if (part >= uint32_t(kSmpParts) || param > 0xFFFFu) return PLUG_FILES_E_NONE;
+    smpUp();
+    // path is also the key of what the part has in place: the stored path, a list entry, "#<value>" past the end of the list, "" for none
+    char path[sizeof(SmpPart::key)];
+    path[0] = 0;
+    int listIdx = -1;   // the list entry the value names when the patch stores no path: read by index, in the root it was listed from
+    if (polysynth::open::partWaveRef(int(part), int(param), path, PLUG_FILES_PATH) < 0)
+    {   // no stored path (a patch of the list index only, or the value was edited since): the list entry of the value
+        path[0] = 0;
+        const float* values = nullptr;
+        int count = 0;
+        const EngineDef* d = polysynth::open::partPatch(int(part), &values, &count);
+        const int idx = (d && values && int(param) < count) ? int(values[param] + 0.5f) : 0;
+        if (idx > 0)
+        {
+            const WaveList* w = waves();
+            if (idx - 1 < w->n)
+            {
+                listIdx = idx - 1;
+                strcpy(path, w->at(listIdx));   // a list path is shorter than PLUG_FILES_PATH (waveInsert)
+            }
+            else snprintf(path, sizeof(path), "#%d", idx);   // past the end of the list: missing
+        }
+    }
+    SmpPart& sp = s_smpPart[part];
+    const SlotAct act = sampleSlotAct(path, sp.key, sp.status, sp.calls);
+    if (act == SlotAct::kKeep)
+    {   // a patch loaded since with the same file and no stored path gets it too (the key alone would skip it, finding 8)
+        if (listIdx >= 0 && sp.status > 0) polysynth::open::partSetWaveRef(int(part), int(param), path);
+        return sp.status;
+    }
+    // a new pick: the audio code stops reading the slice first (one aligned store, the interrupt never sees it half way)
+    plug_sample& out = s_smp[part];
+    *static_cast<volatile uint32_t*>(&out.frames) = 0;
+    uint32_t rate = 0;
+    int32_t r = 0;
+    if (path[0] == '#') r = PLUG_FILES_E_NONE;
+    else if (listIdx >= 0)
+    {   // a list entry keeps its own root: a CE root file is never swapped for a /Waves file of the same name (finding 5)
+        WaveFs fs;
+        r = waveRead(fs, *waves(), uint32_t(listIdx), 0, s_smpData[part], PLUG_SAMPLE_FRAMES, PLUG_SAMPLE_FRAMES, &rate);
+    }
+    else if (path[0])
+    {
+        WaveFs fs;
+        r = waveReadPath(fs, path, 0, s_smpData[part], PLUG_SAMPLE_FRAMES, kWavesDir, PLUG_SAMPLE_FRAMES, &rate);
+    }
+    if (act == SlotAct::kLoad || r > 0) out.serial = ++s_smpSerial;   // a retry that fails again changes nothing the engine sees
+    if (r > 0)
+    {
+        out.data = s_smpData[part];
+        out.rate = rate ? rate : 44100u;
+        out.base_note = sampleBaseNote(path);
+        std::atomic_signal_fence(std::memory_order_release);   // data, rate and base note are in place before frames says so (finding 9)
+        *static_cast<volatile uint32_t*>(&out.frames) = uint32_t(r);
+        // the patch keeps the file itself: saved as field 101, it plays the same WAV on a card whose /Waves list differs
+        if (listIdx >= 0) polysynth::open::partSetWaveRef(int(part), int(param), path);
+    }
+    else if (r < 0 && act == SlotAct::kLoad)
+    {
+        sampleTell(r, path[0] == '#' ? "Tape file" : path);
+    }
+    strcpy(sp.key, path);
+    sp.status = r;
+    return r;
+}
+
+const plug_sample* smpGet(uint32_t part)
+{
+    return s_smpUp && part < uint32_t(kSmpParts) ? &s_smp[part] : &kNoSample;
+}
+
+const plug_ext_sample kSample = {sizeof(plug_ext_sample), smpLoad, smpGet};
+}   // namespace
+
+const void* sampleQuery()
+{
+    return &kSample;
+}
+
 void synthService()
 {
     if (!s_sfs || s_safe || systick_millis_count - s_serviceMs < kServiceMs) return;
@@ -913,6 +1086,8 @@ void synthBoot(FileSystem* fs)
     memset(&s_bank, 0, sizeof(s_bank));
     memset(s_lib, 0, sizeof(s_lib));
     s_editorK = -1;
+    for (CpuSlot& c : s_cpu) c.k = -1;
+    synthvary::g_moduleCpuRule = moduleCpuRule;
     s_arena.reset(kWorkBytes);
     s_logo.reset();   // every slot free (a zero table would say entry 0 owns them all)
     const int n = scanDir(kSynthDir, s_sidx, kLibMax, s_sscan, PLUG_KIND_SYNTH);

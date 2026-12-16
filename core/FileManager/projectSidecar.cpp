@@ -12,12 +12,19 @@
 #include "partAuto.h"
 #endif
 #include "mtff_codec.h"
+#include "interruptsControl.h"
+#include "ff_host_seam.h"
 #include "log.h"
 #include "mtSequencer.h"
 #include "mtNoteName.h"
 #include "mtMidi.h"
 #include "stereoPairs.h"
+#include "track_eq.h"
 #include "mtFollowChord.h"
+#include "midiLearn.h"
+#include "mtTranspose.h"
+#include "djf_dsp.h"
+#include "modfx_base.h"
 #ifdef FEATURE_PARTS
 #include "parts.h"
 #endif
@@ -38,6 +45,7 @@
 #if defined(FEATURE_SYNTH) && !defined(FEATURE_SYNTH_OPEN)
 #include "Synth.h"
 #endif
+#include "synth_engineset.h"
 #include "fileManagerDefs.h"
 #include "mtStructs.h"
 #include "scales.h"
@@ -88,6 +96,11 @@ bool s_mtffUserOpen;     // sidecarOpen ran: the next project load is a user's o
 uint8_t s_mtffNotice;    // what that open found for the screen (plug_host.h takeOpenNotice): 0 none, 1 a newer writer of this format, 2 a newer format
 uint32_t s_mtffNoticeFf; // writer of the file, packed as mtffWriterVersion
 uint16_t s_mtffNoticeFormat;
+#ifndef PLATFORM_IMX
+uint8_t s_engAsk;   // the original: 0 nothing to ask, 1 a user open found stock synth parts with no answer (Interface shows the question), 2 the question is on screen
+MtStamp s_engStamp; // the project.mt of the project folder the question is about (the stamp its project.mtff must carry, the answer writes the folder at once)
+__NOINIT(EXTERNAL_RAM) char s_engDir[kPathMax];   // the project folder of the last user open
+#endif
 char s_mtffNote[160];   // the one status line of the last load: parked lines, a file of a newer format, a card error (host.txt)
 void (*s_statusWriter)();   // the plugin host's host.txt, which names the state and the note of project.mtff (null without the host)
 }   // namespace
@@ -101,6 +114,7 @@ namespace
 // without the feature does (synth-open/tools/plug_mtff_test.cpp "reset" proves the read side for every key). A new key adds one apply
 // here, its parse and emit in mtff_codec.h and one row in that test. The Parts lines apply in mtffLoaded (stale and slot rules)
 void applyStrum() { strumramp::setDepth(s_mtff.depth); }   // strum.ramp, 0 = ramp off
+void applyPatLen() { sequencer.defaultPatternLength = s_mtff.patLen; }   // pat.length, 0 = 32 steps
 void applySeed() { sequencer.randomSeed = s_mtff.seed; }    // seed.take, 0 = Off (unseeded random takes)
 void applySnap()   // track.N.snap, 0 = every track Off. Scale snap (scales.h) is a plugin host build feature today
 {
@@ -125,6 +139,20 @@ void applyFollow()   // track.N.follow, 0 = Off
     followchord::recalc();
     followchord::resetLive();
 }
+void applyTranspose()   // tsp.project and tsp.skip, absent = no transpose and every instrument transposes
+{
+    tsp::setProject(s_mtff.tspProject);
+    memcpy(tsp::skip, s_mtff.tspSkip, sizeof(tsp::skip));
+}
+void applyMasterFx()   // djf.knob, djf.res, djf.type, modfx.type, modfx.send: absent = the DJ filter at the centre (off), resonance 0, LP:HP, no ModFX send, Chorus
+{
+    djf::setKnob(uint8_t(128 + s_mtff.djfKnob));
+    djf::setRes(s_mtff.djfRes);
+    djf::setType(s_mtff.djfType);
+    modfxbase::type = s_mtff.modfxType;
+    modfxbase::send = s_mtff.modfxSend;
+    modfxbase::apply();
+}
 void applyDuck()   // duck.send, source 0 = ducking off
 {
 #ifdef FEATURE_SEND_DUCK
@@ -132,12 +160,33 @@ void applyDuck()   // duck.send, source 0 = ducking off
 #endif
 }
 void applyPairs() { engine.setStereoPairs(s_mtff.pairs); }   // track.N.pair, 0 = every track mono (the pairs link the voices, stereoPairs.h)
+void applyTrackEq()   // track.N.m8geq, absent = every track flat at the default bands (track_eq.h, tracks 1..8)
+{
+    for (int t = 0; t < trackeq::kTracks; t++)
+    {
+        trackeq::Params p = trackeq::kDefault;
+        if ((s_mtff.eqMask >> t) & 1u)
+            for (int i = 0; i < trackeq::kBands; i++)
+            {
+                p.gain[i] = s_mtff.eqGain[t][i];
+                p.freq[i] = s_mtff.eqFreq[t][i];
+                p.q[i] = s_mtff.eqQ[t][i];
+                p.type[i] = s_mtff.eqType[t][i];
+            }
+        trackeq::setParams(t, p);   // clamps and holds the cap
+    }
+    // eq.bank.N (read in place into the live banks) and track.N.eqbank: design every bank, then the picks (absent = every track its own EQ)
+    for (int k = 0; k < trackeq::kBanks; k++) trackeq::setBank(k, trackeq::Params(trackeq::g_bankParams[k]));
+    for (int t = 0; t < trackeq::kTracks; t++) trackeq::setPick(t, s_mtff.eqPick[t]);
+}
 void applyFxSlots() { fx34io::applyProjectSwitch(s_mtff.fxSlots == 4); }   // fx.slots, 0 = FX3 and FX4 off
 void applySynthAuto()   // synth.N.auto.K, every slot Off when the project has none (partauto::clearSlots also marks the store ready)
 {
 #ifdef MTFF_SYNTH_AUTO
     static_assert(kMtffAutoParts == partauto::kStoreParts && kMtffAutoSlots == partauto::kSlots, "synth automation keys and store");
+    DISABLE_AUDIO_INTERRUPTS();   // the slots the audio interrupt runs: none of them half cleared
     partauto::clearSlots();
+    ENABLE_AUDIO_INTERRUPTS();
     for (int p = 0; p < kMtffAutoParts; p++)
     {
         for (int k = 0; k < kMtffAutoSlots; k++)
@@ -188,20 +237,30 @@ void applyMpe()   // mpe.out, absent = Off: the MIDI out is what it always was
 {
     mpeOutSet(s_mtff.mpeOut);
 }
-// The load order. Plain calls, not a table of pointers: the compiler inlines them into the one caller (a pointer table cost +112 B)
+// The load order. Plain calls, not a table of pointers: the compiler inlines them into the one caller (a pointer table cost +112 B).
+// The stores these write are read by the audio interrupt (strum, grooves, follow chord, transpose, ducking, pairs, macro mode, the tuning and
+// its note table): they are written with it masked, as the clear and the fill of mtffLoad are (R2-15). The mask nests. Outside it: the FX 3
+// and FX 4 sidecar read (a card read), the automation slots (setSlot masks each copy itself) and the MPE zone sent over MIDI
 void mtffApply()
 {
+    DISABLE_AUDIO_INTERRUPTS();
     applyStrum();
     applySeed();
+    applyPatLen();
     applySnap();
     applyGroove();
+    FF_HOST_PREEMPT(FF_PREEMPT_MTFF_APPLY);
     applyFollow();
+    applyTranspose();
     applyDuck();
     applyPairs();
-    applyFxSlots();
-    applySynthAuto();
+    applyTrackEq();
     applyMacro();
     applyTune();
+    ENABLE_AUDIO_INTERRUPTS();
+    applyMasterFx();   // after the mask: the ModFX path joins the audio graph under its own AudioNoInterrupts
+    applyFxSlots();
+    applySynthAuto();
     applyMpe();
 }
 
@@ -224,19 +283,70 @@ void mtffIdent()
     id.build[b] = 0;
 }
 
+// eng.ours (synth_engineset.h): the parts that play one of our open engines. Tracker+ and Mini hold them as stored 30..34, so the mask is the live
+// state. The original has them built in under 0..4: it keeps the bit it read for a part that still plays ACD..PERC (the project goes back to a
+// Tracker+ with the same engines) and drops it for a part that changed to another engine
+uint8_t engOursMask(uint8_t loaded)
+{
+    uint8_t m = 0;
+    for (int p = 0; p < kSynthInstrumentsCount; p++)
+    {
+        const int t = mtProject.values.synthPart[p].synthType;
+#ifdef PLATFORM_IMX
+        (void)loaded;
+        if (engineset::isOurs(t)) m = uint8_t(m | (1u << p));
+#else
+        if (engineset::isStock(t) && ((loaded >> p) & 1u)) m = uint8_t(m | (1u << p));
+#endif
+    }
+    return m;
+}
+
+#ifndef PLATFORM_IMX
+// A part the project really uses: not a fresh default part (the engine of a new project is WTFM ACD VAP, the patch is "Init"). The project file has no
+// "used" mark, a part that is edited but never named or switched looks fresh and the question is not asked for it
+bool engPartUsed(int p)
+{
+    const SynthPartSettings& ps = mtProject.values.synthPart[p];
+    return engineset::partUsed(p, ps.synthType, ps.patchName);
+}
+
+// The parts the question marks as ours: on ACD FAT VAP WTFM PERC (the original's built in engines) and used, a bit per part
+uint8_t engStockMask()
+{
+    uint8_t m = 0;
+    for (int p = 0; p < kSynthInstrumentsCount; p++)
+    {
+        if (engineset::isStock(mtProject.values.synthPart[p].synthType) && engPartUsed(p)) m = uint8_t(m | (1u << p));
+    }
+    return m;
+}
+
+bool engAskParts() { return engStockMask() != 0; }
+#endif
+
 // The live state of the sequencer and the Follow chord setting into s_mtff (the Parts list is the live one, s_mtff.parts)
 void mtffCollect()
 {
     mtffIdent();
     s_mtff.depth = uint8_t(strumramp::depthPct());
     s_mtff.seed = sequencer.randomSeed;
+    s_mtff.patLen = sequencer.defaultPatternLength;
     s_mtff.fxSlots = fx34::enabled() ? 4 : 0;
+    s_mtff.engOurs = engOursMask(s_mtff.engOurs);
 #ifdef FEATURE_SYNTH_OPEN
     s_mtff.macroMode = polysynth::open::projectMacroMode();
 #endif
 #ifdef FEATURE_FF_CORE   // without the table the snap keys stay as the load read them: a save does not drop them
     memcpy(s_mtff.snap, scaleSnapMode, sizeof(s_mtff.snap));   // the Project Settings > Scale snap rows
 #endif
+    s_mtff.djfKnob = int16_t(int(djf::g_ctl.knob) - 128);   // the base knob, a DJF step FX in play is not saved
+    s_mtff.djfRes = djf::g_ctl.res;
+    s_mtff.djfType = djf::g_ctl.type;
+    s_mtff.modfxType = modfxbase::type;   // the base, an FX 62 latch is not saved
+    s_mtff.modfxSend = modfxbase::send;
+    s_mtff.tspProject = tsp::project;
+    memcpy(s_mtff.tspSkip, tsp::skip, sizeof(tsp::skip));
     for (int t = 0; t < kMtffTracks; t++)
     {
         s_mtff.groove[t] = sequencer.getTrackGroove(uint8_t(t));
@@ -253,6 +363,25 @@ void mtffCollect()
     s_mtff.tuneName = tuning::fileName;
     s_mtff.tuneNames = tuning::cfg.names;
     s_mtff.tuneScl = tuning::cfg.file;   // the degrees and the name are the live tables, written only for a Scala tuning
+    // the per track EQ: a track that differs from the default is written, the rest has no line
+    s_mtff.eqMask = 0;
+    for (int t = 0; t < trackeq::kTracks; t++)
+    {
+        const trackeq::Params& p = trackeq::g_params[t];
+        bool def = true;
+        for (int i = 0; i < trackeq::kBands; i++)
+            def = def && p.gain[i] == 0 && p.freq[i] == trackeq::kDefault.freq[i] && p.q[i] == trackeq::kDefault.q[i] && p.type[i] == trackeq::kDefault.type[i];
+        if (def) continue;
+        s_mtff.eqMask = uint8_t(s_mtff.eqMask | (1u << t));
+        for (int i = 0; i < trackeq::kBands; i++)
+        {
+            s_mtff.eqGain[t][i] = p.gain[i];
+            s_mtff.eqFreq[t][i] = p.freq[i];
+            s_mtff.eqQ[t][i] = p.q[i];
+            s_mtff.eqType[t][i] = p.type[i];
+        }
+    }
+    for (int t = 0; t < trackeq::kTracks; t++) s_mtff.eqPick[t] = trackeq::g_pick[t];   // the saved picks (the banks are the live store)
 #ifndef PLATFORM_IMX   // stereo pairs are an MK66 feature (audioEngine::setStereoPairs does nothing on IMX): the links stay as the load read them
     s_mtff.pairs = stereopairs::g_mask;
 #endif
@@ -296,13 +425,23 @@ void mtffLoaded(const char* dir, bool newProject)
 #ifdef FEATURE_PARTS
     s_mtff.parts = &parts::list();   // the live Parts list: a load fills it in place, a save writes it
 #endif
+#ifdef FEATURE_FF_CORE
+    s_mtff.grooves = &grooves::store;   // the live groove store (m8g-groove): a load fills it in place, a save writes it. No lines = every groove empty, every track none
+#endif
+    s_mtff.mods = &instrmods::store();   // instr.N.mods: the live tracking and LFO variant store (instrMods.h), filled in place
+    s_mtff.eqBanks = trackeq::g_bankParams;   // the EQ banks (track_eq.h), filled in place (a project without eq.bank lines has every bank flat)
 #ifdef FEATURE_TABLES
     s_mtff.tables = &tables::pool();   // the live table pool, the same way (a project without tbl. lines has every table empty)
 #endif
+    s_mtff.learn = &midilearn::list;   // the MIDI learn list, the same way (a project without learn.map lines has none)
     mtffIdent();
     s_mtff.tuneDeg = tuning::degMc;   // the live Scala degrees and file name: a load fills them in place (mtffClear zeroes them first)
     s_mtff.tuneName = tuning::fileName;
+    // The stores s_mtff points at are live: the audio interrupt reads them (MIDI learn routes, pad notes start tables, note on reads the
+    // tuning and the mods), and the audio engine already runs. Every clear and fill of them is masked, the card read before it is not (R2-15)
+    DISABLE_AUDIO_INTERRUPTS();
     mtffClear(s_mtff);
+    ENABLE_AUDIO_INTERRUPTS();
     s_mtffRawN = 0;
     if (newProject)
     {   // an empty Workspace: no file. The default is written by the project.mtff save that follows the first project.mt save
@@ -320,7 +459,21 @@ void mtffLoaded(const char* dir, bool newProject)
     const MtStamp& stamp = userOpen && openCmp.valid ? openCmp : s_stamp;
     s_openStamp.valid = false;
     if (sidecarPath(s_pathA, kPathMax, dir, kMtffName))
-        s_mtffState = mtffLoadStep(fs, s_pathA, s_mtffRaw, kMtffMax, s_mtff, s_mtffRawN, s_mtffOpenStale, stamp, s_mtffTmp, kMtffMax);
+    {
+        bool masked = false;
+        s_mtffState = mtffLoadStep(fs, s_pathA, s_mtffRaw, kMtffMax, s_mtff, s_mtffRawN, s_mtffOpenStale, stamp, s_mtffTmp, kMtffMax, [&masked] {
+            DISABLE_AUDIO_INTERRUPTS();   // the file is read: the clear and the parse into the live stores follow
+            masked = true;
+        });
+#ifdef FEATURE_TABLES
+        if (s_mtff.tables)
+        {   // tbl and tbl2 FX values as the Table page allows them (finding 16): the bytes of the file reach the step FX as they are
+            for (tables::Table& t : s_mtff.tables->table)
+                tables::fxSanitize(t, [](uint8_t f) { return int(sequencer.getFxMin(f)); }, [](uint8_t f) { return int(sequencer.getFxMax(f)); });
+        }
+#endif
+        if (masked) ENABLE_AUDIO_INTERRUPTS();
+    }
     else
     {
         LOGEF("project.mtff path too long: %s", dir);
@@ -347,6 +500,16 @@ void mtffLoaded(const char* dir, bool newProject)
     }
 #endif
     mtffApply();   // every setting at its old behaviour for every state but a file that holds the key
+#ifndef PLATFORM_IMX
+    // Engine switch, the original: a user open of a project with ACD..PERC parts and no answer yet (a bare project.mt, or a file of an older build,
+    // mtffMigrate sets engAsk) asks once whether the parts are ours. Never for a Workspace reload, an autosave, a stale copy or a file of a newer format
+    // the stamp the project folder's file is (or would be) written with: the one it was read with, else the project.mt the open read
+    s_engStamp = s_mtff.hasStamp ? MtStamp{ s_mtff.crc, s_mtff.size, true } : stamp;
+    s_engAsk = (userOpen && !s_mtff.newer && engAskParts() && s_mtff.engOurs == 0 && s_mtff.engDone == 0 &&
+                (s_mtffState == SidecarState::kNone || (s_mtffState == SidecarState::kLoaded && s_mtff.engAsk)))
+                   ? 1
+                   : 0;
+#endif
     // the one status line (mtff_codec.h, Versions): a file this build must not touch, then the older kinds of trouble, then a newer writer
     const bool newerWriter = s_mtffState == SidecarState::kLoaded && mtffWriterVersion(s_mtff) > mtffSelfVersion(s_mtff);
     if (sidecarBlocked(s_mtffState))
@@ -405,6 +568,12 @@ bool mtffSaved(const char* dir)
         return mtffWrite(s_mtff, s_mtffRaw, s_mtffRawN, s_mtffTmp, kMtffMax) == 0;
     }
     const bool ok = mtffSave(fs, s_pathA, s_mtff, s_mtffState, s_mtffRaw, s_mtffRawN, kMtffMax, s_mtffTmp, kMtffMax);
+    if (!ok && mtffWrite(s_mtff, s_mtffRaw, s_mtffRawN, s_mtffTmp, kMtffMax) < 0)
+    {   // the settings do not fit the file (finding 1): the save fails (fmSaveError), the card keeps the last file whole. Said why
+        LOGEF("%s over %d bytes: FF settings not saved, file kept", kMtffName, kMtffMax);
+        snprintf(s_mtffNote, sizeof(s_mtffNote), "%s over %d bytes (Parts, tables): FF settings not saved, file kept", kMtffName, kMtffMax);
+        if (s_statusWriter) s_statusWriter();
+    }
     if (ok && s_mtffState == SidecarState::kUnreadable && s_mtff.newer && mtffWrite(s_mtff, s_mtffRaw, s_mtffRawN, s_mtffTmp, kMtffMax) != 0)
     {   // a file of a newer format stays as it is (Workspace, project folder, Save As copy): what this build holds for it is dropped, and
         // never reaches the Workspace file, so a reload cannot bring it back. Said once per load (host.txt) and in the log on every save
@@ -542,6 +711,9 @@ bool open(const char* projectDir, const char* workspaceDir)
 {
     if (!g_fs) return true;
     s_mtffUserOpen = true;   // the project load that follows is a user's open (loaded reads and clears it)
+#ifndef PLATFORM_IMX
+    snprintf(s_engDir, sizeof(s_engDir), "%s", projectDir);   // engAnswer writes the answer into this folder
+#endif
     return mtffOpened(projectDir, workspaceDir);
 }
 
@@ -573,6 +745,42 @@ bool takeOpenNotice(char* line1, int cap1, char* line2, int cap2)
     s_mtffNotice = 0;
     return true;
 }
+
+#ifndef PLATFORM_IMX
+uint8_t engAskState() { return s_engAsk; }
+bool takeEngAsk()
+{
+    if (s_engAsk != 1) return false;
+    s_engAsk = 2;
+    return true;
+}
+// The answer of the question on screen. Yes: the parts on ACD..PERC are marked ours (project.mt keeps the stock numbers, nothing else changes). No:
+// only eng.done is written. Both go to the project folder AT ONCE (the next Save is not waited for: a power off after the answer must not ask again)
+// and to the Workspace project.mtff. project.mt of the folder is not touched, so its project.mtff carries the stamp of that file (s_engStamp), not the
+// Workspace copy's (which got the project's name and path written into it at the open)
+void engAnswer(bool yes, const char* dir)
+{
+    if (s_engAsk != 2) return;
+    s_engAsk = 0;
+    s_mtff.engDone = 1;
+    if (yes) s_mtff.engOurs = engStockMask();
+    if (!g_fs) return;
+    mtffCollect();
+    if (s_engDir[0] && s_engStamp.valid && sidecarPath(s_pathA, kPathMax, s_engDir, kMtffName))
+    {
+        s_mtff.hasStamp = true;
+        s_mtff.crc = s_engStamp.crc;
+        s_mtff.size = s_engStamp.size;
+        const int n = mtffWrite(s_mtff, s_mtffRaw, s_mtffRawN, s_mtffTmp, kMtffMax);
+        SdOps fs;
+        if (n > 0 && !sidecarReplace(fs, s_pathA, s_mtffTmp, n))
+        {
+            LOGEF("project.mtff of %s not written (the next Save does it)", s_engDir);
+        }
+    }
+    mtffSaved(dir);   // the Workspace copy, with its own stamp (mtffCollect inside)
+}
+#endif
 
 uint32_t writerVersion()
 {
@@ -641,6 +849,27 @@ uint8_t pairsPreload(const char* dir)
     if (!sidecarPath(s_pathA, kPathMax, dir, kMtffName) || sidecarFetch(fs, s_pathA, s_mtffTmp, kMtffMax, n) != Presence::kPresent || n <= 0) return 0;
     return mtffRead(s_mtffTmp, n, pre) && !pre.newer ? pre.pairs : 0;
 }
+
+#ifdef PLATFORM_IMX
+// The one time "use ours" action of Tracker+ and Mini (Project Settings): the parts it switched are stored 30..34 now, which is what eng.ours is
+// collected from, and eng.done 1 records that the choice was made. The project folder follows with the next Save as every setting of the project
+void engUsedOurs(const char* dir)
+{
+    s_mtff.engDone = 1;
+    if (g_fs) mtffSaved(dir);
+}
+
+// The parts that play one of our open engines (eng.ours) BEFORE the engines of a project attach: updateToSettings needs the numbers. Tracker+ and Mini
+// scan the text for the one key (mtffEngOurs): a whole Mtff here was a 304 B static in SRAM_DTC, which those two have no room for
+uint8_t engOursPreload(const char* dir)
+{
+    if (!g_fs || s_mtffOpenStale) return 0;
+    SdOps fs;
+    int n = 0;
+    if (!sidecarPath(s_pathA, kPathMax, dir, kMtffName) || sidecarFetch(fs, s_pathA, s_mtffTmp, kMtffMax, n) != Presence::kPresent || n <= 0) return 0;
+    return mtffEngOurs(s_mtffTmp, n);
+}
+#endif
 
 }   // namespace projstore
 

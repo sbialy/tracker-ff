@@ -1,7 +1,9 @@
 #include "VoiceStreamManager.h"
+#include "config.h" // AUDIO_COLD_OS: stream setup, slice caches and blocking reads are load or UI time, the job scheduler keeps -O2
 #include "cr_section_macros.h"
 #include "log.h"
 #include "stereoPairs.h"
+#include "interruptsControl.h"
 #include <string.h>
 
 extern strMtProject mtProject;
@@ -77,15 +79,18 @@ struct SliceCacheEntry
 __NOINIT(EXTERNAL_RAM)
 static SliceCacheEntry s_instrumentSliceCache[VoiceStreamManager::kMaxInstruments][MAX_SLICE_NUMBER];
 
+// SDRAM like the cache it flags (48 B less SRAM_DTC, the Tracker Mini has no DTC to spare): not zeroed at boot, init() clears it
+__NOINIT(EXTERNAL_RAM)
 static bool s_instrumentSliceCacheValid[VoiceStreamManager::kMaxInstruments];
 
-void VoiceStreamManager::init(FileSystem* fileSystem)
+AUDIO_COLD_OS void VoiceStreamManager::init(FileSystem* fileSystem)
 {
     if (fileSystem != nullptr)
     {
         fs = fileSystem;
     }
     currentJob = AsyncJob{};
+    memset(s_instrumentSliceCacheValid, 0, sizeof(s_instrumentSliceCacheValid));
     for (int v = 0; v < kVoiceCount; ++v)
     {
         voices[v] = VoiceStreamState{};
@@ -153,7 +158,7 @@ const WaveformPeakPoint* VoiceStreamManager::getInstrumentWaveformPeaks(int inst
     return s_instrumentWaveformPeaks[instrIdx][ch];
 }
 
-void VoiceStreamManager::clearInstrumentMetadata(int instrIdx)
+AUDIO_COLD_OS void VoiceStreamManager::clearInstrumentMetadata(int instrIdx)
 {
     if (instrIdx < 0 || instrIdx >= kMaxInstruments)
     {
@@ -176,7 +181,7 @@ void VoiceStreamManager::clearInstrumentMetadata(int instrIdx)
     mtProject.sampleMemory[instrIdx].sampleHash = 0;
 }
 
-void VoiceStreamManager::copyInstrumentMetadata(int srcInstrIdx, int dstInstrIdx)
+AUDIO_COLD_OS void VoiceStreamManager::copyInstrumentMetadata(int srcInstrIdx, int dstInstrIdx)
 {
     if (srcInstrIdx < 0 || srcInstrIdx >= kMaxInstruments || dstInstrIdx < 0 ||
         dstInstrIdx >= kMaxInstruments || srcInstrIdx == dstInstrIdx)
@@ -266,7 +271,7 @@ void VoiceStreamManager::buildWaveformPeaksFromRam(int instrIdx,
     mtProject.sampleMemory[instrIdx].hasWaveformPeaks = true;
 }
 
-bool VoiceStreamManager::setupInstrumentStream(int instrIdx,
+AUDIO_COLD_OS bool VoiceStreamManager::setupInstrumentStream(int instrIdx,
                                                const char* filePath,
                                                uint32_t dataOffset,
                                                uint32_t totalFrames,
@@ -471,7 +476,7 @@ bool VoiceStreamManager::setupInstrumentStream(int instrIdx,
     return true;
 }
 
-bool VoiceStreamManager::rebindInstrumentStreamFile(int instrIdx,
+AUDIO_COLD_OS bool VoiceStreamManager::rebindInstrumentStreamFile(int instrIdx,
                                                     const char* filePath,
                                                     uint32_t dataOffset)
 {
@@ -489,7 +494,7 @@ bool VoiceStreamManager::rebindInstrumentStreamFile(int instrIdx,
     return rebuildInstrumentClmt(instrIdx);
 }
 
-void VoiceStreamManager::rebindAllInstrumentStreamFiles()
+AUDIO_COLD_OS void VoiceStreamManager::rebindAllInstrumentStreamFiles()
 {
     if (fs == nullptr)
     {
@@ -512,7 +517,7 @@ void VoiceStreamManager::rebindAllInstrumentStreamFiles()
     }
 }
 
-bool VoiceStreamManager::rebuildInstrumentClmt(int instrIdx)
+AUDIO_COLD_OS bool VoiceStreamManager::rebuildInstrumentClmt(int instrIdx)
 {
     auto& mem = mtProject.sampleMemory[instrIdx];
 
@@ -535,7 +540,7 @@ bool VoiceStreamManager::rebuildInstrumentClmt(int instrIdx)
     return clmtOk;
 }
 
-void VoiceStreamManager::refreshInstrumentSliceCache(int instrIdx)
+AUDIO_COLD_OS void VoiceStreamManager::refreshInstrumentSliceCache(int instrIdx)
 {
     if (fs == nullptr || instrIdx < 0 || instrIdx >= kMaxInstruments)
     {
@@ -713,7 +718,7 @@ void VoiceStreamManager::refreshInstrumentSliceCache(int instrIdx)
     s_instrumentSliceCacheValid[instrIdx] = true;
 }
 
-void VoiceStreamManager::refreshInstrumentSingleSliceCache(int instrIdx, uint8_t sliceIdx)
+AUDIO_COLD_OS void VoiceStreamManager::refreshInstrumentSingleSliceCache(int instrIdx, uint8_t sliceIdx)
 {
     if (fs == nullptr || instrIdx < 0 || instrIdx >= kMaxInstruments)
     {
@@ -1169,7 +1174,7 @@ AUDIO_CORE_RAM int16_t VoiceStreamManager::getSample(int voiceIdx,
     return sampleVal;
 }
 
-bool VoiceStreamManager::readInstrumentFramesBlocking(int instrIdx,
+AUDIO_COLD_OS bool VoiceStreamManager::readInstrumentFramesBlocking(int instrIdx,
                                                       int channel,
                                                       uint32_t startFrame,
                                                       uint32_t frameCount,
@@ -1360,14 +1365,28 @@ void VoiceStreamManager::completeChannelTransfer()
         return;
     }
 
-    // All channels transferred: commit valid frame window atomically
-    if (currentJob.targetType == AsyncTargetType::kLoopWrap)
+    // All channels transferred: commit the valid frame window, checked again and written with the audio interrupt masked. A note on in
+    // the audio interrupt since the check above (review 2.1 R2-9) moved the voice to a new note: the old note's frames must not become
+    // valid for it (notifyNoteOn hands the read on to a retrigger of the same sample by setting expectedGeneration)
+    DISABLE_AUDIO_INTERRUPTS();
+    if (v.active && v.generation == currentJob.expectedGeneration)
+    {
+        commitWindow(v, currentJob.targetType, startF, count);
+    }
+    currentJob.inProgress = false;
+    ENABLE_AUDIO_INTERRUPTS();
+}
+
+// The window a finished read adds to its voice (the caller holds the audio interrupt masked and has checked the voice's generation)
+void VoiceStreamManager::commitWindow(VoiceStreamState& v, AsyncTargetType type, uint32_t startF, uint32_t count)
+{
+    if (type == AsyncTargetType::kLoopWrap)
     {
         v.loopWrapStartFrame = startF;
         v.loopWrapEndFrame = startF + count;
         v.loopWrapReady = true;
     }
-    else if (currentJob.targetType == AsyncTargetType::kRingForward)
+    else if (type == AsyncTargetType::kRingForward)
     {
         uint32_t newEnd = startF + count;
         uint32_t vStart = v.validStartFrame;
@@ -1382,7 +1401,7 @@ void VoiceStreamManager::completeChannelTransfer()
         v.validStartFrame = vStart;
         v.validEndFrame = newEnd;
     }
-    else if (currentJob.targetType == AsyncTargetType::kRingBackward)
+    else if (type == AsyncTargetType::kRingBackward)
     {
         uint32_t vEnd = v.validEndFrame;
         if (vEnd < startF + count)
@@ -1396,8 +1415,6 @@ void VoiceStreamManager::completeChannelTransfer()
         v.validEndFrame = vEnd;
         v.validStartFrame = startF;
     }
-
-    currentJob.inProgress = false;
 }
 
 void VoiceStreamManager::fillJobSynchronously(const AsyncJob& job)
@@ -1445,41 +1462,13 @@ void VoiceStreamManager::fillJobSynchronously(const AsyncJob& job)
         }
     }
 
-    if (job.targetType == AsyncTargetType::kLoopWrap)
+    // the blocking reads took a while: commit only for the note that asked, as completeChannelTransfer does (review 2.1 R2-9)
+    DISABLE_AUDIO_INTERRUPTS();
+    if (v.active && v.generation == job.expectedGeneration)
     {
-        v.loopWrapStartFrame = startF;
-        v.loopWrapEndFrame = startF + count;
-        v.loopWrapReady = true;
+        commitWindow(v, job.targetType, startF, count);
     }
-    else if (job.targetType == AsyncTargetType::kRingForward)
-    {
-        uint32_t newEnd = startF + count;
-        uint32_t vStart = v.validStartFrame;
-        if (vStart > startF)
-        {
-            vStart = startF;
-        }
-        if (newEnd - vStart > kRingFrames)
-        {
-            vStart = newEnd - kRingFrames;
-        }
-        v.validStartFrame = vStart;
-        v.validEndFrame = newEnd;
-    }
-    else if (job.targetType == AsyncTargetType::kRingBackward)
-    {
-        uint32_t vEnd = v.validEndFrame;
-        if (vEnd < startF + count)
-        {
-            vEnd = startF + count;
-        }
-        if (vEnd - startF > kRingFrames)
-        {
-            vEnd = startF + kRingFrames;
-        }
-        v.validEndFrame = vEnd;
-        v.validStartFrame = startF;
-    }
+    ENABLE_AUDIO_INTERRUPTS();
 }
 
 bool VoiceStreamManager::scheduleNextVoiceJob(bool synchronous)

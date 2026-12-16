@@ -8,7 +8,7 @@
 #include "AudioVoice.h"
 #include "ExportQueues.h"
 #ifdef FEATURE_SEND_DUCK
-#include "../include/ff_config.h" // refuses FEATURE_SEND_DUCK without PLUG_HOST=1
+#include "../include/ff_config.h" // refuses FEATURE_SEND_DUCK without FEATURE_PLUG_HOST
 #include "effect_duck.h"
 #endif
 #include "MixerAndFxs.h"
@@ -19,6 +19,11 @@
 #include <bitset>
 #include <map>
 #include <optional>
+
+namespace instrmods
+{
+struct Voice;
+}
 
 namespace mtAudioEngineConstans
 {
@@ -159,6 +164,8 @@ class audioEngine
 
     bool isSynthFx(uint8_t fx_id);
     void seqSynthFx(uint8_t fx_id, uint8_t fx_val, uint8_t fx_n, uint8_t synthIdx);
+    // the FX id a synth part holds on a rank (0 = none): the table runner releases the same parameter of another column
+    uint8_t synthFxOn(uint8_t synthIdx, uint8_t fx_n) const { return lastSynthFxId[synthIdx][fx_n].value_or(0); }
 #if defined(FEATURE_SYNTH_OPEN) || defined(FEATURE_SYNTH_PATCHFX)
     void seqPatchChange(uint8_t slot, uint8_t synthIdx);
     uint16_t seqPatchFilledMask(uint8_t synthIdx) const; // the slots a Patch FX can play on the part (0: none), for the Random FX roll
@@ -177,6 +184,8 @@ class audioEngine
     void soloReverbSend(uint8_t state);
     void clearDelay();
     void clearReverb();
+    // the delay line cleared, the send levels untouched (clearDelay also mutes every delay send). Project values load
+    void resetDelay();
     void resetLimiter();
     void performanceModeEndAll();
     void startTestSignal(float amp, float freq);
@@ -229,6 +238,8 @@ class audioEngine
     AudioPlaySdWav* getSdPlayer();
 
     friend class playerEngine;
+    // gapfill-g12: the return volume step FX (send_fx.h) from the audio callback: plain refresh bits
+    void refreshSendsFromSeq() { refreshSendsInIrq(); }
 
   private:
     // USB 8+3 auto mute (fx_auto_mute.h): the platform that reports the stream, and the send refresh the audio interrupt may call
@@ -289,6 +300,9 @@ private:
     AudioSynthWaveform testWaveform;
     AudioPlayMemory metronomeTick;
     MixerAndFxs<kVoices> mixerAndFxs;
+#if defined(PLATFORM_IMX) && defined(AUDIO_FX_MUTE)
+    void syncFxMuteFlash(); // the FX mute follow of update(), out of line in flash (Tracker+ / Mini SRAM_ITC room)
+#endif
 
 #ifdef FEATURE_SYNTH
     SynthVoice synthVoice;
@@ -351,6 +365,7 @@ class playerEngine
         tableVol = percent;
         setRefreshBit(VOLUME_MASK);
     }
+    uint8_t getMostSignificantVolume();
     void clean();
 
     void setInterpolationEnable(bool value);
@@ -384,6 +399,7 @@ class playerEngine
     void modGranularGrainLength(uint16_t value);
 
     void setRefreshBit(uint32_t mask);
+    uint32_t refreshBits() const { return refreshRegister; }   // the host simulator's view (isr_share_sim.sh)
     //	void resetMods();
     uint8_t getInterfaceEndReleaseFlag();
     void clearInterfaceEndReleaseFlag();
@@ -593,6 +609,18 @@ class playerEngine
     } performanceMod;
 
     float currentEnvelopeModification[envMax];
+    float trackMod[4] = {0.0f, 0.0f, 0.0f, 0.0f};   // instrMods.h tracking of the playing note: cutoff, pan, position, finetune (fractions of the range)
+    void noteOnTracking(uint8_t instr_idx, int8_t note, int8_t volume);
+    // G10 free routing modulators (instrMods.h free slots): the runtime of this voice (SDRAM, set by init), the note on and the once per
+    // block work. Cold on the Tracker+ and Mini (flash), the hot path only tests fm->active
+    instrmods::Voice* fm = nullptr;
+    void freeNoteOn(uint8_t instr_idx, int8_t note, int8_t velocity);
+    void freeModsBlock();
+    bool ampShapeSetup(envelopeGenerator::strEnv* env, strInstrument::strEnvBasedLfo* lfo, float periodTime);   // volshapes: Volume LFO Once and Drunk (cold)
+    void ampShapeBlock();   // volshapes: Volume LFO Exp up, Exp down and Drunk, once per block (cold)
+    // the Amp LFO is the kernel's own Random (isRandom): not a Once, not a Drunk (those are sustain levels set by ampShapeSetup)
+    bool ampLfoIsRandom(uint8_t instr_idx) const;
+    const instrmods::Voice* freeVoice() const { return fm; }   // the host simulator's view (mods_free_sim_ui.sh)
 
     uint8_t trackControlParameter[(int)controlType::controlTypeLength]
                                  [(int)parameterList::parameterListLength];
@@ -684,6 +712,8 @@ class playerEngine
     {
         return pairLeader != nullptr;
     }
+    // the FX id the sequencer holds on a rank of this player (0 = none): the table runner releases the same parameter of another column
+    uint8_t seqFxOn(uint8_t fx_n) const { return lastSeqFx[fx_n]; }
 
   private:
     friend audioEngine;
@@ -745,7 +775,6 @@ class playerEngine
     //**********************FUNKCJE POMOCNICZE
     uint8_t isFxVelocity(uint8_t fx_id);
     float getMostSignificantAmount();
-    uint8_t getMostSignificantVolume();
     void initEnvelopesParameters(uint8_t n, envelopeGenerator::strEnv* env);
     void setSyncParamsLFO(uint8_t type);
     void setSyncParamsAmpLFO();

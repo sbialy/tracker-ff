@@ -6,12 +6,13 @@
 # watchdog cause and the pc of the hang, the silent output, one restart, then halted on the second hang. Expected: base FAIL (the
 # interrupt hangs for ever, the ring replays loud, no reset), branch PASS.
 # env: as run_one.sh (DEVTOOLS, SD_IMG, PH, TOOLCHAIN). Run it under heavy-slot.sh run test. Then: python3 -I wdog_verdict.py <outdir>
+# Off StoreCI (review 2.1 round 8): set TOOLCHAIN to an internal 12.3 prefix (the default is agt/ on StoreCI) and SD_IMG to an internal card image, NM is exported from TOOLCHAIN for mkresc_imx.sh
 # The row entry point is wdog_crash_run.sh, it adds the check of the crash file the watchdog restart writes to the card (crash_verdict.py).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 A=$1; W=$2; mkdir -p $W
 H=${DEVTOOLS:-$HOME/prj/poly-devtools/.wt/main}/tools/renode-gate/speed
-TC=${TOOLCHAIN:-$HOME/prj/poly/agt/12.3.rel1/bin/arm-none-eabi-}; NM=${TC}nm; OD=${TC}objdump
+TC=${TOOLCHAIN:-$HOME/prj/poly/agt/12.3.rel1/bin/arm-none-eabi-}; export NM=${TC}nm; OD=${TC}objdump   # NM is exported: mkresc_imx.sh (poly-devtools renode-gate) defaults it to agt/ on StoreCI, a run without it hangs there
 RENODE=$(ls $HOME/.cache/poly-renode/1.17.1/Renode.app/Contents/MacOS/renode 2>/dev/null || ls $HOME/.cache/poly-renode/1.17.1/renode_*/renode | head -1)
 UPD=$($NM $A | awk '$3=="_Z13updateBuffersPvS_"{print $1; exit}')
 RING=$($NM $A | awk '/ [bBdD] (_ZL8i2s_ring|i2s_ring)$/{print $1; exit}')

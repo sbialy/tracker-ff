@@ -8,7 +8,7 @@
 // limiters, insert 1 first.
 #pragma once
 
-#include "../core/include/ff_config.h" // refuses PLUG_HOST=1 without SYNTH_OPEN=1
+#include "../core/include/ff_config.h" // refuses FEATURE_PLUG_HOST without FEATURE_SYNTH_OPEN
 
 #include "../core/libs/Audio/duck_math.h"
 #include "plug/plug_abi.h"
@@ -63,7 +63,7 @@ Err load(FileSystem* fs, const char* path, const Place& pl, uint32_t wantKind, L
 // image range (base, size: as checkDesc, size 0 = no range check). Runs the plugin's query function, main thread, before init.
 const plug_ext_tempo* tempoExt(const plug_desc* d, uintptr_t base, uint32_t size);
 const plug_ext_tail* tailExt(const plug_desc* d, uintptr_t base, uint32_t size);   // PLUG_EXT_TAIL, quiet() only, same checks
-// Checks a descriptor against an image range (also used for the in-image plugins, range 0 = no range check).
+// Checks a descriptor against an image range: the whole descriptor, its tables and strings inside it, range 0 refused (plug_desc_check.h)
 Err checkDesc(const plug_desc* d, uintptr_t base, uint32_t size, uint32_t wantKind);
 
 void syncCode();   // after writing code: DSB, ISB, invalidate the LMEM code cache
@@ -117,6 +117,8 @@ void synthLogoPrefetch(const polysynth::open::EngineDef* const* defs, int n);
 void useFs(FileSystem* fs);   // the card for writeText before boot() (synthBoot runs first)
 // ABI 1.2 (plug_abi.h). host->query(PLUG_EXT_FILES): the /Waves list and reader (plug_files.h), working only inside a service call.
 const void* filesQuery();
+// firmware 2.1.0. host->query(PLUG_EXT_SAMPLE): one long sample per part (SDRAM, PLUG_SAMPLE_FRAMES), loaded inside a service call.
+const void* sampleQuery();
 // Main loop (tick): plug_ext_synth.service of the engine of every part that plays an attached library engine with one, about
 // every 50 ms, with the part's stored patch values
 void synthService();
@@ -181,8 +183,13 @@ void duckSet(const DuckParams& p);
 bool safeMode();
 // The safe flag, also while Shift is held inside the key window of the start (a plugin synth engine attaches when the project loads, before tick()
 // has seen the key). A Shift press after the window is the player's own and does not count.
-#ifdef PLATFORM_IMX
 bool safeStart();
+#ifdef PLATFORM_IMX
+// The crash marker around a synth engine's start on the IMX (core/synth/Synth.cpp attachCardEngine, review 2.1 finding 5), the original's
+// attachMarked (plug_synth.cpp): loadingMark writes /Plugins/.loading naming `what` unless a marker is there already (an insert's, which
+// stays as it is) and returns whether one was. loadingUnmark(had) removes the marker it wrote.
+bool loadingMark(const char* what);
+void loadingUnmark(bool had);
 #endif
 const char* safeReason();            // "" or why: the crash marker named a plugin, or Shift was held at power on
 
@@ -215,9 +222,9 @@ int macroMode();
 void setMacroMode(int mode);
 
 // ---- boot and main loop (Tracker.cpp)
-void boot(Platform* platform);   // end of TrackerImpl::init: the bench (FEATURE_PLUG_BENCH), crash marker, index
+void boot(Platform* platform);   // end of TrackerImpl::init: crash marker, index
 void tick();                 // TrackerImpl::update: key window, debounced loads, crash marker removal
-void bench(FileSystem* fs);  // plug_bench.cpp
+void cleanShutdown();        // a clean reboot or power off (never a fault or emergency restart): drops a crash marker a starting insert still holds
 
 }   // namespace plug
 
@@ -225,6 +232,7 @@ void bench(FileSystem* fs);  // plug_bench.cpp
 bool plugUiShiftHeld();
 void plugUiSlotGone(int slot);
 void plugUiSynthLoading(const char* name);
+void plugUiSynthNote(const char* text);   // a popup from the engine host (PLUG_EXT_SAMPLE), main loop
 void synthViewTick();    // SynthPatchEditor.cpp: keeps the cycle view of the open patch editor page current (main loop)
 #ifdef PLATFORM_IMX
 void synthServiceTick(); // SynthPatchEditor.cpp (Tracker+ and Mini): the service of each part's plugin engine, where its wave files load (main loop)

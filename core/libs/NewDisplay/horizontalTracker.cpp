@@ -2,6 +2,7 @@
 
 #include "display.h"
 #include "horizotnalTrackerControl.h"
+#include "fxCellMark.h"
 
 #include <algorithm>
 #include <cstring>
@@ -937,7 +938,6 @@ void cHorizontalTracker::fxes1()
     actualColor = lastFontColor = colors[4];
     lastFontHandle = -1;
     // API_BITMAP_HANDLE(fonts[1].handle);
-    API_BEGIN(BITMAPS);
 
     uint8_t offset_x = trackHeadWidth + fourParamsOffsetX[2];
     uint8_t offset_y = posY + stepsNumbersHight + (trackHight / 2) + (trackHight / 8);
@@ -955,35 +955,42 @@ void cHorizontalTracker::fxes1()
         mark_t = tracks->colOf(tracks->actualTrack);
     }
 
-    for (uint16_t i = 0; i < visibleStepsCount; i++)
-    {
-        for (uint16_t j = 0; j < visibleTracksCount; j++)
+    auto each = [&](FxVisit visit) __attribute__((noinline)) {
+        for (uint16_t i = 0; i < visibleStepsCount; i++)
         {
-            int16_t param_x = offset_x + i * stepWidth;
-            int16_t param_y = offset_y + j * trackHight;
-            char* text =
-              &tracks->track[tracks->colTrack(j)].row[i + stepsDataStructOffset].fx[0][0];
-
-            if (selectActive && mark_t >= 0 && param_x > select1_x && param_x < select2_x &&
-                param_y > select1_y && param_y < select2_y)
-                actualColor = colors[14];
-            else if (i == mark_s && j == mark_t)
-                actualColor = colors[14];
-            else
+            for (uint16_t j = 0; j < visibleTracksCount; j++)
             {
-                if (tracks->inactive[tracks->colTrack(j)])
-                    actualColor = colors[12];
-                else if (*text == '-')
-                    actualColor = colors[8];
-                else if (text[1] == '-' && text[2] == '-')
-                    actualColor = dimFx1Color;
+                int16_t param_x = offset_x + i * stepWidth;
+                int16_t param_y = offset_y + j * trackHight;
+                char* text =
+                  &tracks->track[tracks->colTrack(j)].row[i + stepsDataStructOffset].fx[0][0];
+                uint32_t color;
+
+                if (selectActive && mark_t >= 0 && param_x > select1_x && param_x < select2_x &&
+                    param_y > select1_y && param_y < select2_y)
+                    color = colors[14];
+                else if (i == mark_s && j == mark_t)
+                    color = colors[14];
                 else
-                    actualColor = colors[4];
+                {
+                    if (tracks->inactive[tracks->colTrack(j)])
+                        color = colors[12];
+                    else if (*text == '-')
+                        color = colors[8];
+                    else if (text[1] == '-' && text[2] == '-')
+                        color = dimFx1Color;
+                    else
+                        color = colors[4];
+                }
+                visit(FxCell{ text, param_x, param_y, color });
             }
-            String2Bitmaps(param_x, param_y, &fonts[1], text, param_length[3]);
         }
-    }
-    API_END();
+    };
+    fxCellPasses(each, &fonts[1], colors[1], colors[12], lastFontColor, param_length[3],
+                 [&](const FxCell& c, int8_t len, uint32_t color, bool skipFirst) __attribute__((noinline)) {
+                     actualColor = color;
+                     String2Bitmaps(c.x, c.y, &fonts[1], c.text, len, 800, skipFirst);
+                 });
     API_RESTORE_CONTEXT();
 }
 
@@ -994,7 +1001,6 @@ void cHorizontalTracker::fxes2()
     actualColor = lastFontColor = colors[5];
     lastFontHandle = -1;
     // API_BITMAP_HANDLE(fonts[1].handle);
-    API_BEGIN(BITMAPS);
 
     uint8_t offset_x = trackHeadWidth + fourParamsOffsetX[3];
     uint8_t offset_y = posY + stepsNumbersHight + (trackHight / 4) * 3 + (trackHight / 8);
@@ -1010,36 +1016,42 @@ void cHorizontalTracker::fxes2()
         mark_t = tracks->colOf(tracks->actualTrack);
     }
 
-    for (uint16_t i = 0; i < visibleStepsCount; i++)
-    {
-        for (uint16_t j = 0; j < visibleTracksCount; j++)
+    auto each = [&](FxVisit visit) __attribute__((noinline)) {
+        for (uint16_t i = 0; i < visibleStepsCount; i++)
         {
-            int16_t param_x = offset_x + i * stepWidth;
-            int16_t param_y = offset_y + j * trackHight;
-            char* text =
-              &tracks->track[tracks->colTrack(j)].row[i + stepsDataStructOffset].fx[1][0];
-
-            if (selectActive && mark_t >= 0 && param_x > select1_x && param_x < select2_x &&
-                param_y > select1_y && param_y < select2_y)
-                actualColor = colors[14];
-            else if (i == mark_s && j == mark_t)
-                actualColor = colors[14];
-            else
+            for (uint16_t j = 0; j < visibleTracksCount; j++)
             {
-                if (tracks->inactive[tracks->colTrack(j)])
-                    actualColor = colors[12];
-                else if (*text == '-')
-                    actualColor = colors[9];
-                else if (text[1] == '-' && text[2] == '-')
-                    actualColor = dimFx2Color;
-                else
-                    actualColor = colors[5];
-            }
+                int16_t param_x = offset_x + i * stepWidth;
+                int16_t param_y = offset_y + j * trackHight;
+                char* text =
+                  &tracks->track[tracks->colTrack(j)].row[i + stepsDataStructOffset].fx[1][0];
+                uint32_t color;
 
-            String2Bitmaps(param_x, param_y, &fonts[1], text, param_length[3]);
+                if (selectActive && mark_t >= 0 && param_x > select1_x && param_x < select2_x &&
+                    param_y > select1_y && param_y < select2_y)
+                    color = colors[14];
+                else if (i == mark_s && j == mark_t)
+                    color = colors[14];
+                else
+                {
+                    if (tracks->inactive[tracks->colTrack(j)])
+                        color = colors[12];
+                    else if (*text == '-')
+                        color = colors[9];
+                    else if (text[1] == '-' && text[2] == '-')
+                        color = dimFx2Color;
+                    else
+                        color = colors[5];
+                }
+                visit(FxCell{ text, param_x, param_y, color });
+            }
         }
-    }
-    API_END();
+    };
+    fxCellPasses(each, &fonts[1], colors[1], colors[12], lastFontColor, param_length[3],
+                 [&](const FxCell& c, int8_t len, uint32_t color, bool skipFirst) __attribute__((noinline)) {
+                     actualColor = color;
+                     String2Bitmaps(c.x, c.y, &fonts[1], c.text, len, 800, skipFirst);
+                 });
     API_RESTORE_CONTEXT();
 }
 //===============================================================================================================================
@@ -1144,7 +1156,8 @@ void cHorizontalTracker::String2Bitmaps(int16_t x,
                                         const strFont* font,
                                         const char* string,
                                         int8_t length,
-                                        int16_t w_limit)
+                                        int16_t w_limit,
+                                        bool skipFirst)
 {
     if (actualColor != lastFontColor)
     {
@@ -1170,7 +1183,7 @@ void cHorizontalTracker::String2Bitmaps(int16_t x,
         if (ch == 0 || x > w_limit)
             return;
 
-        if (x >= 0 && x <= 799 && y >= 0 && y <= 479)
+        if (!(i == 0 && skipFirst) && x >= 0 && x <= 799 && y >= 0 && y <= 479)
         {
             if ((x > 511 || y > 511) && font->data[ch])
             {

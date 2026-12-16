@@ -6,7 +6,14 @@
 # Load gate: 1-min load < GATE (20) and no other renode, polled every 30 s, up to GATE_TMO.
 set -u
 A=$1; D=$2; SECS=$3; CFG=$4; KEYS=${5:-}
-SP=/Volumes/StoreCI/prj/poly-devtools/.wt/main/tools/renode-gate/speed
+# SP defaults to the poly-devtools main checkout (needs c067c04, usbfix.py g_deviceAudioComposite). NOPNG= (empty) skips EveSavePng, which hangs
+# at row end under load, WITHPNG=1 brings the end PNG back.
+SP=${SP:-$HOME/prj/poly-devtools/.wt/gtf-main/tools/renode-gate/speed}
+NOPNG=${NOPNG-}; [ -n "${WITHPNG:-}" ] && unset NOPNG
+# Guards against the two harness faults that made every row void: an SP checkout without the g_deviceAudioComposite entry in usbfix.py
+# (every Mini image since ebd0ec31 faults at boot, INVSTATE pc 0xf0) and gnu-sed first in PATH (mkresc_imx.sh uses BSD sed -i '').
+grep -q g_deviceAudioComposite $SP/usbfix.py 2>/dev/null || { echo "SP $SP: usbfix.py has no g_deviceAudioComposite (needs poly-devtools c067c04), rows would be void"; exit 4; }
+PATH=$(echo "$PATH" | tr ':' '\n' | grep -v gnubin | paste -sd: -)
 NM=$HOME/prj/poly/agt/12.3.rel1/bin/arm-none-eabi-nm
 source $HOME/prj/poly/build/poly-renode-tlib/envs.sh 2>/dev/null; eval "$(grep -E '^(TF=|A4=|A7=|export ENV_all1[1-4])' $SP/queue_cpi.sh)"
 RB=$HOME/prj/poly/build/poly-renode-display/prefix/all14.app/Contents/MacOS/renode
@@ -18,7 +25,7 @@ while :; do
   [ $(( $(date +%s) - t0 )) -gt ${GATE_TMO:-3600} ] && { echo GATE_TIMEOUT >> $D/gate.txt; exit 3; }
 done
 echo "$(date +%T) start load $(sysctl -n vm.loadavg)" >> $D/gate.txt
-env SD_IMG=${SD_IMG:-$HOME/prj/poly/build/poly-renode-speed-audio/card/sd.img} AUDIO=1 VARIANT=" csstubs spifast " WAV=$D/out.wav EVEPNG=$D/end.png SLICE=0.5 \
+env SD_IMG=${SD_IMG:-$HOME/prj/poly/build/poly-renode-speed-audio/card/sd.img} AUDIO=1 VARIANT=" csstubs spifast " WAV=$D/out.wav EVEPNG=${NOPNG-$D/end.png} SLICE=0.5 \
   PLAYSLICE=${PLAYSLICE:-60} DWTHONEST=1 DWTCPI=1.0 DISPFAST=1 SDBUSYFAST=1 IDLEWFI=1 QUANTUM=0.001 EVEASYNC=1 EDMAFAST=1 NOMAINHIT=1 FAULTHOOK=1 \
   bash $SP/mkresc_imx.sh $A mini $D $SECS > $D/mkresc.log 2>&1 || { echo "mkresc failed"; exit 2; }
 mv $D/run.resc $D/base.resc
@@ -59,4 +66,5 @@ while kill -0 $RP 2>/dev/null; do
 done
 wait $RP
 grep -E "rc=|real" $D/time.txt | tail -2
+nf=$(grep -c FAULTHOOK $D/renode.log 2>/dev/null); [ "${nf:-0}" != 0 ] && { echo "VOID: $nf FAULTHOOK lines in $D/renode.log"; grep -m1 FAULTHOOK $D/renode.log; }
 echo ROW_DONE >> $D/gate.txt

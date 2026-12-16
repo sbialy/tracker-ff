@@ -5,8 +5,13 @@
 //
 //   SIM_CARD_FAULTS=rule[,rule...]   rules, a path matches when it contains SUB (the card path as the firmware asks for it):
 //     open=SUB                       openFile fails (FatFs FR_NO_FILE / a card that does not answer)
+//     write=SUB@BYTE                 writeFile writes up to BYTE of the file and answers the short count (a full card: FatFs f_write
+//                                    stores what fits and returns fewer bytes than asked, 0 once nothing fits)
 //     read=SUB@BYTE                  readFile fails (-1, as SdFile::read on FR_DISK_ERR) once the file position is at or past BYTE
+//     write=SUB@BYTE                 writeFile stores only what fits below BYTE of the file and answers the short count, 0 once nothing
+//                                    fits (a full card: FatFs f_write returns fewer bytes than asked without an error code)
 //     dir=SUB@N                      nesDir_readItem fails (end of the walk, as SdDir::readItem on an error) after N entries of a dir
+//     list=SUB                       createInstrumentsList answers kListError (SdDir::createInstrumentsList on a folder it cannot read)
 //     hidden=SUB                     entries whose name contains SUB come with the hidden attribute (AM_HID / AM_SYS)
 //     slow=MS                        every 512 B sector a read touches and every open cost MS virtual ms (a slow card)
 //   SIM_AUDIO=1                      the audio interrupt: AudioStream::update_all() every 128 frames at 44,117.6 Hz of the virtual clock,
@@ -44,11 +49,20 @@ bool s_init, s_audioOn;
 FILE* s_log;
 double s_audioDue;   // virtual ms of the next audio block
 
+void parseRules(const char* f);
+
 void setup()
 {
     if (s_init) return;
     s_init = true;
-    if (const char* f = getenv("SIM_CARD_FAULTS"))
+    parseRules(getenv("SIM_CARD_FAULTS"));
+    s_audioOn = getenv("SIM_AUDIO") != nullptr;
+    if (const char* l = getenv("SIM_CARD_LOG")) s_log = fopen(l, "a");
+}
+
+void parseRules(const char* f)
+{
+    if (f)
     {
         std::string all = f;
         size_t p = 0;
@@ -76,8 +90,6 @@ void setup()
                 s_rules.push_back(x);
         }
     }
-    s_audioOn = getenv("SIM_AUDIO") != nullptr;
-    if (const char* l = getenv("SIM_CARD_LOG")) s_log = fopen(l, "a");
 }
 
 const Rule* match(const char* kind, const std::string& path)
@@ -188,6 +200,19 @@ long cardRead(const std::string& path, long pos, long n)
     return n;
 }
 
+long cardWrite(const std::string& path, long pos, long n)
+{
+    cardAccess("write", path);
+    if (const Rule* r = match("write", path))
+        if (pos + n > r->arg)
+        {
+            g_card.injected++;
+            log("write-full", path);
+            return r->arg > pos ? r->arg - pos : 0;
+        }
+    return n;
+}
+
 bool cardDirItem(const std::string& dir, int index, const char* name, bool& hidden)
 {
     cardAccess("dir", dir);
@@ -202,6 +227,27 @@ bool cardDirItem(const std::string& dir, int index, const char* name, bool& hidd
     {
         (void)r;
         hidden = true;
+    }
+    return true;
+}
+
+// ui_shot "cardfaults RULES" (or "cardfaults -" for none): the SIM_CARD_FAULTS rules from here on, so a fault can hit one step of a script
+void setCardFaults(const char* rules)
+{
+    setup();
+    s_rules.clear();
+    s_slowMs = 0;
+    parseRules(rules && strcmp(rules, "-") != 0 ? rules : nullptr);
+}
+
+bool cardList(const std::string& dir)
+{
+    cardAccess("list", dir);
+    if (match("list", dir))
+    {
+        g_card.injected++;
+        log("list-fail", dir);
+        return false;
     }
     return true;
 }

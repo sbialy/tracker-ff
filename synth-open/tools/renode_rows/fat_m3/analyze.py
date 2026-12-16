@@ -9,6 +9,7 @@ if args[:1] == ['-lim']:
     LIM = float(args[1]); args = args[2:]
 print('row | frames | sound windows | peak | win>=LIM | samples>=LIM | jumps>0.5 | tail peak (windows after the first 3 of a note on) | median window peak')
 for d in args:
+    if not os.path.isdir(d): continue  # OUTDIR/*-* also matches drive.sh's <row>.out logs
     w = wave.open(os.path.join(d, 'out.wav')); nf = w.getnframes()
     x = struct.unpack('<%dh' % (2 * nf), w.readframes(nf))
     L = [v / 32768.0 for v in x[0::2]]; R = [v / 32768.0 for v in x[1::2]]

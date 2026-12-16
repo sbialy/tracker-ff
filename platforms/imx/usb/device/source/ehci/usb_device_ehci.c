@@ -6,6 +6,8 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+#include <string.h>
+
 #include "fsl_device_registers.h"
 #include "usb.h"
 #include "usb_device.h"
@@ -1400,6 +1402,8 @@ usb_status_t USB_DeviceEhciInit(uint8_t controllerId,
         return kStatus_USB_InvalidHandle;
     }
     ehciState->dtd = s_UsbDeviceEhciDtd[intanceIndex];
+    /* qh_buffer sits in .qhbuf (linkerScript.ld), which the .bss table does not zero */
+    memset(qh_buffer, 0, sizeof(qh_buffer));
     temp = (void*)&qh_buffer[intanceIndex * 2048U];
     ehciState->qh = (usb_device_ehci_qh_struct_t*)temp;
 

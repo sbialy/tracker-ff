@@ -5,6 +5,31 @@ AudioEffectPlug* g_plugInsert;
 AudioEffectPlug* plugInsert() { return g_plugInsert; }
 #endif
 
+// m8g-djf: the one AudioOutput (audioEngine::output), for the wake hook of djf_dsp.h
+static AudioOutput* s_djfOwner = nullptr;
+
+void AudioOutput::wakeDjf()
+{
+    if (s_djfOwner != nullptr)
+        s_djfOwner->enableDjf();
+}
+
+// m8g-djf: the first knob value off the centre (djf::setKnob / setSeq) puts the DJ filter into the graph. It stays there until a
+// restart, back at the centre it hands the blocks on untouched as before (AudioConnection::disconnect() drops a queued block without
+// a release, so the links are not taken down again)
+void AudioOutput::enableDjf()
+{
+    if (djf::g_wake == nullptr)
+        return;
+    djf::g_wake = nullptr; // one shot: later knob values cost a pointer test
+    if (djfUpdatePrev != nullptr)
+        AudioStream::rejoinOneAfter(djfUpdatePrev, &djf); // first: connect() reads the update order
+    for (int ch = 0; ch < OutputChannels::kChannelsCount; ch++)
+        djfOutLink[ch]->connect(); // the node's outputs first: until the limiter links move it receives nothing and transmits nothing
+    for (int ch = 0; ch < OutputChannels::kChannelsCount; ch++)
+        djfLimLink[ch]->retarget(&djf, ch); // the node is updated after the limiters and before the final mixers: no added latency
+}
+
 AudioOutput::AudioOutput()
 {
     constexpr int kLimiterSidechainChannelIdx = 1;
@@ -25,31 +50,26 @@ AudioOutput::AudioOutput()
                                               kLimiterSidechainChannelIdx));
 #endif
 
-#if defined(FEATURE_PLUG_HOST) && !defined(FEATURE_FF_DIRT)
+#if defined(FEATURE_PLUG_HOST)
     // the tracks and sends mixers feed the plugin node (mtAudioEngine.cpp, connectMixerToOutput), which feeds the limiters
     connections.push_back(new AudioConnection(&plug, 0, &limiter[OutputChannels::kLeft], 0));
     connections.push_back(new AudioConnection(&plug, 1, &limiter[OutputChannels::kRight], 0));
     g_plugInsert = &plug;
 #endif
-#ifdef FEATURE_FF_DIRT
-    // the tracks and sends mixers feed the Dirt insert (mtAudioEngine.cpp, connectMixerToOutput), which feeds the limiters
-#ifdef FEATURE_PLUG_HOST
-    connections.push_back(new AudioConnection(&dirt, 0, &plug, 0));
-    connections.push_back(new AudioConnection(&dirt, 1, &plug, 1));
-    connections.push_back(new AudioConnection(&plug, 0, &limiter[OutputChannels::kLeft], 0));
-    connections.push_back(new AudioConnection(&plug, 1, &limiter[OutputChannels::kRight], 0));
-    g_plugInsert = &plug;
-#else
-    connections.push_back(new AudioConnection(&dirt, 0, &limiter[OutputChannels::kLeft], 0));
-    connections.push_back(new AudioConnection(&dirt, 1, &limiter[OutputChannels::kRight], 0));
-#endif
-#endif
 
     constexpr int kStreamInputIdx = 0;
-    connections.push_back(new AudioConnection(
-      &limiter[OutputChannels::kLeft], 0, &finalMixer[OutputChannels::kLeft], kStreamInputIdx));
-    connections.push_back(new AudioConnection(
-      &limiter[OutputChannels::kRight], 0, &finalMixer[OutputChannels::kRight], kStreamInputIdx));
+    // limiters -> final mixers, as before the DJ filter. The DJ filter outputs to the same inputs are made unconnected and the node is
+    // out of update_all: enableDjf() (the first knob value off the centre) puts it between them (DjFilter.h, centre = untouched blocks)
+    for (int ch = 0; ch < OutputChannels::kChannelsCount; ch++)
+    {
+        djfLimLink[ch] = new AudioConnection(&limiter[ch], 0, &finalMixer[ch], kStreamInputIdx);
+        connections.push_back(djfLimLink[ch]);
+        djfOutLink[ch] = new AudioConnection(&djf, ch, &finalMixer[ch], kStreamInputIdx, false);
+        connections.push_back(djfOutLink[ch]);
+    }
+    djfUpdatePrev = AudioStream::detachOne(&djf);
+    s_djfOwner = this;
+    djf::g_wake = &AudioOutput::wakeDjf;
 
     connections.push_back(new AudioConnection(
       &finalMixer[OutputChannels::kLeft], 0, &outputStream, OutputChannels::kLeft));
@@ -104,21 +124,11 @@ AudioEffectLimiter* AudioOutput::getLimiter(OutputChannels channel)
     return &limiter[channel];
 }
 
-#ifdef FEATURE_FF_DIRT
-AudioEffectDirt* AudioOutput::getDirt()
-{
-    return &dirt;
-}
-#endif
 
-#if defined(FEATURE_FF_DIRT) || defined(FEATURE_PLUG_HOST)
+#if defined(FEATURE_PLUG_HOST)
 AudioStream* AudioOutput::getMasterInsert()
 {
-#ifdef FEATURE_FF_DIRT
-    return &dirt;
-#else
     return &plug;
-#endif
 }
 #endif
 

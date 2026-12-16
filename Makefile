@@ -4,8 +4,6 @@ ROOT_DIR      := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 # Toolchain pick when TOOLCHAIN is not given: ./agt/12.3.rel1 when it exists (USER RULE 2026-12-02: every Mac build is the native 12.3.rel1,
 # the original and the IMX images alike, no GCC 10.3), else arm-none-eabi- on the PATH. make original-release checks the compiler version
 # itself (RELEASE_GCC below).
-IMX_GOALS     := all plus mini
-IMX_BUILD_GOAL := $(if $(MAKECMDGOALS),$(filter $(IMX_GOALS),$(MAKECMDGOALS)),y)
 AGT_123       := $(ROOT_DIR)/agt/12.3.rel1/bin/arm-none-eabi-
 ifneq ($(wildcard $(AGT_123)gcc),)
   TOOLCHAIN   ?= $(AGT_123)
@@ -13,18 +11,12 @@ else
   TOOLCHAIN   ?= arm-none-eabi-
 endif
 
-# IMX_GCC12 (core/synth/lib_span_abi.h): Tracker+ / Mini with GCC 11+ swap the dynamic std::span fields at the closed libPolySynth.a boundary
-# (the library was built with GCC 10.3, whose span layout is the other way round). It is ON automatically for a GCC 11+ toolchain (IMX_GCC12=0
-# on the command line leaves it off and the header then stops the build with #error). The swap is only right for the exact library it was reviewed
-# against: with the knob on, make plus/mini run synth-open/tools/check_polysynth_lib.sh against IMX_GCC12_LIB_SHA256 (sha256 of synth/lib/libPolySynth.a)
-# and stop when the library changed. Each IMX build dir also keeps a stamp of compiler version + knob + lib hash (imx_abi_stamp.sh) and is rebuilt
+# The IMX images (core/synth/lib_span_abi.h): Tracker+ / Mini swap the dynamic std::span fields at the closed libPolySynth.a boundary (the library was built
+# with GCC 10.3, whose span layout is the other way round). The swap is only right for the exact library it was reviewed
+# against: make plus/mini run synth-open/tools/check_polysynth_lib.sh against IMX_GCC12_LIB_SHA256 (sha256 of synth/lib/libPolySynth.a)
+# and stop when the library changed. Each IMX build dir also keeps a stamp of compiler version + lib hash (imx_abi_stamp.sh) and is rebuilt
 # from scratch when it differs, so objects built for another compiler or library are never linked into the image.
 IMX_GCC12_LIB_SHA256 := e359c888522886b5c589f2ff166c8621e4f867e35aacc8a57e4afac4249a37f1
-ifneq ($(IMX_BUILD_GOAL),)
-ifeq ($(origin IMX_GCC12),undefined)
-IMX_GCC12 := $(shell v=$$($(TOOLCHAIN)gcc -dumpversion 2>/dev/null | cut -d. -f1); [ "$${v:-0}" -ge 11 ] 2>/dev/null && echo 1)
-endif
-endif
 
 NPROC         ?= $(shell sh "$(ROOT_DIR)/synth-open/tools/jobs.sh" n 2>/dev/null || echo 4)
 CORE_DIR      := $(ROOT_DIR)/core
@@ -45,26 +37,13 @@ ifeq ($(SYNTH_OPEN),1)
 # Engine picker: make original SYNTH_OPEN=1 SYNTH_ENGINES="ACD VAP WTFM CHIP" (names in synth-open/engines.mk, default
 # ACD FAT VAP WTFM). Unknown names stop the build with the list of valid ones. make synth-engines prints the flash cost.
 include $(SYNTH_OPEN_DIR)/engines.mk
-# Engine DSP at -O2 (CPU: at -Os GCC keeps the per-sample helpers svfStep, limit and fastSine as calls, -O2 saves up to 28.7
-# points of a block at 4 voices for +14.9 KB, ref cpu-optimisation-plan item 1), FM4 and B-Type at -O3 (SYNTH_OPT_FM4,
-# SYNTH_OPT_BTYPE in core/makefile). Cold synth GUI files at -Os for the flash fit (see synth-open/README.md). Override with
-# SYNTH_OPT_ENGINES=-Os SYNTH_OPT_GUI= (empty = -O2) and give each variant its own SYNTH_TAG=-x.
-SYNTH_OPT_ENGINES ?= -O2
-SYNTH_OPT_GUI ?= -Os
-SYNTH_OPT_COLD ?= -Os
-# FAT at -O2 costs about +120 B over -Os in the linked image. It stays at -O2 as long as text+data keeps
-# clear of FLASH_IMG_MAX (0xFF000)
-SYNTH_OPT_FAT ?= -O2
+# The optimisation level of each object group (engine DSP, cold synth GUI, cold shim) is fixed in core/makefile (SYNTH_OPT_*).
 ORIGINAL_POSTFIX := $(ORIGINAL_POSTFIX)-s
-# TRIM=1: no-feature-loss flash trims (synth-open/README.md, Flash trim): newlib-nano link, std::map registry, float
-# math, PERC icons only with PERC, -Os on UI/cold dirs, core/source and the platform. Opt-in, own build dirs (core and platform),
-# own .ptf tag FF (tracker-ff) so a trim image can never be mistaken for a plain SO one. Stock make original is untouched.
-ifeq ($(TRIM),1)
+# Flash trims, no feature loss, part of every SYNTH_OPEN build (no TRIM switch, synth-open/README.md, Flash trim): newlib-nano link, std::map
+# registry, float math, PERC icons only with PERC, -Os on UI/cold dirs, core/source and the platform. Own build dirs (core and platform, the
+# -trim suffix is a path contract of the devtools and tool scripts) and the .ptf tag FF (tracker-ff). Stock make original is untouched.
 TRIM_TAG := -trim
 SYNTH_TAG_NAME := FF
-else
-SYNTH_TAG_NAME := SO
-endif
 # PTF_TAG=PLUGH: another TAG in the .ptf name for a dev image (the name checks below still apply: 1 to 4 chars unless RELEASE=1)
 ifneq ($(PTF_TAG),)
 SYNTH_TAG_NAME := $(PTF_TAG)
@@ -93,10 +72,10 @@ SYNTH_PTF := PolyendTracker_$(SYNTH_TAG_NAME)_$(SYNTH_PTF_VER).ptf
 ORIGINAL_CORE_BUILD := $(CORE_DIR)/build-MK66-ORIGINAL-SYNTHOPEN$(SYNTH_TAG)$(SYNTH_ENGINES_TAG)$(TRIM_TAG)
 # True flash image cap, text+data of the axf (platforms/mk66/makefile has the same default), and the link map used for
 # the per-engine report in build/BUILD.txt
-SYNTH_FLASH_IMG_MAX ?= 1044480
+FLASH_IMG_MAX ?= 1044480
 # Tail pad in bytes. make original starts at 0 and sizes it from the linked image (original recipe), a value here only seeds pass 1
 FF_TAIL_PAD ?= 0
-# End of the last image that was run on the unit (device-proven, 0xFEFFC = top-end test image T 2026-12-04, unit CRC over [0,end) equal, hardware proof so it holds for 2.0 too, was 0xFC2AC = 1.3.0 round 5). make original warns past it, the release gate
+# End of the last image that was run on the unit (device-proven, 0xFEFFC = 2.1 top-end test image T 2026-12-04, unit CRC over [0,end) equal, was 0xFC804 = 2.1 image V9 2026-12-03, before that 0xFC2AC = 1.3.0 round 5, re-proven 2026-12-03 by the path independent image 5907b0d7 built with -ffile-prefix-map, the same end from every checkout path). make original warns past it, the release gate
 # (synth-open/tools/release_gate.sh) fails past it unless ALLOW_UNPROVEN_END=1, BUILD.txt reports the free bytes against both ceilings
 FLASH_IMG_PROVEN ?= 0xFEFFC
 BUDGET_TOOL := $(SYNTH_OPEN_DIR)/tools/engine_budget.sh
@@ -106,17 +85,14 @@ BUDGET_ENGINE_ARGS := $(foreach e,$(SYNTH_ENGINES_ALL),--engine "$(e)=$(notdir $
 ALL_ENGINES_CORE_BUILD := $(CORE_DIR)/build-MK66-ORIGINAL-SYNTHOPEN$(SYNTH_TAG)-E$(subst $(_se_space),_,$(SYNTH_ENGINES_ALL))$(TRIM_TAG)
 else
 ifeq ($(filter synth-engines,$(MAKECMDGOALS)),)
-# make synth-engines TRIM=1 is fine: it re-enters with SYNTH_OPEN=1
-ifeq ($(TRIM),1)
-$(error TRIM=1 only applies to SYNTH_OPEN=1 builds)
-endif
+# make synth-engines is fine: it re-enters with SYNTH_OPEN=1
 ifeq ($(origin SYNTH_ENGINES),command line)
 $(error SYNTH_ENGINES only applies to SYNTH_OPEN=1 builds)
 endif
 endif
 ORIGINAL_CORE_BUILD := $(CORE_DIR)/build-MK66-ORIGINAL
 endif
-# Platform (MK66) build dir. TRIM=1 compiles the platform at -Os with other defines, so it never shares objects with plain builds
+# Platform (MK66) build dir. SYNTH_OPEN=1 compiles the platform at -Os with other defines, so it never shares objects with plain builds
 MK66_BUILD       := $(MK66_DIR)/build$(TRIM_TAG)
 PLUS_POSTFIX     ?= $(IMX_EDITION_TAG)_$(PLUS_VER_MAJOR).$(PLUS_VER_MINOR).$(PLUS_VER_PATCH)
 MINI_POSTFIX     ?= $(IMX_EDITION_TAG)_$(MINI_VER_MAJOR).$(MINI_VER_MINOR).$(MINI_VER_PATCH)
@@ -127,17 +103,17 @@ MINI_POSTFIX     ?= $(IMX_EDITION_TAG)_$(MINI_VER_MAJOR).$(MINI_VER_MINOR).$(MIN
 .PHONY: original-relink original-release stack-ratchet stack-ratchet-update stack-ratchet-release stack-ratchet-update-release stack-margin stack-margin-release lint-delta lint-delta-release
 
 # Lint only, the original (MK66) target: -Wconversion scoped to the file manager and plugin host, format and bounds checks with builtins on.
-# Prints warnings, builds nothing, never fails. Same variables as `make original` (SYNTH_OPEN=1 PLUG_HOST=1 adds the plugin host files).
+# Prints warnings, builds nothing, never fails. Same variables as `make original` (SYNTH_OPEN=1 adds the plugin host files).
 lint-original:
 	$(MAKE) -C "$(CORE_DIR)" lint \
 		TOOLCHAIN="$(TOOLCHAIN)" PLATFORM=MK66 PRODUCT=ORIGINAL \
 		POLYUTIL_DIR="$(UTIL_DIR)" POLYSYNTH_DIR="$(SYNTH_DIR)" \
-		SYNTH_OPEN="$(SYNTH_OPEN)" SYNTH_OPEN_DIR="$(SYNTH_OPEN_DIR)" $(if $(filter 1,$(TRIM)),TRIM=1) \
+		SYNTH_OPEN="$(SYNTH_OPEN)" SYNTH_OPEN_DIR="$(SYNTH_OPEN_DIR)" \
 		$(if $(SYNTH_ENGINES_SEL),SYNTH_ENGINES="$(SYNTH_ENGINES_SEL)") SYNTH_TAG="$(SYNTH_TAG)"
 
 # Quality gates (synth-open/tools/stack_ratchet.py, lint_delta.py). They read the build or the lint output and change nothing in the image.
 # RELEASE_ARGS is the one release recipe, defined in config/ff_release.mk (synth-open/README.md, release image recipe): the five built in engines (CHIP is a plugin), the plugin host,
-# USB_AUDIO=1, USB_MSC=1 (the USB drive, Config > USB > Storage, Config > Features > USB drive, off until the user turns it on) and -DFEATURE_EXT_HOOKS (Features page, USB audio, Restart mode, Developer mode: the flags every device round of 1.3.0 used), the public
+# USB_AUDIO=1, USB_MSC=1 (the USB drive, Config > USB > Storage, Config > Features > USB drive, off until the user turns it on) and the extension hooks (FEATURE_EXT_HOOKS, part of every SYNTH_OPEN build: Features page, USB audio, Restart mode, Developer mode), the public
 # name PolyendTracker_FF_<A.B.C>.ptf. make original-release, the stack ratchet, the lint delta and the README build the same flags, the stack
 # baseline is the frame list of this flavour. -DFEATURE_NO_SKIPBACK leaves Skip-back (skipback.h) out of the 1.4.0 release, the code stays for 1.5. SYNTH_TAG=-rel only names the object dirs (it is not a compiler flag): the flags are new, so the dirs are too.
 # Pass TOOLCHAIN=... as for make original. make does not track flags: wipe core/build-* and platforms/mk66/build-trim between compilers.
@@ -151,39 +127,39 @@ BUILD_ID_STR := $(BUILD_TAG)d
 endif
 RELEASE_ARGS := $(FF_RELEASE_ARGS)
 STACK_GCC_MAJOR = $(shell $(TOOLCHAIN)gcc -dumpversion 2>/dev/null | cut -d. -f1)
-STACK_BASELINE ?= $(SYNTH_OPEN_DIR)/tools/stack_baseline_gcc12.txt
 STACK_LOG ?=
-STACK_RATCHET = python3 -I "$(SYNTH_OPEN_DIR)/tools/stack_ratchet.py" --root "$(ROOT_DIR)" --baseline "$(STACK_BASELINE)" \
-	--su-dir "$(ORIGINAL_CORE_BUILD)" --su-dir "$(MK66_BUILD)" $(if $(STACK_LOG),--log "$(STACK_LOG)")
+STACK_RATCHET = python3 -I "$(SYNTH_OPEN_DIR)/tools/stack_ratchet.py" --root "$(ROOT_DIR)" --baseline "$(SYNTH_OPEN_DIR)/tools/stack_baseline_gcc12.txt" \
+	--su-dir "$(ORIGINAL_CORE_BUILD)" --su-dir "$(MK66_BUILD)" $(if $(filter 1,$(SYNTH_OPEN)),--lto-dir "$(MK66_BUILD)") $(if $(STACK_LOG),--log "$(STACK_LOG)")
 LINT_BASE ?= origin/main
 
 # MOD import, IT import and IT export (core/FileManager/fileManagerImportMod.cpp, fileManagerImportIt.cpp, fileManagerExportToMod.cpp) are not in the
-# release image: they are the first tenant of /Plugins/Ext/extras.plg, the bundle of the release card modules, linked against the exact image at its
-# release region s_extRel (synth-open/modit/, core/makefile MODIT_MODULE, ext_abi.h EXT_SUB_*). On by default for the release recipe (SYNTH_OPEN=1
-# PLUG_HOST=1 and -DFEATURE_EXT_HOOKS in CUSTOM_DEFINES), MODIT_MODULE=0 builds the three files into the image instead.
+# release image: they are the first tenant of /Plugins/Ext/extras-abi<major>.plg, the bundle of the release card modules, bound to the extras ABI (not to a build) and loaded at its
+# release region s_extRel (synth-open/modit/, core/makefile modit objects, ext_abi.h EXT_SUB_*). On for every SYNTH_OPEN=1
+# build (FEATURE_EXT_HOOKS comes with it, no switch): the stock build keeps the three files in the image.
 # make original runs extras-module after the image is final, build/extras.plg is the file the package carries (package_release.sh --extras).
-MODIT_MODULE ?= $(if $(and $(filter 1,$(SYNTH_OPEN)),$(filter 1,$(PLUG_HOST)),$(filter -DFEATURE_EXT_HOOKS,$(CUSTOM_DEFINES))),1,0)
 .PHONY: extras-module modit-module
 modit-module: extras-module
 extras-module:
 	@test -f "$(MK66_BUILD)/PolyendTracker_$(ORIGINAL_POSTFIX).ptf" || { echo "no image: make original-release first"; exit 1; }
 	TOOLCHAIN="$(TOOLCHAIN)" PTF="$(MK66_BUILD)/PolyendTracker_$(ORIGINAL_POSTFIX).ptf" "$(SYNTH_OPEN_DIR)/modit/build_extras.sh" \
 		"$(MK66_BUILD)" "$(ORIGINAL_CORE_BUILD)/obj/modit" "$(OUT_DIR)/extras-build"
-	@python3 -I "$(SYNTH_OPEN_DIR)/plug/check_ext.py" --rel "$(OUT_DIR)/extras-build/extras.plg" "$(OUT_DIR)/$(SYNTH_PTF)"
+	@python3 -I "$(SYNTH_OPEN_DIR)/plug/check_ext.py" --rel "$(OUT_DIR)/extras-build/extras.plg"
 	@cp "$(OUT_DIR)/extras-build/extras.plg" "$(OUT_DIR)/extras.plg"
 	@echo "-> Output: $(OUT_DIR)/extras.plg"
+	@# the card file is named after the extras ABI major (Plugins/Ext/extras-abi<major>.plg, synth-open/plug/extras_name.py), not after this build: build/extras.plg is the
+	@# build artifact the tools read, the copy with the card name is what goes to the card (no firmware reads a file called extras.plg any more)
+	@card=$$(python3 -I "$(SYNTH_OPEN_DIR)/plug/extras_name.py" "$(OUT_DIR)/extras.plg") && cp "$(OUT_DIR)/extras.plg" "$(OUT_DIR)/$$card" && echo "-> Card file: $(OUT_DIR)/$$card (to Plugins/Ext)"
 
 # make original-release: the public release image, build/PolyendTracker_FF_<A.B.C>.ptf (RELEASE=1 is in RELEASE_ARGS)
 # The release image is built and run on the unit only with Arm GNU Toolchain 12.3.rel1 (gcc 12.3.1). A release tag built with it gives the
 # published .ptf byte for byte. Another compiler links an image that was never run on a unit (GitHub issue 3: an outside build hung at the
-# boot logo), so the target stops on it. ANY_GCC=1 builds anyway (second compiler figures), the image is then untested.
+# boot logo), so the target stops on it.
 RELEASE_GCC := 12.3.1
 original-release:
 	@have=$$($(TOOLCHAIN)gcc -dumpversion 2>/dev/null); \
-	if [ "$$have" != "$(RELEASE_GCC)" ] && [ "$(ANY_GCC)" != "1" ]; then \
+	if [ "$$have" != "$(RELEASE_GCC)" ]; then \
 		echo "make original-release: $(TOOLCHAIN)gcc is gcc $${have:-(not found)}, the release image needs Arm GNU Toolchain 12.3.rel1 (gcc $(RELEASE_GCC))."; \
 		echo "  Unpack it into ./agt/12.3.rel1/ or pass TOOLCHAIN=/path/to/arm-gnu-toolchain-12.3.rel1/bin/arm-none-eabi- (step by step: docs/BUILDING.md)."; \
-		echo "  ANY_GCC=1 builds with this compiler anyway, the image is then untested on a unit and may not boot."; \
 		exit 1; \
 	fi
 	$(MAKE) original $(RELEASE_ARGS)
@@ -214,10 +190,9 @@ stack-ratchet-update-release:
 # STACK_MARGIN check no longer match the image. Reads the axf and the .su files, changes nothing in the image. Writes $(OUT_DIR)/stack-margin.txt (the
 # report), .json and the stamp package_release.sh checks (PASS + the sha256 of the .ptf it was run for).
 # Run it after the same make original (same variables, so the same build dirs) or use stack-margin-release. STACK_PTF names the image for the stamp.
-STACK_FLOOR ?= 512
 STACK_PTF ?= $(OUT_DIR)/$(SYNTH_PTF)
 STACK_MARGIN_TOOL = python3 -I "$(SYNTH_OPEN_DIR)/tools/stack/stack_margin.py" "$(MK66_BUILD)" --root "$(ROOT_DIR)" \
-	--su "$(ORIGINAL_CORE_BUILD)" --su "$(MK66_BUILD)" --min-margin $(STACK_FLOOR) $(STACK_MARGIN_ARGS)
+	--su "$(ORIGINAL_CORE_BUILD)" --su "$(MK66_BUILD)" --min-margin 512 $(STACK_MARGIN_ARGS)
 stack-margin:
 	@test "$(SYNTH_OPEN)" = 1 || { echo "stack-margin gates the synth-open image: pass the variables of make original (SYNTH_OPEN=1 ...), or use make stack-margin-release"; exit 1; }
 	@mkdir -p "$(OUT_DIR)"
@@ -246,30 +221,39 @@ lint-delta-release:
 all: original plus mini
 
 # The core build and the platform link of the original. Twice in one make original when the tail pad has to change (FF_TAIL_PAD)
-# FW_LTO=1: the link time optimisation build (see core/makefile). Symbols a card module needs by name are kept with --undefined.
+# Link time optimisation is on for every SYNTH_OPEN build (see core/makefile, no switch). Symbols a card module needs by name are kept with --undefined.
 LTO_KEEP_ARGS = $(foreach s,$(shell grep -v "^\#" $(SYNTH_OPEN_DIR)/lto_keep.txt),-Xlinker --undefined=$(s))
+# the image services of the extras ABI (synth-open/modit/ext_svc.def) are named by the table in ext_module.cpp: keep them under a whole image LTO too
+# (not _ZSt28__throw_bad_array_new_lengthv: an older libstdc++ lacks it, its table entry is weak in ext_module.cpp, and --undefined would make it a hard
+# undefined reference. It is a libstdc++ archive symbol, the table reference alone pulls it in on 12.3)
+LTO_KEEP_ARGS += $(foreach s,$(filter-out _ZSt28__throw_bad_array_new_lengthv,$(shell sed -n 's/^EXT_SVC("\(.*\)")$$/\1/p' $(SYNTH_OPEN_DIR)/modit/ext_svc.def)),-Xlinker --undefined=$(s))
+
+# The link line part of the LTO default: SYNTH_OPEN objects are -flto objects, so the link needs -flto too (synth-engines-run links with it as well)
+LTO_LINK = $(if $(filter 1,$(SYNTH_OPEN)),-flto=10 $(LTO_KEEP_ARGS) )
+
+# Embedded source paths (__FILE__, asserts, about 430 strings in the image) must not depend on where the checkout lives: the image size and
+# the proven end moved with the length of the worktree path. The map reaches both makes below (core/makefile, platforms/mk66/makefile)
+PATH_MAP_FLAGS = -ffile-prefix-map=$(ROOT_DIR)=.
 
 define ORIGINAL_BUILD_STEPS
 	$(MAKE) -C "$(CORE_DIR)" -j$(NPROC) build \
-		TOOLCHAIN="$(TOOLCHAIN)" \
+		TOOLCHAIN="$(TOOLCHAIN)" PATH_MAP_FLAGS="$(PATH_MAP_FLAGS)" \
 		PLATFORM=MK66 PRODUCT=ORIGINAL \
 		POLYUTIL_DIR="$(UTIL_DIR)" \
 		POLYSYNTH_DIR="$(SYNTH_DIR)" \
-		SYNTH_OPEN="$(SYNTH_OPEN)" SYNTH_OPEN_DIR="$(SYNTH_OPEN_DIR)" $(if $(filter 1,$(TRIM)),TRIM=1) \
+		SYNTH_OPEN="$(SYNTH_OPEN)" SYNTH_OPEN_DIR="$(SYNTH_OPEN_DIR)" \
 		$(if $(SYNTH_ENGINES_SEL),SYNTH_ENGINES="$(SYNTH_ENGINES_SEL)") \
-		SYNTH_TAG="$(SYNTH_TAG)" FF_TAIL_PAD="$(FF_TAIL_PAD)" SYNTH_OPT_ENGINES="$(SYNTH_OPT_ENGINES)" \
-		SYNTH_OPT_GUI="$(SYNTH_OPT_GUI)" SYNTH_OPT_SHIM="$(SYNTH_OPT_SHIM)" \
-		SYNTH_OPT_COLD="$(SYNTH_OPT_COLD)" SYNTH_OPT_FAT="$(SYNTH_OPT_FAT)"
+		SYNTH_TAG="$(SYNTH_TAG)" FF_TAIL_PAD="$(FF_TAIL_PAD)"
 	$(MAKE) -C "$(MK66_DIR)" -j$(NPROC) build \
-		TOOLCHAIN="$(TOOLCHAIN)" \
+		TOOLCHAIN="$(TOOLCHAIN)" PATH_MAP_FLAGS="$(PATH_MAP_FLAGS)" \
 		TRACKER_DIR="$(CORE_DIR)" \
 		CORE_BUILD_DIR="$(ORIGINAL_CORE_BUILD)" \
 		PRODUCT=ORIGINAL \
 		TARGET_POSTFIX="$(ORIGINAL_POSTFIX)" \
 		BUILD_ID_STR="$(BUILD_ID_STR)" \
-		$(if $(filter 1,$(TRIM)),TRIM=1 BUILD_DIR="build$(TRIM_TAG)") \
-		$(if $(filter 1,$(SYNTH_OPEN)),SDRAM_FILE_POOLS=1) \
-		$(if $(filter 1,$(SYNTH_OPEN)),LINK_EXTRA="$(if $(filter 1 ui,$(FW_LTO)),-flto=10 $(LTO_KEEP_ARGS) )-Xlinker -Map=build$(TRIM_TAG)/PolyendTracker.map")
+		$(if $(filter 1,$(SYNTH_OPEN)),BUILD_DIR="build$(TRIM_TAG)") \
+		SYNTH_OPEN="$(SYNTH_OPEN)" \
+		$(if $(filter 1,$(SYNTH_OPEN)),LINK_EXTRA="$(LTO_LINK)-Xlinker -Map=build$(TRIM_TAG)/PolyendTracker.map")
 endef
 
 original:
@@ -277,7 +261,7 @@ original:
 	@echo " Building Original Tracker (MK66) - $(EDITION_NAME) $(ORIGINAL_VER_MAJOR).$(ORIGINAL_VER_MINOR).$(ORIGINAL_VER_PATCH) ($(BUILD_TAG))"
 	@echo "=================================================================="
 	@rm -f "$(MK66_BUILD)/obj/source/PlatformImpl.o"
-	@# SDRAM_FILE_POOLS follows SYNTH_OPEN and the plain build shares these objects: rebuild them every time
+	@# FW_SDRAM_FILE_POOLS follows SYNTH_OPEN and the plain build shares these objects: rebuild them every time
 	@rm -f "$(MK66_BUILD)/obj/source/FileSystemImpl.o" "$(MK66_BUILD)/obj/3rdparty/SD/SdFile.o"
 ifeq ($(SYNTH_OPEN),1)
 	@# name checked before the long build
@@ -287,12 +271,22 @@ endif
 	$(ORIGINAL_BUILD_STEPS)
 ifeq ($(SYNTH_OPEN),1)
 	@# Tail pad: the last 4 KB sector of the image must not be short. Pass 1 links with the pad given (0), tail_pad.py reads the pad the image
-	@# needs (0 to 2,064 B, synth-open/tools/tail_pad.py), a different pad relinks (only ext_module.o is rebuilt), the result is checked again
-	@pad=$(FF_TAIL_PAD); ok=; for i in 1 2 3; do \
+	@# needs (0 to 2,064 B, synth-open/tools/tail_pad.py), a different pad relinks (only ext_module.o is rebuilt), the result is checked again.
+	@# The padded link also moves what follows the pad by up to 20 B more than the pad itself, so a pad that just passed is trimmed once by the
+	@# surplus (tail_pad.py --trim) and kept only when the trimmed image still passes: the end then sits at 0xNN800 to 0xNN80F, not up to 0x20 B above it
+	@pad=$(FF_TAIL_PAD); ok=; good=; for i in 1 2 3 4 5; do \
 		need=$$(python3 -I "$(SYNTH_OPEN_DIR)/tools/tail_pad.py" --toolchain "$(TOOLCHAIN)" --have $$pad "$(MK66_BUILD)/PolyendTracker.axf") || exit 1; \
-		if [ "$$need" = "$$pad" ]; then ok=1; break; fi; \
-		echo "tail pad: $$pad B -> $$need B (last 4 KB sector rule), relinking"; \
-		$(MAKE) --no-print-directory original-relink FF_TAIL_PAD=$$need || exit 1; pad=$$need; \
+		if [ "$$need" != "$$pad" ]; then \
+			if [ -n "$$good" ]; then echo "tail pad: $$pad B is short, back to $$good B"; \
+				$(MAKE) --no-print-directory original-relink FF_TAIL_PAD=$$good || exit 1; pad=$$good; ok=1; break; fi; \
+			echo "tail pad: $$pad B -> $$need B (last 4 KB sector rule), relinking"; \
+			$(MAKE) --no-print-directory original-relink FF_TAIL_PAD=$$need || exit 1; pad=$$need; continue; fi; \
+		if [ -n "$$good" ]; then ok=1; break; fi; \
+		good=$$pad; \
+		trim=$$(python3 -I "$(SYNTH_OPEN_DIR)/tools/tail_pad.py" --trim --toolchain "$(TOOLCHAIN)" --have $$pad "$(MK66_BUILD)/PolyendTracker.axf") || exit 1; \
+		if [ "$$trim" = "$$pad" ]; then ok=1; break; fi; \
+		echo "tail pad: $$pad B passes with room to spare, trying $$trim B"; \
+		$(MAKE) --no-print-directory original-relink FF_TAIL_PAD=$$trim || exit 1; pad=$$trim; \
 	done; [ -n "$$ok" ] || { echo "ERROR: the tail pad does not settle"; exit 1; }; echo "tail pad: $$pad B"
 endif
 	@mkdir -p "$(OUT_DIR)"
@@ -302,14 +296,12 @@ ifeq ($(SYNTH_OPEN),1)
 	python3 "$(SYNTH_OPEN_DIR)/tools/check_static_init.py" --toolchain "$(TOOLCHAIN)" "$(MK66_BUILD)/PolyendTracker.axf"
 	@cp "$(MK66_BUILD)/PolyendTracker_$(ORIGINAL_POSTFIX).ptf" "$(OUT_DIR)/$(SYNTH_PTF)"
 	@echo "-> Output: $(OUT_DIR)/$(SYNTH_PTF)"
-ifeq ($(MODIT_MODULE),1)
-	@# extras.plg (MOD/IT) is a card module of this exact image: built after the tail pad settled (the relink changes the image id), packed against the .ptf
+	@# the extras bundle (MOD/IT first) is bound to the extras ABI, not to this image: built from the linked axf (the services it calls are looked up there) after the tail pad settled
 	$(MAKE) --no-print-directory extras-module
-endif
 	@# Size guard of its own: the one in platforms/mk66/makefile only runs while the image is being linked.
 	@# BUILD.txt next to the .ptf carries the engine list (the file name cannot: the bootloader limit is 31 chars)
 	@TOOLCHAIN="$(TOOLCHAIN)" $(BUDGET_TOOL) report --axf "$(MK66_BUILD)/PolyendTracker.axf" \
-		--map "$(MK66_BUILD)/PolyendTracker.map" --engines "$(SYNTH_ENGINES_SEL)" --max $(SYNTH_FLASH_IMG_MAX) --proven $(FLASH_IMG_PROVEN) \
+		--map "$(MK66_BUILD)/PolyendTracker.map" --engines "$(SYNTH_ENGINES_SEL)" --max $(FLASH_IMG_MAX) --proven $(FLASH_IMG_PROVEN) \
 		$(BUDGET_ENGINE_ARGS) --txt "$(OUT_DIR)/BUILD.txt" --ptf "$(SYNTH_PTF)" --version "$(SYNTH_OPEN_VER)" --commit "$(BUILD_TAG)" \
 		|| { rm -f "$(OUT_DIR)/$(SYNTH_PTF)"; exit 1; }
 	@echo "-> Build info: $(OUT_DIR)/BUILD.txt"
@@ -322,7 +314,7 @@ endif
 original-relink:
 	$(ORIGINAL_BUILD_STEPS)
 
-# make package-release SYNTH_OPEN=1 [TRIM=1]: folder + zip of the already built build/$(SYNTH_PTF) with LICENSE, NOTICE.md
+# make package-release SYNTH_OPEN=1: folder + zip of the already built build/$(SYNTH_PTF) with LICENSE, NOTICE.md
 # and every bundled third-party license text, in build/release/ (synth-open/tools/package_release.sh). Does not build.
 package-release:
 ifneq ($(SYNTH_OPEN),1)
@@ -330,12 +322,15 @@ ifneq ($(SYNTH_OPEN),1)
 endif
 	@"$(SYNTH_OPEN_DIR)/tools/check_ptf_name.sh" $(PTF_NAME_MODE) "$(SYNTH_PTF)"
 	@test -f "$(OUT_DIR)/$(SYNTH_PTF)" || { echo "build/$(SYNTH_PTF) is missing, run make original SYNTH_OPEN=1 first"; exit 1; }
-	@"$(SYNTH_OPEN_DIR)/tools/package_release.sh" "$(OUT_DIR)/$(SYNTH_PTF)" "$(OUT_DIR)/release" --zip $(if $(filter 1,$(MODIT_MODULE)),--extras "$(OUT_DIR)/extras.plg")
+	@"$(SYNTH_OPEN_DIR)/tools/package_release.sh" "$(OUT_DIR)/$(SYNTH_PTF)" "$(OUT_DIR)/release" --zip --extras "$(OUT_DIR)/extras.plg"
 
 # make release-gate PLG_DIR=<flat folder of the new .plg and .plgi> [OLD_REF=<ref>]: the firmware and engine mismatch simulator against the latest
 # published release tag, fails on a RED check that is not in synth-open/tools/ui_shot/mismatch_known_findings.txt. package_release.sh runs it too.
+# EXTRAS_PLG defaults to build/extras.plg when make original-release left one: the sims stage a 52 KB stand-in, only the real file shows the
+# plug::checkHeader image bound (plug_index.h) to check_ext.py --rel. EXTRAS_PLG= (empty) skips that check.
+EXTRAS_PLG ?= $(wildcard $(OUT_DIR)/extras.plg)
 release-gate:
-	@PLG_DIR="$(PLG_DIR)" OLD_REF="$(OLD_REF)" $(if $(IMAGE),IMAGE="$(IMAGE)") "$(SYNTH_OPEN_DIR)/tools/release_gate.sh"
+	@PLG_DIR="$(PLG_DIR)" OLD_REF="$(OLD_REF)" EXTRAS_PLG="$(EXTRAS_PLG)" $(if $(IMAGE),IMAGE="$(IMAGE)") "$(SYNTH_OPEN_DIR)/tools/release_gate.sh"
 
 # make synth-engines [SYNTH_ENGINES="ACD VAP WTFM CHIP"]: flash cost of every engine and the budget left for the selection
 synth-engines:
@@ -348,17 +343,15 @@ synth-engines-run:
 	@rm -f "$(MK66_BUILD)/obj/source/PlatformImpl.o"
 	@$(MAKE) -C "$(CORE_DIR)" -j$(NPROC) build \
 		TOOLCHAIN="$(TOOLCHAIN)" PLATFORM=MK66 PRODUCT=ORIGINAL POLYUTIL_DIR="$(UTIL_DIR)" POLYSYNTH_DIR="$(SYNTH_DIR)" \
-		SYNTH_OPEN=1 SYNTH_OPEN_DIR="$(SYNTH_OPEN_DIR)" SYNTH_ENGINES="$(SYNTH_ENGINES_ALL)" SYNTH_TAG="$(SYNTH_TAG)" $(if $(filter 1,$(TRIM)),TRIM=1) \
-		SYNTH_OPT_ENGINES="$(SYNTH_OPT_ENGINES)" SYNTH_OPT_GUI="$(SYNTH_OPT_GUI)" SYNTH_OPT_SHIM="$(SYNTH_OPT_SHIM)" \
-		SYNTH_OPT_COLD="$(SYNTH_OPT_COLD)" SYNTH_OPT_FAT="$(SYNTH_OPT_FAT)" > /dev/null 2>&1 || { echo "core build failed (run make original SYNTH_OPEN=1 SYNTH_ENGINES=\"$(SYNTH_ENGINES_ALL)\" to see why)"; exit 1; }
+		SYNTH_OPEN=1 SYNTH_OPEN_DIR="$(SYNTH_OPEN_DIR)" SYNTH_ENGINES="$(SYNTH_ENGINES_ALL)" SYNTH_TAG="$(SYNTH_TAG)" > /dev/null 2>&1 || { echo "core build failed (run make original SYNTH_OPEN=1 SYNTH_ENGINES=\"$(SYNTH_ENGINES_ALL)\" to see why)"; exit 1; }
 	@$(MAKE) -C "$(MK66_DIR)" -j$(NPROC) build \
 		TOOLCHAIN="$(TOOLCHAIN)" TRACKER_DIR="$(CORE_DIR)" CORE_BUILD_DIR="$(ALL_ENGINES_CORE_BUILD)" PRODUCT=ORIGINAL \
-		TARGET_POSTFIX="budget" BUILD_ID_STR="budget" FLASH_IMG_MAX=16777216 $(if $(filter 1,$(TRIM)),TRIM=1 BUILD_DIR="build$(TRIM_TAG)") \
-		LINK_EXTRA="-Xlinker --defsym=__flash_img_max=0x1000000 -Xlinker -Map=build$(TRIM_TAG)/PolyendTracker_budget.map" > /dev/null 2>&1 \
+		TARGET_POSTFIX="budget" BUILD_ID_STR="budget" FLASH_IMG_MAX=16777216 SYNTH_OPEN=1 BUILD_DIR="build$(TRIM_TAG)" \
+		LINK_EXTRA="$(LTO_LINK)-Xlinker --defsym=__flash_img_max=0x1000000 -Xlinker -Map=build$(TRIM_TAG)/PolyendTracker_budget.map" > /dev/null 2>&1 \
 		|| { echo "measuring link failed"; exit 1; }
 	@TOOLCHAIN="$(TOOLCHAIN)" $(BUDGET_TOOL) table --axf "$(MK66_BUILD)/PolyendTracker.axf" \
 		--map "$(MK66_BUILD)/PolyendTracker_budget.map" --pick "$(SYNTH_ENGINES_SEL)" \
-		--max $(SYNTH_FLASH_IMG_MAX) $(BUDGET_ENGINE_ARGS)
+		--max $(FLASH_IMG_MAX) $(BUDGET_ENGINE_ARGS)
 	@rm -f "$(MK66_BUILD)"/PolyendTracker_budget.* "$(MK66_BUILD)"/PolyendTracker_*_budget.*
 
 .PHONY: synth-engines-run check-imx-gcc12-lib
@@ -370,12 +363,12 @@ plus:
 	@echo "=================================================================="
 	@echo " Building Tracker+ (IMX) - tracker-ff $(PLUS_VER_MAJOR).$(PLUS_VER_MINOR).$(PLUS_VER_PATCH) ($(BUILD_TAG))"
 	@echo "=================================================================="
-	@if [ "$(IMX_GCC12)" = 1 ]; then sh "$(SYNTH_OPEN_DIR)/tools/check_polysynth_lib.sh" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(IMX_GCC12_LIB_SHA256)" || exit 1; fi
-	@sh "$(SYNTH_OPEN_DIR)/tools/imx_abi_stamp.sh" "$(TOOLCHAIN)" "$(IMX_GCC12)" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(CORE_DIR)/build-IMX-PLUS" "$(IMX_DIR)/build-PLUS"
+	@sh "$(SYNTH_OPEN_DIR)/tools/check_polysynth_lib.sh" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(IMX_GCC12_LIB_SHA256)" || exit 1
+	@sh "$(SYNTH_OPEN_DIR)/tools/imx_abi_stamp.sh" "$(TOOLCHAIN)" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(CORE_DIR)/build-IMX-PLUS" "$(IMX_DIR)/build-PLUS"
 	@rm -f "$(IMX_DIR)/build-PLUS/obj/source/PlatformImpl.o"
 	$(MAKE) -C "$(CORE_DIR)" -j$(NPROC) build \
 		TOOLCHAIN="$(TOOLCHAIN)" \
-		PLATFORM=IMX PRODUCT=PLUS IMX_GCC12="$(IMX_GCC12)" \
+		PLATFORM=IMX PRODUCT=PLUS \
 		POLYUTIL_DIR="$(UTIL_DIR)" \
 		POLYSYNTH_DIR="$(SYNTH_DIR)"
 	$(MAKE) -C "$(IMX_DIR)" -j$(NPROC) build \
@@ -397,12 +390,12 @@ mini:
 	@echo "=================================================================="
 	@echo " Building Tracker Mini (IMX) - tracker-ff $(MINI_VER_MAJOR).$(MINI_VER_MINOR).$(MINI_VER_PATCH) ($(BUILD_TAG))"
 	@echo "=================================================================="
-	@if [ "$(IMX_GCC12)" = 1 ]; then sh "$(SYNTH_OPEN_DIR)/tools/check_polysynth_lib.sh" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(IMX_GCC12_LIB_SHA256)" || exit 1; fi
-	@sh "$(SYNTH_OPEN_DIR)/tools/imx_abi_stamp.sh" "$(TOOLCHAIN)" "$(IMX_GCC12)" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(CORE_DIR)/build-IMX-MINI" "$(IMX_DIR)/build-MINI"
+	@sh "$(SYNTH_OPEN_DIR)/tools/check_polysynth_lib.sh" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(IMX_GCC12_LIB_SHA256)" || exit 1
+	@sh "$(SYNTH_OPEN_DIR)/tools/imx_abi_stamp.sh" "$(TOOLCHAIN)" "$(SYNTH_DIR)/lib/libPolySynth.a" "$(CORE_DIR)/build-IMX-MINI" "$(IMX_DIR)/build-MINI"
 	@rm -f "$(IMX_DIR)/build-MINI/obj/source/PlatformImpl.o"
 	$(MAKE) -C "$(CORE_DIR)" -j$(NPROC) build \
 		TOOLCHAIN="$(TOOLCHAIN)" \
-		PLATFORM=IMX PRODUCT=MINI IMX_GCC12="$(IMX_GCC12)" \
+		PLATFORM=IMX PRODUCT=MINI \
 		POLYUTIL_DIR="$(UTIL_DIR)" \
 		POLYSYNTH_DIR="$(SYNTH_DIR)"
 	$(MAKE) -C "$(IMX_DIR)" -j$(NPROC) build \

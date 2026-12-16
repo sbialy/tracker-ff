@@ -121,6 +121,8 @@ void cTest::testLoop()
 //==========================================================================================
 void cTest::drawGui()
 {
+    // Kept on the coprocessor (not display.beginScreen/showScreen as upstream 5425d7f8): mtTest is an extras tenant and those two are not
+    // extras ABI services, so this keeps EXTRAS_ABI 3.1. The display code sees the coprocessor's swap (coprocessorDrew) and resends its lists.
     display.getDisplayDriver()->beginCoProList();
     API_CMD_DLSTART();
 
@@ -1564,7 +1566,7 @@ static void functPowerButton(uint8_t state)
         TP->inputs.powerButton = 2;
 }
 
-// ext_hooks.selftest (ext_abi.h EXT_SELFTEST_*): the self test tenant of /Plugins/Ext/extras.plg, the image keeps the start code (mtTestGlue.cpp).
+// ext_hooks.selftest (ext_abi.h EXT_SELFTEST_*): the self test tenant of /Plugins/Ext/extras-abi<major>.plg, the image keeps the start code (mtTestGlue.cpp).
 // Built in every variant, gc-sections drops it where nothing takes its address (resident self test).
 #include "ext_abi.h"
 #include "ext_tenants.h"

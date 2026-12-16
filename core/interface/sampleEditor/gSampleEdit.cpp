@@ -2,6 +2,7 @@
 #include "fileManager.h"
 #include "mtSampleEditorEngine.h"
 #include "sampleEditor.h"
+#include "ptfx_manager.h"
 
 #include <cmath>
 #include <string.h>
@@ -168,7 +169,13 @@ void cSampleEditor::showMainScreen()
     display.setControlText(label[4], "");
     display.setControlText2(label[4], "");
 
-    if (isParametersScreen())
+    if (PtfxManager::isLoadEffectListIndex(selectedEffectListIdx))
+    {
+        display.setControlText(label[5], "Load");
+        display.setControlText2(label[5], "effect");
+        display.setControlValue(label[5], 1);
+    }
+    else if (isParametersScreen())
     {
         display.setControlText(label[5], "Apply");
         display.setControlText2(label[5], "");
@@ -357,6 +364,16 @@ void cSampleEditor::showEffectParamsScreen()
     {
         int paramIdx = i + effectScreenPage * kEffectPageParams;
 
+#ifdef PLATFORM_IMX
+        if (isModularPresetPage())
+        {
+            static const char* const kPresetLabels[kEffectPageParams] = {"Load Preset", "Save Preset", "Reset Params", ""};
+            display.setControlText(label[i], kPresetLabels[i]);
+            display.setControlText2(label[i], "");
+            display.setControlValue(label[i], 1);
+        }
+        else
+#endif
         if (i < visibleParamsCount)
         {
             display.setControlText(
@@ -452,7 +469,15 @@ void cSampleEditor::showEffectParamsScreen()
 
     hidePlayhead();
     // frame
-    showFrame();
+    if (isModularPresetPage())
+    {
+        display.setControlHide(frame);
+        display.refreshControl(frame);
+    }
+    else
+    {
+        showFrame();
+    }
 
     // title label
     showTitleBar(paramsScreenLabel);

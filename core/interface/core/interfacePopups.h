@@ -104,7 +104,10 @@ class InterfacePopups
     void hideProgressPopup();
 
     void showInfoPopup(const char* text1, const char* text2);
-    // the same box, but a notice that closes itself after 2 s (the default time of show()). showInfoPopup is modal: its owner calls hideInfoPopup()
+    // the same box, but a notice that closes itself after kNoticeMs. showInfoPopup is modal (a question that waits for a key, its owner calls
+    // hideInfoPopup()): a refused action or a result is a notice, never a modal box, nothing hides a modal box that no screen owns
+    static constexpr uint32_t kNoticeMs = 1500;
+    static constexpr uint32_t kTickMs = 500;   // the timer of a box counts in these
     void showInfoNotice(const char* text1, const char* text2);
     void hideInfoPopup();
     //-------------------------------------
@@ -215,6 +218,8 @@ class InterfacePopups
     uint32_t* textColors[textLinesCount];
 
     elapsedMillis popupTimer;
+    // half seconds left of a timed box (show(): time in s * 2, a notice: kNoticeMs / kTickMs), 0 = no timer (no box, or a modal one that stays until its owner hides it).
+    // The name and the non zero = a timed box is up meaning are read by the poly-devtools ui_shot host (host_hw.cpp)
     uint8_t globalPopupDisplayTime = 0;
 
     //-----------------------------------------------------------

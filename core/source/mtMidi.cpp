@@ -16,12 +16,16 @@
 #ifdef FEATURE_FEATURES
 #include "midiRemote.h"
 #endif
+#include "ff_host_seam.h"
+#include "interruptsControl.h"
 #include "mtCapture.h"
 #include "util_math.h"
 #include <cmath>
 #include "mtMidi_ff.inc"
 #include "ff_hooks.h"
 #include "mtMpeOut.h"
+#include "midiLearn.h"
+#include "track_eq.h"
 
 extern cPatternEditor patternEditor;
 
@@ -116,6 +120,9 @@ void midiInit(UartMidi* uartMidi, UsbMidi* usbMidi)
 
 void midiUiUpdate()
 {
+#ifdef FEATURE_FEATURES
+    midi_remote::drain(); // the MIDI remote's keys and pads, queued by the handlers in the audio interrupt (R2-5)
+#endif
     if (!patternRefreshPending)
         return;
     patternRefreshPending = false; // before the redraw: a note that comes during it asks for one more
@@ -460,6 +467,40 @@ void handleUsbNoteOff(byte channel, byte pitch, [[maybe_unused]] byte velocity)
     }
 }
 
+// A CC that passed the channel filter: the fixed CC map of the performance page, the mixer, the instrument editor and the sample page, or what
+// MIDI learn (midiLearn.h) made of it. The learn gesture takes the CC first, a CC with a mapping acts only as its targets
+static void deliverControlChange(uint8_t number, uint8_t value)
+{
+    if (mtInterface.isPerformanceModeScreenActive())
+        peformanceModeOnMidiCC(number, value);
+
+    changeMixerOnMidiCC(number, value);
+
+    IE->onControlChangeReceive(number, value);
+    SP->onControlChangeReceive(number, value);
+}
+
+// a learned mapping: the Track EQ targets (learn only, midiLearn.h kEqFirst..kEqLast) go to the EQ of the track under the pattern cursor (a linked
+// pair: its leader), the params only, the main loop designs them (trackeq::tick). Every other target is the fixed CC it names
+static void deliverLearned(uint8_t out, uint8_t value)
+{
+    if (out >= midilearn::kEqFirst && out <= midilearn::kEqLast)
+    {
+        const int t = getActualTrack();
+        if (t >= 0 && t < trackeq::kTracks) trackeq::learn(stereopairs::base(uint8_t(t)), (out - midilearn::kEqFirst) >> 1, ((out - midilearn::kEqFirst) & 1) != 0, value);
+        return;
+    }
+    deliverControlChange(out, value);
+}
+
+static void routeControlChange(uint8_t number, uint8_t value)
+{
+    if (midilearn::capture(number))
+        return;
+    if (midilearn::route(number, value, deliverLearned) == 0)
+        deliverControlChange(number, value);
+}
+
 void handleJackControlChange(byte channel, byte number, byte value)
 {
     FF_MIDI_REMOTE_OR_RETURN(midi_remote::cc(channel, number, value));
@@ -470,13 +511,7 @@ void handleJackControlChange(byte channel, byte number, byte value)
 
     if ((channel == mtConfig.midi.ccInChannel) || (mtConfig.midi.ccInChannel == ALL_CC_CHANNELS))
     {
-        if (mtInterface.isPerformanceModeScreenActive())
-            peformanceModeOnMidiCC(number, value);
-
-        changeMixerOnMidiCC(number, value);
-
-        IE->onControlChangeReceive(number, value);
-        SP->onControlChangeReceive(number, value);
+        routeControlChange(number, value);
     }
 }
 
@@ -489,13 +524,7 @@ void handleUSBControlChange(byte channel, byte number, byte value)
 
     if ((channel == mtConfig.midi.ccInChannel) || (mtConfig.midi.ccInChannel == ALL_CC_CHANNELS))
     {
-        if (mtInterface.isPerformanceModeScreenActive())
-            peformanceModeOnMidiCC(number, value);
-
-        changeMixerOnMidiCC(number, value);
-
-        IE->onControlChangeReceive(number, value);
-        SP->onControlChangeReceive(number, value);
+        routeControlChange(number, value);
     }
 }
 
@@ -564,7 +593,7 @@ static void sendMidiClockImmediate()
     }
 }
 
-AUDIO_CORE_RAM void sendMidiStart()
+AUDIO_CORE_RAM_COLD void sendMidiStart()
 {
     if (sequencer.isRenderMode())
         return;
@@ -756,7 +785,10 @@ void handleJackSongPosition(unsigned int beats)
 void mpeOutSet(uint8_t members)
 {
     MpeSink s;
+    DISABLE_AUDIO_INTERRUPTS();   // the sequencer and the MIDI handlers take members in the audio interrupt (R2-20)
     mpeout::setMembers(s, members, uint8_t(mtConfig.midi.notesOutMode));
+    FF_HOST_PREEMPT(FF_PREEMPT_MPE_SET);
+    ENABLE_AUDIO_INTERRUPTS();
 }
 
 uint8_t mpeOutMembers()
@@ -913,13 +945,29 @@ void sendPolyPressure(uint8_t note, uint8_t value, uint8_t channel, bool toSynth
     }
 }
 
-void sendPitchbend(int16_t value, int8_t channel, bool toSynth)
+// The channels a sendPitchbend left away from the centre (bit channel - 1), MIDI out and synth parts apart: centerPitchbend sends the 0
+// only there, so a stop with no M FX bend sends nothing (the MIDI out and the synth streams stay as before the end of FX recentre)
+static uint16_t s_bentMidi = 0;
+static uint16_t s_bentSynth = 0;
+
+void centerPitchbend(int8_t channel, bool toSynth)
+{
+    uint16_t& bent = toSynth ? s_bentSynth : s_bentMidi;
+    if (channel > 0 && channel <= 16 && (bent & (1u << (channel - 1))))
+        sendPitchbend(0, channel, toSynth);
+}
+
+static void pitchbendOut(int16_t value, int8_t channel, bool toSynth, uint8_t range)
 {
     assert(channel > 0);
     assert(channel <= 16);
 
     if (toSynth)
     {
+        if (value)
+            s_bentSynth |= uint16_t(1u << (channel - 1));
+        else
+            s_bentSynth &= uint16_t(~(1u << (channel - 1)));
 #ifdef FEATURE_SYNTH
         TrackerImpl::getInstance()->getSynth().getVirtualMidiPort()->sendPitchBend(value, channel);
 #endif
@@ -929,10 +977,15 @@ void sendPitchbend(int16_t value, int8_t channel, bool toSynth)
     if (sequencer.isRenderMode())
         return;
 
+    if (value)
+        s_bentMidi |= uint16_t(1u << (channel - 1));
+    else
+        s_bentMidi &= uint16_t(~(1u << (channel - 1)));
+
     if (mpeout::members)
     {   // MPE out: the M FX moves the notes that sound on the channel, one by one (mtMpeOut.h fxBend)
         MpeSink s;
-        mpeout::fxBend(s, value, uint8_t(channel));
+        mpeout::fxBend(s, value, uint8_t(channel), range);   // range: the semitones of value (R2-21)
         return;
     }
 
@@ -948,6 +1001,16 @@ void sendPitchbend(int16_t value, int8_t channel, bool toSynth)
     {
         uartMidi->sendPitchBend(value, channel);
     }
+}
+
+void sendPitchbend(int16_t value, int8_t channel, bool toSynth)
+{
+    pitchbendOut(value, channel, toSynth, mpeout::kMasterRange);
+}
+
+void sendGlideBend(int16_t value, int8_t channel, uint8_t range)
+{
+    pitchbendOut(value, channel, false, range);
 }
 
 void sendMidiNoteOn(uint8_t note, uint8_t velo, uint8_t channel, bool toSynth)

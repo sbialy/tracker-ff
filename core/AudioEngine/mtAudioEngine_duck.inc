@@ -3,7 +3,7 @@
 // The detector's inputs are the limiter sidechain mux's (index = list position - 1): the amplifier of each track (the same tap the
 // mux has), line in L and R, the post fader left channel of each synth part (the one the meters show). The returns it pulls down
 // are inputs 1 (delay) and 2 (reverb) of the tracks and sends mixers.
-void audioEngine::connectSendDuck()
+AUDIO_COLD_OS void audioEngine::connectSendDuck()
 {
     static_assert(MixerAndFxs<kVoices>::TrackAndFxsChannels::kDelayChannel == 1 &&
                     MixerAndFxs<kVoices>::TrackAndFxsChannels::kReverbChannel == 2,

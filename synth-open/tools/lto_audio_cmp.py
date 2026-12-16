@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Proof helper for FW_LTO builds: the machine code of every function that comes from a NON link-time-optimised object is the same as in
+"""Proof helper for LTO builds: the machine code of every function that comes from a NON link-time-optimised object is the same as in
 the plain build of the same tree, apart from the names of the functions it calls (LTO renames callees: foo.lto_priv.0, foo.constprop.1).
 
   lto_audio_cmp.py --toolchain T --base-axf plain.axf --new-axf lto.axf --objs NEWOBJDIR [--hot base_hot.json]

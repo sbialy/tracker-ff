@@ -52,6 +52,7 @@ class Interface
     bool trySynthPlayEntry(); // Shift + Perform (FEATURE_SYNTH_OPEN): true when the Synth play page opened
 #ifdef FEATURE_PARTS
     bool tryPartsEntry(); // Shift + Song (FEATURE_PARTS): the Song screen in its Parts view, true when the press was taken
+    void spoilSongTap();  // another key came while Song is held: the Song release is no tap (FEATURE_PARTS, interface_parts.inc)
 #endif
     bool openSynthPlayFrom(hModule module); // Perform on Performance page 2 (FEATURE_SYNTH_OPEN): the page opens from this page, nothing else is asked of it
     void switchModuleToPrevious(hModule module, uint8_t options);

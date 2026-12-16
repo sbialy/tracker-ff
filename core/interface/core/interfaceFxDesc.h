@@ -385,6 +385,77 @@ const char* const fxDescriptions[FX_COUNT] = {
     " A part on a built-in engine always keeps Release."
 #endif
     ,
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_TSP,
+    "Destination: Song \n\nTransposes the notes of all tracks from this step on, like the project transpose, until the next TSP or the next play start."
+    " Added to the transpose of the track in the playing Part. Instruments set to ignore the transpose (drums) keep their notes."
+    "\n"
+    "\n"
+    "-48 to +48 semitones, 0 is no transpose. Works on sample, MIDI and synth tracks.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_GRV,
+    "Destination: Sample, Synth, MIDI \n\nSwitches the groove of the track from this step on, until the next GRV FX or the end of the pattern."
+    " Then the track goes back to its Groove setting. A groove sets the length of every step in 48ths of a step, 16 entries repeat over the track, 0 skips a step."
+    "\n"
+    "\n"
+    "1-16: the groove, 0: none (plain steps). A groove with no entry set plays plain steps. Playback only.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_HOP,
+    "Destination: Sample, Synth, MIDI \n\nJumps the track to a row of its next pass: the step after this one is row N of the pattern, as if the track had looped."
+    " The rows between are skipped and the pass counts for the Chance FX. The other tracks play on, so the track now loops shorter than the pattern."
+    "\n"
+    "\n"
+    "1-128: the row to jump to. 0: stop the track for the rest of the pass, it is silent from the next step until the pattern loops, changes or Play starts again."
+    " A row past the length of the track does nothing.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_RMX,
+    "Destination: Sample, Synth, MIDI \n\nSets the play head of every other track: from the next step on they all play row N. Use it on one track to pull the whole pattern back or forward."
+    "\n"
+    "\n"
+    "1-128: the row. A track that is shorter than the row keeps going. It is not a new pass, the Chance FX do not count it.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_INS,
+    "Destination: Sample, Synth, MIDI \n\nTriggers the note of this step with its instrument and velocity on another track as well. On an empty step it takes the note that still sounds on this track."
+    " The other track plays it at the start of its own step, only when that step has no note of its own."
+    "\n"
+    "\n"
+    "1: the next track, 2: the track after that, up to 15. Nothing happens beyond the last track.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_DJF,
+    "Destination: Master \n\nThe DJ filter of the master bus: one knob with a low-pass below the middle and a high-pass above it, after the limiter."
+    " It works from any track and stays until the next DJF FX or Stop (Stop gives the filter back to the MIDI knob)."
+    "\n"
+    "\n"
+    "0-127: low-pass (127 almost open, 0 closes the sound), 128: off, 129-255: high-pass (129 almost open, 255 leaves only the highs)."
+    " The resonance is set by MIDI CC 84 and the knob by CC 83 (64 is the middle), on the CC in channel of the mixer.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_MODFX_SEND,
+    "Destination: Instrument \n\nModFX send of the note on this step, into the ModFX on the master (the type of the ModFX type FX)."
+    "\n"
+    "\n"
+    "0-100. The next note of the track without this FX sends nothing. Sample tracks.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_MODFX_TYPE,
+    "Destination: Project \n\nType of the ModFX on the master from this step on, for every track."
+    "\n"
+    "\n"
+    "0: Chorus, 1: Phaser, 2: Flanger, 3: Comb.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_EQ,
+    "Destination: Track \n\nThe track EQ plays EQ bank 1-16 of Project Settings > Track EQ from this step on, 0 the track's own EQ."
+    "\n"
+    "\n"
+    "Stop goes back to the bank the track picks there. A table row takes it too. Sample tracks.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XDT,
+    "Destination: Delay \n\nThe delay time from this step on, 1-96 sixths of a step at the tempo of the step (6 = one step, up to 3.5 s)."
+    "\n"
+    "\n"
+    "Stop puts the time of the Delay page back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XDF,
+    "Destination: Delay \n\nThe delay feedback from this step on, 0-99 % as the Delay page.\n\nStop puts the page value back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XRS,
+    "Destination: Reverb \n\nThe reverb size from this step on, 0-100 % as the Reverb page.\n\nStop puts the page value back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XRD,
+    "Destination: Reverb \n\nThe reverb damping from this step on, 0-100 % as the Reverb page.\n\nStop puts the page value back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XRZ,
+    "Destination: Reverb \n\n1 freezes the reverb: the tail holds and nothing new goes in. 0 lets go.\n\nStop lets go too.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_VMX,
+    "Destination: ModFX \n\nThe ModFX return volume from this step on, 0-100 (100 = full).\n\nStop puts it back to full.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_VDE,
+    "Destination: Delay \n\nThe delay send gain of the voices at this step, 0-100 as the Mixer page. What a voice already sent keeps its level, a later step without a note does not change that tail.\n\nStop puts the Mixer value back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_VRE,
+    "Destination: Reverb \n\nThe reverb send gain of the voices at this step, 0-100 as the Mixer page. What a voice already sent keeps its level, a later step without a note does not change that tail.\n\nStop puts the Mixer value back.",
     // Sequencer::strFxConsts::enFxType::FX_TYPE_BREAK_PATTERN,
     "Destination: Pattern \n\n"
     "Breaks current pattern playback and jumps to the next pattern.",
@@ -704,6 +775,77 @@ const char* const fxDescriptions[FX_COUNT] = {
     "\n"
     "\n"
     "0: Release, 1: Continue (the note keeps sounding until the newest note of the track ends), 2: Cut, 3: Fade. Does nothing on sample and MIDI tracks.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_TSP,
+    "Destination: Song \n\nTransposes the notes of all tracks from this step on, like the project transpose, until the next TSP or the next play start."
+    " Added to the transpose of the track in the playing Part. Instruments set to ignore the transpose (drums) keep their notes."
+    "\n"
+    "\n"
+    "-48 to +48 semitones, 0 is no transpose. Works on sample, MIDI and synth tracks.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_GRV,
+    "Destination: Sample, MIDI \n\nSwitches the groove of the track from this step on, until the next GRV FX or the end of the pattern."
+    " Then the track goes back to its Groove setting. A groove sets the length of every step in 48ths of a step, 16 entries repeat over the track, 0 skips a step."
+    "\n"
+    "\n"
+    "1-16: the groove, 0: none (plain steps). A groove with no entry set plays plain steps. Playback only.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_HOP,
+    "Destination: Sample, MIDI \n\nJumps the track to a row of its next pass: the step after this one is row N of the pattern, as if the track had looped."
+    " The rows between are skipped and the pass counts for the Chance FX. The other tracks play on, so the track now loops shorter than the pattern."
+    "\n"
+    "\n"
+    "1-128: the row to jump to. 0: stop the track for the rest of the pass, it is silent from the next step until the pattern loops, changes or Play starts again."
+    " A row past the length of the track does nothing.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_RMX,
+    "Destination: Sample, MIDI \n\nSets the play head of every other track: from the next step on they all play row N. Use it on one track to pull the whole pattern back or forward."
+    "\n"
+    "\n"
+    "1-128: the row. A track that is shorter than the row keeps going. It is not a new pass, the Chance FX do not count it.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_INS,
+    "Destination: Sample, MIDI \n\nTriggers the note of this step with its instrument and velocity on another track as well. On an empty step it takes the note that still sounds on this track."
+    " The other track plays it at the start of its own step, only when that step has no note of its own."
+    "\n"
+    "\n"
+    "1: the next track, 2: the track after that, up to 15. Nothing happens beyond the last track.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_DJF,
+    "Destination: Master \n\nThe DJ filter of the master bus: one knob with a low-pass below the middle and a high-pass above it, after the limiter."
+    " It works from any track and stays until the next DJF FX or Stop (Stop gives the filter back to the MIDI knob)."
+    "\n"
+    "\n"
+    "0-127: low-pass (127 almost open, 0 closes the sound), 128: off, 129-255: high-pass (129 almost open, 255 leaves only the highs)."
+    " The resonance is set by MIDI CC 84 and the knob by CC 83 (64 is the middle), on the CC in channel of the mixer.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_MODFX_SEND,
+    "Destination: Instrument \n\nModFX send of the note on this step, into the ModFX on the master (the type of the ModFX type FX)."
+    "\n"
+    "\n"
+    "0-100. The next note of the track without this FX sends nothing. Sample tracks.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_MODFX_TYPE,
+    "Destination: Project \n\nType of the ModFX on the master from this step on, for every track."
+    "\n"
+    "\n"
+    "0: Chorus, 1: Phaser, 2: Flanger, 3: Comb.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_EQ,
+    "Destination: Track \n\nThe track EQ plays EQ bank 1-16 of Project Settings > Track EQ from this step on, 0 the track's own EQ."
+    "\n"
+    "\n"
+    "Stop goes back to the bank the track picks there. A table row takes it too. Sample tracks.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XDT,
+    "Destination: Delay \n\nThe delay time from this step on, 1-96 sixths of a step at the tempo of the step (6 = one step, up to 3.5 s)."
+    "\n"
+    "\n"
+    "Stop puts the time of the Delay page back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XDF,
+    "Destination: Delay \n\nThe delay feedback from this step on, 0-99 % as the Delay page.\n\nStop puts the page value back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XRS,
+    "Destination: Reverb \n\nThe reverb size from this step on, 0-100 % as the Reverb page.\n\nStop puts the page value back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XRD,
+    "Destination: Reverb \n\nThe reverb damping from this step on, 0-100 % as the Reverb page.\n\nStop puts the page value back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_XRZ,
+    "Destination: Reverb \n\n1 freezes the reverb: the tail holds and nothing new goes in. 0 lets go.\n\nStop lets go too.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_VMX,
+    "Destination: ModFX \n\nThe ModFX return volume from this step on, 0-100 (100 = full).\n\nStop puts it back to full.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_VDE,
+    "Destination: Delay \n\nThe delay send gain of the voices at this step, 0-100 as the Mixer page. What a voice already sent keeps its level, a later step without a note does not change that tail.\n\nStop puts the Mixer value back.",
+    // Sequencer::strFxConsts::enFxType::FX_TYPE_VRE,
+    "Destination: Reverb \n\nThe reverb send gain of the voices at this step, 0-100 as the Mixer page. What a voice already sent keeps its level, a later step without a note does not change that tail.\n\nStop puts the Mixer value back.",
     // Sequencer::strFxConsts::enFxType::FX_TYPE_BREAK_PATTERN,
     "Destination: Pattern \n\n"
     "Breaks current pattern playback and jumps to the next pattern.",

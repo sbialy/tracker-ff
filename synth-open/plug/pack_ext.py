@@ -14,7 +14,12 @@ SUB_NAMES, read from the elf's __sub_<name>_start / _end symbols (synth-open/mod
 boundaries). Each sub-slot runs to the next one's start, the last one to its end rounded up to EXT_SUB_ALIGN, and the whole table has
 to fit EXT_REL_BYTES. The image's loader refuses an extras.plg without it.
 
-module.elf is linked at the image's SDRAM slot (ld --just-symbols=the axf, a fixed address, no relocations left) with the
+--region rel is the extras bundle and is bound to the extras ABI, not to an image: no --axf and no --ptf. It is linked at any base against fake
+addresses for the image services (synth-open/modit/extras_link.py, ext_svc.def) with --emit-relocs, and this script turns every word that holds an address
+into an entry of the relocation list after the image (ext_loader.h relocate): the word keeps an offset from the region start or an addend to a service,
+the entry says which. The header carries reserved[0] = EXTRAS_ABI_MAJOR << 16 | EXTRAS_ABI_MINOR (ext_abi.h) and the link base in reserved[1].
+
+module.elf (console) is linked at the image's SDRAM slot (ld --just-symbols=the axf, a fixed address, no relocations left) with the
 symbols __ext_base, __rw_start, __image_end, __bss_end and __noinit_start, and the entry symbol ext_entry. The file:
   header      PLUG_MAGIC, kind 6, rebase_count 0, rw_offset, entry_offset, CRC-32 of everything after the 64 bytes,
               reserved[0] = CRC-32 of the image's flash [0, _image_end) as the bootloader programs it (the .ptf, 0xFF gaps),
@@ -34,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ABI_H = os.path.join(HERE, "..", "..", "core", "include", "ext_abi.h")
 SLOT_SYMBOL = "_ZN12_GLOBAL__N_15s_extE"   # synth-open/ext_module.cpp s_ext
 REL_SYMBOL = "_ZN12_GLOBAL__N_18s_extRelE"   # synth-open/ext_module.cpp s_extRel
-SUB_NAMES = ("modit", "theme", "selftest", "takefile", "capture")   # ext_abi.h EXT_SUB_MODIT .. EXT_SUB_CAPTURE, in that order
+SUB_NAMES = ("modit", "theme", "selftest", "takefile", "texts", "capture")   # ext_abi.h EXT_SUB_MODIT .. EXT_SUB_CAPTURE, in that order
 
 
 def run(cmd):
@@ -94,6 +99,82 @@ def rel_table(m, base, bss_end, region):
     return rows, used
 
 
+
+RELOC_ABS = ("R_ARM_ABS32", "R_ARM_TARGET1")
+# relative or already position independent: left alone when the target is inside the module
+RELOC_REL = ("R_ARM_THM_CALL", "R_ARM_THM_JUMP24", "R_ARM_THM_JUMP19", "R_ARM_THM_JUMP11", "R_ARM_THM_JUMP8", "R_ARM_THM_PC8", "R_ARM_THM_PC12",
+             "R_ARM_REL32", "R_ARM_PREL31", "R_ARM_THM_ALU_PREL_11_0", "R_ARM_THM_PC22", "R_ARM_CALL", "R_ARM_JUMP24", "R_ARM_NONE", "R_ARM_V4BX")
+FAKE_BASE = 0xC0000000   # synth-open/modit/extras_link.py: service i is at FAKE_BASE + 0x100 * i while linking
+
+
+def svc_names(path):
+    return re.findall(r'^EXT_SVC\("([^"]+)"\)', open(path).read(), re.M)
+
+
+def abi_version():
+    text = open(ABI_H).read()
+    return [int(re.search(r"#define EXTRAS_ABI_%s ([0-9]+)u" % k, text).group(1)) for k in ("MAJOR", "MINOR")]
+
+
+def read_relocs(tc, elf):
+    """[(vaddr, type, symbol name, symbol value)] of every relocation record of a link made with --emit-relocs."""
+    out, sect = [], ""
+    for line in run([tc + "readelf", "-r", "-W", elf]).splitlines():
+        if line.startswith("Relocation section"):
+            sect = line.split("'")[1]
+            continue
+        if sect.startswith((".rel.debug", ".rel.ARM", ".rel.comment")):   # debug info and unwind tables: not in the file
+            continue
+        p = line.split()
+        if len(p) >= 4 and re.fullmatch(r"[0-9a-f]{8}", p[0]) and p[2].startswith("R_ARM_"):
+            out.append((int(p[0], 16), p[2], p[4] if len(p) > 4 else "", int(p[3], 16)))
+    return out
+
+
+def build_relocs(tc, elf, image, base, names, thunked, region_bytes):
+    """Rewrite the image so no word holds an address and return (image, relocation words, counts). Every absolute word is either an address inside the
+    region (stored as the offset from its start, entry index 0) or a service plus addend (stored as the addend, entry index n + 1)."""
+    image = bytearray(image)
+    fake_of = {}
+    for i, n in enumerate(names):
+        if n not in thunked:   # a function a tenant calls is a stub of the module (extras_link.py) that loads its address from __svc_<i>
+            fake_of[n] = FAKE_BASE + 0x100 * i
+        fake_of["__svc_%d" % i] = FAKE_BASE + 0x100 * i
+    idx_of = {n: i for i, n in enumerate(names)}
+    entries, n_int, n_svc, seen = [], 0, 0, set()
+    for vaddr, typ, sym, symval in read_relocs(tc, elf):
+        off = vaddr - base
+        imp = sym in fake_of
+        if typ in RELOC_ABS:
+            if not 0 <= off <= len(image) - 4 or off % 4:
+                sys.exit("relocation at +0x%x (%s %s) is not a word of the image" % (off, typ, sym))
+            if off in seen:
+                continue
+            seen.add(off)
+            w = struct.unpack_from("<I", image, off)[0]
+            if imp:
+                k = int(sym[6:]) if sym.startswith("__svc_") else idx_of[sym]
+                struct.pack_into("<I", image, off, (w - fake_of[sym]) & 0xFFFFFFFF)
+                entries.append(off // 4 | ((k + 1) << 16))
+                n_svc += 1
+            elif base <= w <= base + region_bytes:
+                struct.pack_into("<I", image, off, (w - base) & 0xFFFFFFFF)
+                entries.append(off // 4)
+                n_int += 1
+            else:
+                sys.exit("word at +0x%x (%s %s) = 0x%08x is neither inside the region nor an image service" % (off, typ, sym, w))
+        elif typ in RELOC_REL:
+            if imp and typ != "R_ARM_NONE":
+                sys.exit("%s at +0x%x reaches the image service %s directly: a call needs a stub (extras_link.py) and a data word needs ABS32" % (typ, off, sym))
+        else:
+            sys.exit("relocation type %s at +0x%x (%s): the extras loader relocates absolute words (R_ARM_ABS32) only, build the tenants without movw/movt addresses" % (typ, off, sym))
+    if len(entries) > 16384:
+        sys.exit("%d relocations, the header allows 16384" % len(entries))
+    if len(image) > 0x3FFFC:
+        sys.exit("image %d B: the relocation offsets are 16 bit word offsets (256 KB)" % len(image))
+    return bytes(image), entries, n_int, n_svc
+
+
 def ihex_flash(path, end):
     """The flash bytes [0, end) of an Intel HEX file, 0xFF where it has none (erased flash)."""
     mem = bytearray(b"\xff" * end)
@@ -136,6 +217,7 @@ def main():
     ap.add_argument("--allow-short-tail", action="store_true",
                     help="bind to an image whose last 4 KB sector holds fewer than 0x800 B (the unit may leave that tail erased)")
     ap.add_argument("--region", choices=("console", "rel"), default="console")
+    ap.add_argument("--svc-map", help="--region rel: the JSON extras_link.py wrote (service names in index order, the ones called through stubs)")
     ap.add_argument("--slot-symbol", default=None, help="the image symbol of the region (default: by --region)")
     ap.add_argument("--base-offset", type=lambda v: int(v, 0), default=0, help="link offset inside the region (a sub-slot)")
     ap.add_argument("--toolchain", default=os.environ.get("TOOLCHAIN", "arm-none-eabi-"))
@@ -149,14 +231,18 @@ def main():
         sys.exit("base offset 0x%x: not 16 B aligned or outside the %d B load part" % (a.base_offset, slot_bytes - noinit_bytes))
     m = syms(tc + "nm", a.elf)
     imx = a.imx_image_id is not None
-    if not imx and not (a.axf and a.ptf):
+    abi_bound = a.region == "rel"   # the extras bundle: bound to the extras ABI, relocated at load
+    if abi_bound:
+        if not a.svc_map or imx:
+            sys.exit("--region rel needs --svc-map (extras_link.py) and no --imx-image-id")
+    elif not imx and not (a.axf and a.ptf):
         sys.exit("--axf and --ptf, or --imx-image-id")
-    img = {} if imx else syms(tc + "nm", a.axf)
+    img = {} if imx or abi_bound else syms(tc + "nm", a.axf)
     for s in ("__ext_base", "__rw_start", "__image_end", "__bss_end", "__noinit_start", "ext_entry"):
         if s not in m:
             sys.exit("%s has no %s (link with the module.ld of the console repository)" % (a.elf, s))
     base = m["__ext_base"]
-    if not imx and (sym not in img or img[sym] + a.base_offset != base):
+    if not imx and not abi_bound and (sym not in img or img[sym] + a.base_offset != base):
         sys.exit("module linked at 0x%x, the image's %s region + 0x%x is at %s" % (
             base, a.region, a.base_offset, hex(img[sym] + a.base_offset) if sym in img else "? (no %s in the image)" % sym))
     rw, end, bss_end, noinit = (m[s] - base for s in ("__rw_start", "__image_end", "__bss_end", "__noinit_start"))
@@ -167,14 +253,22 @@ def main():
     if bss_end > load_bytes or noinit != load_bytes:
         sys.exit("module needs %d B of the %d B load part, its noinit starts at +%d (want +%d)" % (bss_end, load_bytes, noinit, load_bytes))
     binf = a.out + ".bin.tmp"
-    # .theme, .selftest, .takefile, .cap: the tenants of extras.plg after the MOD/IT one (extras.ld)
-    run([tc + "objcopy", "-O", "binary", "-j", ".text", "-j", ".data", "-j", ".theme", "-j", ".selftest", "-j", ".takefile", "-j", ".cap", a.elf, binf])
+    # .theme, .selftest, .takefile, .texts, .cap: the tenants of extras.plg after the MOD/IT one (extras.ld)
+    run([tc + "objcopy", "-O", "binary", "-j", ".text", "-j", ".data", "-j", ".theme", "-j", ".selftest", "-j", ".takefile", "-j", ".texts", "-j", ".cap", a.elf, binf])
     image = open(binf, "rb").read()
     os.remove(binf)
     image += b"\0" * (end - len(image))
     if len(image) != end:
         sys.exit("binary is %d B, the image %d B" % (len(image), end))
-    if imx:
+    relocs = []
+    if abi_bound:
+        import json
+        svc = json.load(open(a.svc_map))
+        image, relocs, n_int, n_svc = build_relocs(tc, a.elf, image, base, svc["names"], set(svc["thunked"]), rel_bytes)
+        maj, mi = abi_version()
+        image_crc = (maj << 16) | mi
+        print("extras ABI %d.%d: %d relocations (%d region offsets, %d image services of %d)" % (maj, mi, len(relocs), n_int, n_svc, len(svc["names"])))
+    elif imx:
         image_crc = int(a.imx_image_id, 0) & 0xFFFFFFFF
     else:
         if "_image_end" not in img:
@@ -200,13 +294,13 @@ def main():
         print("sub-slot table (version %d), %d of %d B of the region:" % (version, used, rel_bytes))
         for n, at, nb, real in rows:
             print("  %-9s +%6d  %6d B  (%d B used)" % (n, at, nb, real))
-    payload = manifest + table + image
+    payload = manifest + table + image + b"".join(struct.pack("<I", e) for e in relocs)
     maj, mi, pa = (int(x) for x in a.version.split("."))
     uid = 0x811C9DC5
     for c in ("ext." + a.name).encode():
         uid = ((uid ^ c) * 0x01000193) & 0xFFFFFFFF
     hdr = struct.pack("<IHBBBBH" + "I" * 13, 0x31474C50, 64 + 96 + len(table), 1, 1, kind, 2 if imx else 1, 0, uid, (maj << 16) | (mi << 8) | pa, 1, end,
-                      bss_end - end, 0, entry, bss_end, 0, zlib.crc32(payload) & 0xFFFFFFFF, rw, image_crc, base)
+                      bss_end - end, len(relocs), entry, bss_end, 0, zlib.crc32(payload) & 0xFFFFFFFF, rw, image_crc, base)
     assert len(hdr) == 64
     with open(a.out, "wb") as f:
         f.write(hdr + payload)
@@ -215,6 +309,9 @@ def main():
     if imx:
         print("bound to the IMX image id 0x%08x (CM7), slot 0x%08x" % (image_crc, base))
         print("EXT_MODULE=%s 0x%08x 0x%08x" % (a.out, image_crc, base))
+        return
+    if abi_bound:
+        print("bound to the extras ABI %d.%d, no image: link base 0x%08x, %d B relocations" % (image_crc >> 16, image_crc & 0xFFFF, base, 4 * len(relocs)))
         return
     print("bound to image %s: crc 0x%08x over [0, 0x%x), slot 0x%08x" % (os.path.basename(a.ptf), image_crc, img["_image_end"], base))
     head_end = img["_image_end"] & ~0xFFF   # the pieces the unit logs on a refusal (status.txt): the Mac's numbers to compare

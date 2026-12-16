@@ -1,5 +1,5 @@
 // Capture take file, the writer and the reader (ref/capture-move-redesign.md 4.4, mtCapture.h namespace capfile). In the release image this file
-// is the second Capture tenant of /Plugins/Ext/extras.plg: it has a sub-slot of its own (ext_abi.h EXT_SUB_TAKEFILE,
+// is the second Capture tenant of /Plugins/Ext/extras-abi<major>.plg: it has a sub-slot of its own (ext_abi.h EXT_SUB_TAKEFILE,
 // synth-open/modit/extras.ld, output section .takefile) and the take logic (mtSequencer_captureMod.cpp, the Capture tenant, the last one) calls it
 // directly, so the image has no more than the forwarder of capture::flushNow. Elsewhere (the ui_shot host) it is linked in.
 //

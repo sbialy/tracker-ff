@@ -7,6 +7,11 @@
 //     CMD_APPEND back into the display list),
 //   - the 8 KB display list (RAM_DL) with the coprocessor commands expanded the way the widgets do (text, number, gradient,
 //     bitmap matrix commands), CMD_SWAP renders it,
+//   - the chip's two display list buffers for the lists the firmware builds in the MCU (core/libs/FT812/DisplayList.cpp, upstream
+//     9d6d10ae): writeDisplayList writes the back buffer, swapDisplayList renders it at once (no frame wait) and flips them, a CMD_SWAP
+//     of the coprocessor flips them too,
+//   - the ROM the MCU lists read: the gradient ramp (L8, 512 x 1 at 0x200065, clamp(x - 128, 0, 255)) and the ROM font table
+//     pointer at 0x2FFFFC (zero metrics, counted in stats.romTextCalls),
 //   - a software rasteriser for the display list (RECTS, LINES, LINE_STRIP, FTPOINTS, BITMAPS, blend, scissor, bitmap
 //     transform, save/restore context). Edges are anti-aliased from the signed distance at the pixel centre, which is close
 //     to but not the same as the chip's 16 sample pattern.
@@ -57,12 +62,12 @@ class EveModel : public DisplayDriver
     void readBackDataRAMG(uint8_t* d, uint32_t n, uint32_t src) override { readDataRAMG(d, n, src); }
     uint8_t sendString(const char* s, uint32_t length) override;
     void writeDataToCMD(const uint8_t* d, uint32_t n) override;
-    void initStreamDma(uint16_t, uint16_t, uint16_t, uint8_t*, uint32_t) override {}
-    bool updateStreamDma(bool) override { return false; }
-    void stopStreamDma() override {}
+    void writeDisplayList(uint32_t offset, const uint32_t* words, uint32_t count) override;
+    void swapDisplayList() override;
+    bool isDisplayListSwapPending() override { return false; }
 
     // ---- host side
-    const uint32_t* frame() const { return frame_.data(); }   // 0xAARRGGBB, kW x kH, the last CMD_SWAP
+    const uint32_t* frame() const { settle(); return frame_.data(); }   // 0xAARRGGBB, kW x kH, the last CMD_SWAP
     int swaps() const { return swaps_; }
     bool savePng(const char* path) const;
     int errors() const { return errors_; }
@@ -74,7 +79,7 @@ class EveModel : public DisplayDriver
         uint32_t dl[64] = {};        // display list opcodes by id
         uint32_t prim[16] = {};      // BEGIN primitives
         uint32_t fmt[32] = {};       // bitmap formats drawn
-        uint32_t romTextCalls = 0;   // CMD_TEXT / NUMBER on a font without CMD_SETFONT2 (ROM font stand-in used)
+        uint32_t romTextCalls = 0;   // CMD_TEXT / NUMBER on a font without CMD_SETFONT2 (ROM font stand-in used), or a ROM font metrics read of the MCU lists
         uint32_t dlOverflow = 0;
         // the command FIFO (RAM_CMD) is a 4 KB ring: one list (begin..endCoProList, one SPI burst on the MK66) of more than 4,092 bytes
         // wraps over its own start and the coprocessor runs only (bytes mod 4096) of it (FT812 datasheet, EVE_CheckFreeSpace)
@@ -91,8 +96,6 @@ class EveModel : public DisplayDriver
     {
         uint32_t source = 0, format = 0, stride = 0, height = 0, width = 0, bheight = 0;
         uint32_t filter = 0, wrapx = 0, wrapy = 0;
-        int32_t xf[6] = {256, 0, 0, 0, 256, 0};   // a b c d e f, 8.8 (c, f 16.8), p = 0
-        bool p[4] = {};                            // 1.15 form of a b d e
     };
     struct Gfx
     {
@@ -104,6 +107,11 @@ class EveModel : public DisplayDriver
         int handle = 0, cell = 0;
         uint8_t clearColor[4] = {0, 0, 0, 0};
         int prim = 0;
+        int colorMask = 15;   // COLOR_MASK r 8, g 4, b 2, a 1
+        // BITMAP_TRANSFORM_A..F are graphics context state on the FT81x, not per handle (the MCU lists of DisplayList.cpp set the
+        // transform before BITMAP_HANDLE, the model kept it per handle and drew the gradient ramp with another handle's matrix)
+        int32_t xf[6] = {256, 0, 0, 0, 256, 0};   // a b c d e f, 8.8 (c, f 16.8), p = 0
+        bool p[4] = {};                            // 1.15 form of a b d e
     };
     struct FontInfo
     {
@@ -124,13 +132,33 @@ class EveModel : public DisplayDriver
     void capsule(float x0, float y0, float x1, float y1, float rad);
     void dot(float cx, float cy, float rad);
     void bitmapAt(int x, int y, int handle, int cell);
+    int romSubstitute(uint32_t* metrics) const;
     void gradient(int x0, int y0, uint32_t c0, int x1, int y1, uint32_t c1);
     uint32_t fontWidth(int font, int ch, int* height, int* cellOut);
     bool romGlyph(int font, int ch, int* w, int* h, const uint8_t** px);
     void blend(int x, int y, float sr, float sg, float sb, float sa);
+    // Lazy raster: CMD_SWAP runs the display list for its state only (handle table, opcode counters: stats and bmp_ are as before, no pixel is
+    // drawn) and keeps the list. The pixels are drawn when somebody reads the frame (frame(), savePng, SNAPSHOT) or before RAM_G changes (the
+    // bitmaps are read from it), from the handle table as it was before that list. A list that a newer swap replaced was never read, never drawn.
+    void settle() const { if (pend_) const_cast<EveModel*>(this)->rasterPending(); }
+    void rasterPending();
+    bool pend_ = false;
+    bool rasterOn_ = true;       // false: draw() only follows the state
+    std::vector<uint32_t> pendDl_;
+    Bitmap pendBmp_[32];         // the handle table before the pending list
+    // RAM_G writes since the pending list was swapped: the old bytes (the list draws from them) and room for the new ones during the pixel pass
+    struct Undo { uint32_t dst = 0; std::vector<uint8_t> old, cur; };
+    static constexpr size_t kUndoMax = 16, kUndoBytes = 8192;
+    Undo undo_[kUndoMax];
+    size_t undoN_ = 0, undoBytes_ = 0;
+    void ramgWillWrite(uint32_t dst, uint32_t n);
 
     std::vector<uint8_t> ramg_;
     std::vector<uint32_t> dl_;
+    // the chip's two RAM_DL buffers (MCU lists): back_ is the one RAM_DL writes reach
+    std::vector<uint32_t> chipDl_[2];
+    int back_ = 0;
+    void swapRendered();
     std::vector<uint32_t> in_;
     size_t inPos_ = 0;
     size_t listStart_ = 0;

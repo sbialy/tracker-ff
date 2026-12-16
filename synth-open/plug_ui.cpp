@@ -278,7 +278,11 @@ void showParam(int col)
             else
                 snprintf(s_val[col], sizeof(s_val[col]), whole ? "%.0f%s" : "%.2f%s", double(v), pp->unit ? pp->unit : "");
             const float span = pp->max - pp->min;
-            display.setControlValue(MP->barControl[col], span > 0.0f ? int((v - pp->min) * 100.0f / span + 0.5f) : 0);
+            const bool bipolar = pp->min < 0.0f && pp->max > 0.0f;   // zero in the middle of the bar, each side scaled on its own
+            MP->setBarBipolar(uint8_t(col), bipolar);
+            display.setControlValue(MP->barControl[col],
+                                    bipolar ? int((v >= 0.0f ? v * 100.0f / pp->max : -v * 100.0f / pp->min) + (v >= 0.0f ? 0.5f : -0.5f))
+                                            : span > 0.0f ? int((v - pp->min) * 100.0f / span + 0.5f) : 0);
             display.setControlShow(MP->barControl[col]);
         }
         snprintf(s_pname[col], sizeof(s_pname[col]), "%s", pp->name);   // never a pointer into the plugin image
@@ -466,6 +470,14 @@ void plugUiSynthLoading(const char* name)
 }
 #endif
 
+void plugUiSynthNote(const char* text)
+{   // PLUG_EXT_SAMPLE (plug_files.h sampleTell): a sample slot's pick that does not play (missing, not a WAV, card error). Main loop (service)
+#ifdef FEATURE_SYNTH_OPEN
+    if (!plug::synthUiUp()) return;
+#endif
+    mtPopups.show(0, text);
+}
+
 bool plugUiShiftHeld()
 {
     return ModuleBase::buttons && ModuleBase::buttons->isButtonPressed(interfaceButtonShift);
@@ -478,16 +490,16 @@ bool plugUiInCycle()
 
 const char* plugUiCycleTitle(int stop)
 {   // N follows the cycle: the Inserts stop counts as page 4 when it is reachable
-    static char title[3][32];
+    static char title[4][32];
     const int n = plugnav::cyclePages(plugUiInCycle());
-    const char* const base[3] = {"Master",
+    const char* const base[4] = {"Master",
 #ifdef FEATURE_SYNTH
                                  "Sample Track Mixer",
 #else
                                  "Track Mixer",
 #endif
-                                 "Global Mixer"};
-    if (stop < 0 || stop > 2) stop = 0;
+                                 "Global Mixer", "Track Settings"};
+    if (stop < 0 || stop > 3) stop = 0;
     snprintf(title[stop], sizeof(title[stop]), "%s %d/%d", base[stop], stop + 1, n);
     return title[stop];
 }
@@ -509,9 +521,7 @@ void satBuild()
     s_satN = 0;
     for (int v = 0; v < int(kSaturationTypeEnd); v++)
     {
-#ifndef FEATURE_FF_DIRT
         if (v >= plug::kSatDirtFirst && v <= plug::kSatDirtLast) continue;
-#endif
         s_satVal[s_satN] = uint8_t(v);
         s_sat[s_satN++] = saturationListTexts[v];
     }

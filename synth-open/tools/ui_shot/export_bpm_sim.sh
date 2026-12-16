@@ -22,6 +22,7 @@ BIN="${1:-$ROOT/build/ui-shot-bpm/ui_shot}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/export_bpm_sim.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 [ -x "$BIN" ] || { echo "export_bpm_sim.sh: no ui_shot at $BIN (make -C synth-open/tools/ui_shot OUT=$ROOT/build/ui-shot-bpm)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 TEMPOS="${TEMPOS:-120 125 126 127 128 174}"
 BARS="${BARS:-64}"
 KEEP="${KEEP:-}"
@@ -41,7 +42,7 @@ for ((s = 0; s < 255; s += 4)); do LONG="$LONG; setstep 0 $s 60 0 -1 0 -1 0"; do
 scene() {   # scene TEMPO BODY: a fresh card folder, the kick on instrument 1, then BODY
     local sd="$WORK/sd"
     rm -rf "$sd"; mkdir -p "$sd/Plugins/Master" "$sd/Plugins/Synth"
-    UI_SHOT_FATFS_REOPEN=1 "$BIN" "$sd" "wait 500; samplekick 0; tap Pattern; wait 300; tempo $1; $2" > "$WORK/log" 2>&1 || { echo "ui_shot failed"; tail -3 "$WORK/log"; }
+    "$BIN" "$sd" "wait 500; samplekick 0; tap Pattern; wait 300; tempo $1; $2" > "$WORK/log" 2>&1 || { echo "ui_shot failed"; tail -3 "$WORK/log"; }
 }
 check() {   # check NAME WAV TEMPO [RATE] [PER_ONSET]
     local name="$1" wav="$2" tempo="$3" rate="${4:-}" per="${5:-1}" out rc
@@ -69,7 +70,7 @@ for t in $TEMPOS; do
     rm -f "$WORK/live.wav"
 done
 # Render Selection (the loop render of a bar into a sample, mtAudioExport exportPatternSelection): the WAV must be the bar rounded up to the
-# next 128 frame block, no more (no tail) and no less. UI_SHOT_FATFS_REOPEN keeps the earlier flushes of the master WAV on the host card.
+# next 128 frame block, no more (no tail) and no less. The exporter no longer re-creates the master WAV at every flush (e5774840), so the earlier flushes stay on the host card.
 for t in $TEMPOS; do
     scene "$t" "plen 16; $STEPS4; export selection 0 15"
     wav=$(ls "$WORK"/sd/Export/*/Selection/sel.wav 2>/dev/null | head -1)

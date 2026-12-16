@@ -16,6 +16,7 @@ void ext_imx_boot(void* platform, uint8_t* slot);
 const uint8_t* ext_imx_slot(void);                 // the slot of this session, null outside develop mode
 void ext_imx_update(void);                         // TrackerImpl::update: the load after the key window, the marker, the module
 const char* ext_imx_status_short(void);            // "On", "Loaded", "No module", "Refused", "Safe" (Shift held), "Off" (powered down), ...
+void ext_imx_clean_shutdown(void);                 // a clean reboot or power off: drops the module crash marker while it is younger than 3 s
 void ext_imx_power_down(void);                     // mtSleep::powerOff: the module is never called again this power cycle
 // a console line to the module's command hook: the reply length in out (NUL ended), -1 unknown verb, -2 no module loaded
 int32_t ext_imx_command(const char* line, char* out, uint32_t cap);

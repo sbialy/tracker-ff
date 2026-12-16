@@ -8,10 +8,10 @@ checks what they publish.
 | Repository | Visibility | Lock set | Modules |
 |---|---|---|---|
 | tracker-ff (this one) | public | | host, SDK, built-in engines, `.ptfx` |
-| [tracker-engines-os](https://github.com/sbialy/tracker-engines-os) | public | `engines-os` | CHIP (Polyend's open Chiptune voice, `.plg` and `.plgi` only) and the OpenTracker 3.x module engines JU6, FM4, B-Type, D-Type, CS-Type, A-Type, T-Type, 8-Type, Hand-Type, Arc-Type (`.plg`, `.plgi`, `.wasm`, `.json`) |
+| [tracker-engines-os](https://github.com/sbialy/tracker-engines-os) | public | `engines-os` | CHIP (Polyend's open Chiptune voice) and OXIDE (the Community Edition tape synth, from 2.1.0), both `.plg` and `.plgi` only, and the OpenTracker 3.x module engines JU6, FM4, B-Type, D-Type, CS-Type, A-Type, T-Type, 8-Type, Hand-Type, Arc-Type (`.plg`, `.plgi`, `.wasm`, `.json`) |
 | tracker-engines | private | `engines` | our own engines PHZ, PLK and ALCO, freeware binaries only |
 | [tracker-effects-os](https://github.com/sbialy/tracker-effects-os) | public | `effects-os` | the OpenTracker fx ports Dirt, Tape, Lo-Fi, BBD, Phaser (`.plg`, `.wasm`, `.json`) and the nine Sample Editor effects of 1.4.0 that left the image (`se_*.ptfx`, laid out in `Effects/` by `package_release.sh`) |
-| tracker-effects | private | `effects` | our own inserts Console, Tube and Glue, freeware binaries only |
+| tracker-effects | private | `effects` | our own inserts Console, Tube, Glue and OTT, freeware binaries only |
 
 ## Files
 
@@ -42,7 +42,7 @@ repository in `build/modules/<set>/` (every repository has its own `NOTICE.md`; 
 
 ## Release build
 
-1. The firmware image: `make original SYNTH_OPEN=1 TRIM=1 PLUG_HOST=1 SYNTH_ENGINES=stock ...` (the release recipe in
+1. The firmware image: `make original SYNTH_OPEN=1 SYNTH_ENGINES="ACD FAT VAP WTFM PERC" ...` (the release recipe in
    `synth-open/README.md`). It never reads a module repository.
 2. The modules: `engines/rebuild_pinned.sh OUT autof` (from source, checked against the lock) or `external.py fetch` (the published files).
 3. The package: `synth-open/tools/package_release.sh <image.ptf> OUT --modules build/modules --effects <ptfx dir> --zip` lays the
@@ -77,6 +77,5 @@ takes the checkout's files. The firmware stays the owner of these files: an SDK 
 - The render compare of each engine plugin against the same engine linked into the firmware (`synth_render_compare.sh`) is gone:
   the linked-in reference no longer exists. The engine builds keep their own render checksums (`SET.json` of tracker-engines-os) and the
   1.2.0 `.plg` files are byte identical to the ones that passed that compare.
-- `FEATURE_PLUG_BENCH` (`plug_dirt_inimage.cpp`) needs a copy of `fx_dirt_plug.cpp` from tracker-effects-os, the build says how.
-- The built-in Dirt (`FF_DIRT=1`, a `SYNTH_OPEN` image without `PLUG_HOST`) keeps its kernel here (`synth-open/ff_dirt*`). tracker-effects-os
+- The Dirt reference kernel (the built-in Dirt entries are gone, every `SYNTH_OPEN` image has the plugin host) stays here (`synth-open/ff_dirt*`). tracker-effects-os
   vendors the same three files in its SDK copy, so `dirt.plg` still renders exactly like the built-in Dirt (checksum 3b1f3dc5).

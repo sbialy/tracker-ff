@@ -37,6 +37,9 @@ class UsbOutputStream : public AudioStream
     };
 
     void connectInputToUsbChannel(int source, SourceChannel channel, int usbChannel);
+    // audio interrupt, before update_all (upstream CE 1.1 7482cc8c): in update_all only while a host records from us. Leaving it
+    // releases the queued input blocks, and transmit() hands an inactive stream nothing, so no source fills a USB channel for nobody.
+    void syncActive();
 
     UsbOutputStream()
       : AudioStream(kInputChannelsCount, inputQueueArray)

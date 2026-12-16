@@ -11,6 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 BIN="${1:-${UI_SHOT_BIN:-$ROOT/build/ui-shot/ui_shot}}"
 [ -x "$BIN" ] || { echo "mtff_sim.sh: no $BIN (ui_shot.sh pattern builds it)" >&2; exit 2; }
+. "${HERE:-$(dirname "$0")}/ui_shot_fresh.sh"; ui_shot_fresh "$BIN"   # a prebuilt or kept binary older than the sources: exit 3, UI_SHOT_STALE_OK=1 overrides
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mtff_sim.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -37,9 +38,14 @@ mtffver() { grep '^mtffver ' "$WORK/poke.out" | tail -1 | cut -d' ' -f2-; }
 # the Project Settings page (File > F7), Strum volume row: strum N moves the list by N steps of 10 (the old File row stepped by 10 and wrapped, the page list does not wrap)
 PAGE='tap File; wait 800; tap F7; wait 800'
 # (one enc per step: a bigger delta in one enc is limited by the list)
-strum() { local n="$1" d=1 e=""; [ "$n" -lt 0 ] && { d=-1; n=$((-n)); }; while [ "$n" -gt 0 ]; do e="$e enc $d;"; n=$((n-1)); done; echo "tap Down 2; tap F8;$e tap F8; wait 800"; }
+# The row index comes from the page source (configMenu_projpage.inc, the rows in construction order up to the Strum volume row), not a fixed Down
+# count: rows added above it (the stock rows, Default pattern length) moved it before. This sim is the SYNTH_OPEN build, so its #ifdef rows count
+strum() { local n="$1" d=1 e=""; [ "$n" -lt 0 ] && { d=-1; n=$((-n)); }; while [ "$n" -gt 0 ]; do e="$e enc $d;"; n=$((n-1)); done; echo "tap Down $STRUM_ROW; tap F8;$e tap F8; wait 800"; }
 depth() { grep '^strumdepth ' "$WORK/poke.out" | tail -1 | awk '{print $2}'; }
 fresh() { rm -rf "$1"; mkdir -p "$1/Plugins/Master" "$1/Plugins/Synth"; }
+STRUM_ROW="$(awk '/"Strum volume"/ && /menuProjectPage/ { print n; found=1; exit } /^(cMenuItem|cMenuGroup) [A-Za-z0-9_]+\(menuProjectPage,/ || /^PROJ_ROW_[A-Z0-9_]+\(menuProjectPage\)/ { n++ }
+    END { if (!found) exit 1 }' "$ROOT/core/interface/configEditor/configMenu_projpage.inc")" || { echo "FAIL: no Strum volume row in configMenu_projpage.inc"; exit 1; }
+echo "Strum volume is row $STRUM_ROW of the page"
 
 echo "### 1: a new project (first power up of an empty card): Strum ramp 100, written with the stamp of the project.mt"
 sd="$WORK/s1"; fresh "$sd"
@@ -225,11 +231,11 @@ check "bare header: no status line" "0" "${n:-0}"
 run "$sd" "wait 500; ${PAGE}; $(strum 1); poke strumdepth; wait 15000"
 check "bare header: after a save the file has this build's header, the key and the unknown line" \
     "$HDR|mt $(crc_of "$sd/Workspace/project.mt") $(size_of "$sd/Workspace/project.mt")|strum.ramp 50|x.keep me" "$(tr '\n' '|' <"$sd/Workspace/project.mtff" 2>/dev/null | sed 's/|$//')"
-# a newer writer, same format (a downgrade)
-printf 'tffproj 1 ff=1.5.0 build=cafe123 cap=40000\nstrum.ramp 40\nfx.future 3 4\nx.newkey hello world\n' >"$sd/Workspace/project.mtff"
+# a newer writer, same format (a downgrade): 9.5.0 stays newer than this tree (1.5.0 was, until SYNTH_OPEN_VER reached 2.0.0)
+printf 'tffproj 1 ff=9.5.0 build=cafe123 cap=40000\nstrum.ramp 40\nfx.future 3 4\nx.newkey hello world\n' >"$sd/Workspace/project.mtff"
 run "$sd" "wait 500; poke strumdepth; poke mtffver"
-check "newer writer: loads, the known key applies, format 1 writer 1.5.0" "40|1 10500" "$(depth)|$(mtffver)"
-check "newer writer: host.txt carries the one status line" "1" "$(grep -c 'project.mtff was written by FF 1.5.0: settings this build does not know are kept' "$sd/Plugins/host.txt" 2>/dev/null)"
+check "newer writer: loads, the known key applies, format 1 writer 9.5.0" "40|1 90500" "$(depth)|$(mtffver)"
+check "newer writer: host.txt carries the one status line" "1" "$(grep -c 'project.mtff was written by FF 9.5.0: settings this build does not know are kept' "$sd/Plugins/host.txt" 2>/dev/null)"
 run "$sd" "wait 500; ${PAGE}; $(strum 1); poke strumdepth; wait 15000"
 check "newer writer: after a save the header is this build's, the unknown lines are kept byte exact" \
     "$HDR|mt $(crc_of "$sd/Workspace/project.mt") $(size_of "$sd/Workspace/project.mt")|strum.ramp 50|fx.future 3 4|x.newkey hello world" "$(tr '\n' '|' <"$sd/Workspace/project.mtff" 2>/dev/null | sed 's/|$//')"
@@ -266,12 +272,12 @@ OPEN10="poke watch reset; poke fmopen $NEST10 Notice_Take; wait 6000; poke popup
 run "$sd" "wait 500; $OPEN10"
 check "a project of this build: no popup" "0" "$(pops)"
 # a newer writer, same format
-printf 'tffproj 1 ff=1.5.0 build=cafe123 cap=40000\nstrum.ramp 40\nfx.future 3 4\n' >"$P10/project.mtff"
+printf 'tffproj 1 ff=9.5.0 build=cafe123 cap=40000\nstrum.ramp 40\nfx.future 3 4\n' >"$P10/project.mtff"
 run "$sd" "wait 500; $OPEN10"
-check "newer writer: one popup, the first line names the writer" "1|Saved by newer FF 1.5.0" "$(pops)|$(popfirst)"
-check "newer writer: the host.txt line stays" "1" "$(grep -c 'project.mtff was written by FF 1.5.0: settings this build does not know are kept' "$sd/Plugins/host.txt" 2>/dev/null)"
+check "newer writer: one popup, the first line names the writer" "1|Saved by newer FF 9.5.0" "$(pops)|$(popfirst)"
+check "newer writer: the host.txt line stays" "1" "$(grep -c 'project.mtff was written by FF 9.5.0: settings this build does not know are kept' "$sd/Plugins/host.txt" 2>/dev/null)"
 run "$sd" "wait 500; poke fmopen $NEST10 Notice_Take; wait 1500; poke popuplines; shot $WORK/pop_a.png; wait 6000; poke popuplines"
-check "newer writer: both lines on screen, gone after the time" "popuplines 'Saved by newer FF 1.5.0' 'Some settings ignored'|popuplines none" \
+check "newer writer: both lines on screen, gone after the time" "popuplines 'Saved by newer FF 9.5.0' 'Some settings ignored'|popuplines none" \
     "$(grep '^popuplines' "$WORK/poke.out" | head -1)|$(grep '^popuplines' "$WORK/poke.out" | tail -1)"
 golden mtff-popup-newer-writer "$WORK/pop_a.png"
 # not on a Workspace reload of the same project (a new ui_shot run loads the Workspace, as the boot does), not on a save

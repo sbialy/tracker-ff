@@ -13,6 +13,22 @@
 #include "parts.h"
 #endif
 
+// The default project in RAM, nothing on the card: the first half of a new project, and what the unit starts with when the card takes
+// neither the Workspace project nor a new one (a full or write protected card: Interface::detectProjectLoadState)
+void cFileManager::resetProjectInRam()
+{
+    strcpy(currentProjectName, cNewProjectName);
+    currentProjectPatch[0] = 0;
+
+    getDefaultProject(&mtProject);
+    mtProject.values.projectNotSavedFlag = 2; // nie zapiany do folderu Projects
+    mtProject.values.actualPattern = 1;
+
+    // saveActualPattern(cWorkspacePatternsPath, mtProject.values.actualPattern);
+    sequencer.clearAllPatternSlots(); // czyszczenie sekwencji przed pierwszym zapisem
+    changesFlags.pattern[mtProject.values.actualPattern] = 1;
+}
+
 bool cFileManager::createNewProjectInWorkspace()
 {
     addCurrentProjectToRecentList();
@@ -29,16 +45,7 @@ bool cFileManager::createNewProjectInWorkspace()
 
     report(" crating new project ");
 
-    strcpy(currentProjectName, cNewProjectName);
-    currentProjectPatch[0] = 0;
-
-    getDefaultProject(&mtProject);
-    mtProject.values.projectNotSavedFlag = 2; // nie zapiany do folderu Projects
-    mtProject.values.actualPattern = 1;
-
-    // saveActualPattern(cWorkspacePatternsPath, mtProject.values.actualPattern);
-    sequencer.clearAllPatternSlots(); // czyszczenie sekwencji przed pierwszym zapisem
-    changesFlags.pattern[mtProject.values.actualPattern] = 1;
+    resetProjectInRam();
     savePatternToWorkspace();
     sequencer.saveToFileDone(); // xxx ?
 

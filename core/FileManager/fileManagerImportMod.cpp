@@ -4,7 +4,9 @@
 #include "mtSequencer.h"
 
 #include "fileManager.h"
+#include "ff_hooks.h"
 #include "fileTransfer.h"
+#include "modImportGuard.h"
 #include "log.h"
 #include <cctype>
 #include <cstring>
@@ -14,6 +16,7 @@ int16_t* modFile_sample_ptr;
 uint32_t byteSampleOffset = 0;
 
 static const uint8_t modSampleNameSize = 22;
+static constexpr uint16_t kModPatternBytes = 1024; // 64 rows x 4 channels x 4 bytes
 
 struct strImportModFile
 {
@@ -27,7 +30,7 @@ struct strImportModFile
     const uint8_t sampleInfoSize = 30;
     const uint8_t songInfoSize = 1 + 1 + 128 + 4;
 
-    const uint16_t patternSize = 1024;
+    const uint16_t patternSize = kModPatternBytes;
 
     uint8_t sampleActualIndex = 0;
     uint8_t waveWriteFlag = 0;
@@ -93,7 +96,11 @@ struct strModSong
     uint8_t playlist[128]{ 0 };
     uint8_t theFourLetters[4]{ 0 };
 
-} modSong;
+};
+
+// SRAM_OC on IMX (CPU only, filled by memcpy): 134 B of initialised .data out of the DTCM, which has little room on the Mini
+// (synth-open/tools/imx_sram_cliff.py prints the DTC free figure)
+FF_OCRAM_DATA strModSong modSong;
 
 void cFileManager::updateImportModFile()
 {
@@ -378,13 +385,7 @@ void cFileManager::importModFile_SongInit()
 
         memcpy(&modSong, &byteBuffer, modFileData.songInfoSize);
 
-        for (uint8_t a = 0; a < 128; a++)
-        {
-            if (modSong.playlist[a] > modFileData.patternsMax)
-            {
-                modFileData.patternsMax = modSong.playlist[a];
-            }
-        }
+        modFileData.patternsMax = modPatternsMax(modSong.playlist, modFileData.patternsMax);
 
         moveToNextOperationStep();
     }
@@ -397,16 +398,22 @@ void cFileManager::importModFile_SongInit()
 void cFileManager::importModFile_Patterns()
 {
 
-    char byteBuffer[modFileData.patternSize];
-    //	uint8_t buffOffset = 0;
+    // not on the stack (1 KB) and zeroed first: a read that fails must not turn what the stack held into notes (review finding 25)
+    FF_SDRAM_NOINIT static char byteBuffer[kModPatternBytes];
+    memset(byteBuffer, 0, sizeof byteBuffer);
 
-    [[maybe_unused]] uint8_t loadStatus = fileTransfer.loadFileToMemory(
+    const uint8_t loadStatus = fileTransfer.loadFileToMemory(
       impFileData.path,
       (uint8_t*)byteBuffer,
       modFileData.patternSize, // memo
       20 + modFileData.instrumentsCount * modFileData.sampleInfoSize + modFileData.songInfoSize +
         modFileData.patternSize * modFileData.patternsActualIndex, // offset
       fileWholeOnce);
+    if (loadStatus >= fileTransferError)
+    {
+        stopOperationWithError(fmImportModError);
+        return;
+    }
     Sequencer::strPattern* patt = sequencer.getActualPattern();
 
     sequencer.clearPattern(patt);
@@ -416,7 +423,7 @@ void cFileManager::importModFile_Patterns()
     // przepisuję playlistę
     for (uint8_t a = 0; a < 128; a++)
     {
-        mtProject.song.playlist[a] = modSong.playlist[a] + 1;
+        mtProject.song.playlist[a] = modProjectPattern(modSong.playlist[a]);
     }
 
     // mod narzuca length 64

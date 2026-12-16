@@ -3,7 +3,7 @@
 
 // Runtime hooks (FEATURE_EXT_HOOKS, MK66). One image for every use: in develop mode (/.develop at the card root) the boot loads an
 // extension module (/Plugins/Ext/module.plg, synth-open/ext_module.cpp) that fills ext_hooks. Every pointer is null otherwise and
-// each hook is one load and one compare. A module is linked against this exact image (the image id in its header must match).
+// each hook is one load and one compare. The console module is linked against this exact image (its image id must match), the extras bundle is bound to the extras ABI (ext_abi.h).
 // Plain C and C++ (platforms/mk66/3rdparty/teensy_core/mk20dx128.c includes it).
 
 #include "ext_abi.h"
@@ -16,8 +16,11 @@ extern volatile uint32_t ext_site[2];
 void ext_boot(void* platform, int develop);   // synth-open/ext_module.cpp
 void ext_update(void);                         // main loop: the crash marker, then the module
 const char* ext_status_short(void);            // Features page: "Loaded", "No module", "Refused", "Crashed", "On"
+void ext_clean_shutdown(void);                 // clean reboot or power off: drops the module crash marker while it is younger than 3 s
 void ext_power_down(void);                     // power off, interrupts off: stock vectors back, hooks cleared
-int ext_modit_check(const char** line1, const char** line2);   // extras.plg: 0 when it is loaded (loads it on the first use), else the popup lines
+int ext_modit_check(const char** line1, const char** line2);   // extras-abi<major>.plg: 0 when it is loaded (loads it on the first use), else the popup lines
+int ext_extras_notice(const char** line1, const char** line2);   // extras-abi<major>.plg: 1 once per power cycle after a load nobody showed a popup for, with its two lines
+int ext_texts_load(void);                      // extras.plg: 1 when ext_hooks.texts is set (loads the file on the first call, then tries once per power cycle)
 void ext_extras_bind(void* platform);          // the card for extras.plg before ext_boot ran (a custom theme applied at start)
 #ifdef __cplusplus
 }
