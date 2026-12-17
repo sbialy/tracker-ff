@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Track EQ - tracker-ff</title>
+<meta name="description" content="Three EQ bands on each sample track, heard the moment you turn them.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1b1e2e">
+<link rel="canonical" href="https://sbialy.github.io/tracker-ff/features/track-eq/">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="tracker-ff">
+<meta property="og:title" content="Track EQ - tracker-ff">
+<meta property="og:description" content="Three EQ bands on each sample track, heard the moment you turn them.">
+<meta property="og:url" content="https://sbialy.github.io/tracker-ff/features/track-eq/">
+<meta property="og:image" content="https://sbialy.github.io/tracker-ff/assets/og/track-eq.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Track EQ menu of Track 1: band 1 boosts 8 dB at 80 Hz, band 2 cuts 10 dB at 8 kHz and band 3 is off, with the Freq cell of band 2 selected.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body class="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <div class="wrap bar-in">
+    <a class="brand" href="../../" aria-label="tracker-ff home"><span class="brand-ff">FF</span><span class="brand-name">tracker-ff</span></a>
+    <nav aria-label="Main"><a href="../../features/" aria-current="page">Features</a><a href="../../editor/"><span class="nav-wide">Synth editor</span><span class="nav-narrow">Editor</span></a><a href="../../videos/">Videos</a><a href="../../changelog/">Changelog</a><a href="../../install/" class="nav-install">Install</a></nav>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap fpage">
+  <p class="crumb"><a href="../../features/">Features</a> / <a href="../../features/#sound">Sound and effects</a></p>
+  <h1>Track EQ</h1>
+  <p class="lede">Three EQ bands on each sample track, heard the moment you turn them.</p>
+  <dl class="facts">
+    <div><dt>Since</dt><dd><a href="../../changelog/#v2.1.0">2.1.0</a></dd></div>
+    <div><dt>Runs on</dt><dd><span class="plat plat-og" title="Original Tracker">Original</span> <span class="plat plat-plus" title="Tracker+">Tracker+</span> <span class="plat plat-mini" title="Tracker Mini">Mini</span></dd></div>
+  </dl>
+  <figure class="lcd "><div class="lcd-frame"><img src="../../assets/screens/track-eq.png" width="800" height="480" alt="The Track EQ menu of Track 1: band 1 boosts 8 dB at 80 Hz, band 2 cuts 10 dB at 8 kHz and band 3 is off, with the Freq cell of band 2 selected" fetchpriority="high"></div><figcaption>The Track EQ menu of Track 1: band 1 boosts 8 dB at 80 Hz, band 2 cuts 10 dB at 8 kHz and band 3 is off, with the Freq cell of band 2 selected</figcaption></figure>
+  
+  <div class="prose"><p>Each of the 8 sample tracks gets three EQ bands in front of the track filter. The dry sound and both sends carry the EQ. The synth parts have no Track EQ.</p>
+<p>A band has a type, a gain, a frequency and a Q.</p>
+<ul>
+<li><strong>Type.</strong> Low cut, Low shelf, Bell, Band pass, High shelf, High cut or All pass.</li>
+<li><strong>Gain.</strong> -12 to +12 dB. Only Low shelf, Bell and High shelf use it.</li>
+<li><strong>Frequency.</strong> 20 Hz to 20 kHz.</li>
+<li><strong>Q.</strong> 0.3 to 10.</li>
+</ul>
+<p>At most 2 bands of a track can be on. A third one is refused with a note on screen. A band that is off costs nothing. A linked stereo pair on the original Tracker has one EQ.</p>
+<p><strong>Where it lives.</strong> Press Master until you reach Track Settings or press Shift + Master on the original Tracker and the Tracker+. The Tracker Mini reaches it with Fn4 or Menu &gt; Master &gt; Track Settings. Press the EQ key (F7) once to pick the column and a second time to open the Track EQ menu of that track. F1 to F5 pick Bank, Type, Freq, Gain or Q and the encoder changes the value. Every change is heard at once. F7 goes back to the grid.</p>
+<p><strong>EQ banks.</strong> The project holds 16 EQ banks. A sample track plays its own three bands or one bank. Every track that picks a bank shares it, so one edit moves them all. The <code>7 - EQ bank</code> step FX (0 to 16) switches the EQ of a track from its step on and 0 is the track&#39;s own EQ. A table row can take it too. A bank switch has no ramp, so a big change on a loud sound can click.</p>
+<p>You can move the EQ from a controller too. See <a href="../../features/midi-learn/">MIDI learn</a>.</p>
+<p>A project with Track EQ played on 2.0 plays the tracks flat.</p>
+</div>
+  
+  <p class="getit"><a class="btn" href="../../install/">Install tracker-ff</a> <a href="../../changelog/#v2.1.0">What else came in 2.1.0</a></p>
+  <section class="related"><h2>More in Sound and effects</h2><ul><li><a href="../../features/master-inserts/">Master inserts</a></li><li><a href="../../features/sends-and-ducking/">Send ducking and effect mute</a></li><li><a href="../../features/sample-play-modes/">Sample play modes</a></li><li><a href="../../features/oscillator-scans/">Oscillator scans</a></li><li><a href="../../features/sample-editor-effects/">Sample Editor effects</a></li><li><a href="../../features/free-modulators/">Free modulators</a></li></ul></section>
+</div>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/NOTICE.md">NOTICE.md</a>.</p>
+    <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
+    <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
+  </div>
+</footer>
+<script src="../../assets/site.js" defer></script>
+</body>
+</html>

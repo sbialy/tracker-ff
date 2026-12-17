@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Render to instrument - tracker-ff</title>
+<meta name="description" content="Render a selection and find it waiting in the next free instrument.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1b1e2e">
+<link rel="canonical" href="https://sbialy.github.io/tracker-ff/features/render-to-instrument/">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="tracker-ff">
+<meta property="og:title" content="Render to instrument - tracker-ff">
+<meta property="og:description" content="Render a selection and find it waiting in the next free instrument.">
+<meta property="og:url" content="https://sbialy.github.io/tracker-ff/features/render-to-instrument/">
+<meta property="og:image" content="https://sbialy.github.io/tracker-ff/assets/og/render-to-instrument.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Render Selection screen with the name Selection0001 on the keyboard and the buttons Render WAV only and Render &amp; Load at the right.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body class="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <div class="wrap bar-in">
+    <a class="brand" href="../../" aria-label="tracker-ff home"><span class="brand-ff">FF</span><span class="brand-name">tracker-ff</span></a>
+    <nav aria-label="Main"><a href="../../features/" aria-current="page">Features</a><a href="../../editor/"><span class="nav-wide">Synth editor</span><span class="nav-narrow">Editor</span></a><a href="../../videos/">Videos</a><a href="../../changelog/">Changelog</a><a href="../../install/" class="nav-install">Install</a></nav>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap fpage">
+  <p class="crumb"><a href="../../features/">Features</a> / <a href="../../features/#recording">Recording and USB</a></p>
+  <h1>Render to instrument</h1>
+  <p class="lede">Render a selection and find it waiting in the next free instrument.</p>
+  <dl class="facts">
+    <div><dt>Since</dt><dd><a href="../../changelog/#v2.1.0">2.1.0</a></dd></div>
+    <div><dt>Runs on</dt><dd><span class="plat plat-og" title="Original Tracker">Original</span> <span class="plat plat-plus" title="Tracker+">Tracker+</span> <span class="plat plat-mini" title="Tracker Mini">Mini</span></dd></div>
+  </dl>
+  <figure class="lcd "><div class="lcd-frame"><img src="../../assets/screens/render-selection.png" width="800" height="480" alt="The Render Selection screen with the name Selection0001 on the keyboard and the buttons Render WAV only and Render &amp; Load at the right" fetchpriority="high"></div><figcaption>The Render Selection screen with the name Selection0001 on the keyboard and the buttons Render WAV only and Render &amp; Load at the right</figcaption></figure>
+  
+  <div class="prose"><p>On the Render Selection screen the right Render button writes the WAV and loads it into the next free instrument. The left button writes the WAV only. If all 48 instruments are taken the screen says so before the render starts.</p>
+<p>Config &gt; Features &gt; Render to instr brings back the old buttons.</p>
+<p><strong>Render Options.</strong> File &gt; Export has a Render Options button (F7).</p>
+<ul>
+<li><strong>Repeat.</strong> x1 to x8. A Song export plays the song that many times in one file and the tail of each pass runs on into the next. A Parts song and the pattern exports render once.</li>
+<li><strong>Bypass.</strong> Switch the Delay and the Reverb out of the render. Their return into the master and their stems are silent. The bypass covers the ModFX too.</li>
+</ul>
+<p>The options stay until the unit is switched off. Exports with the defaults render as before.</p>
+<p>Cancelling a render removes only the files that render made.</p>
+</div>
+  
+  <p class="getit"><a class="btn" href="../../install/">Install tracker-ff</a> <a href="../../changelog/#v2.1.0">What else came in 2.1.0</a></p>
+  <section class="related"><h2>More in Recording and USB</h2><ul><li><a href="../../features/capture/">Capture</a></li><li><a href="../../features/stereo/">Stereo pairs and stereo recording</a></li><li><a href="../../features/usb-audio/">USB audio</a></li><li><a href="../../features/usb-drive/">USB drive</a></li></ul></section>
+</div>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/NOTICE.md">NOTICE.md</a>.</p>
+    <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
+    <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
+  </div>
+</footer>
+<script src="../../assets/site.js" defer></script>
+</body>
+</html>

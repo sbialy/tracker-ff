@@ -336,3 +336,7 @@ li > .dlrow { margin: .6rem 0 .8rem; }
   .bar nav a.nav-install { position: absolute; top: .5rem; right: 1.25rem; margin: 0; padding: .2rem .6rem; }
 }
 @media (max-width: 21.5rem) { .hero h1 { font-size: var(--t3); } }
+.newin-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .8rem 1.5rem; }
+.newin-list li { display: flex; flex-direction: column; gap: .15rem; }
+.newin-list a { font-weight: 600; font-size: var(--t05); }
+.newin-list span { color: var(--dim); }

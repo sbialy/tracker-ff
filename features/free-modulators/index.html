@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free modulators - tracker-ff</title>
+<meta name="description" content="Four more modulators on every sample instrument, each aimed at the part of the sound you pick.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1b1e2e">
+<link rel="canonical" href="https://sbialy.github.io/tracker-ff/features/free-modulators/">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="tracker-ff">
+<meta property="og:title" content="Free modulators - tracker-ff">
+<meta property="og:description" content="Four more modulators on every sample instrument, each aimed at the part of the sound you pick.">
+<meta property="og:url" content="https://sbialy.github.io/tracker-ff/features/free-modulators/">
+<meta property="og:image" content="https://sbialy.github.io/tracker-ff/assets/og/free-modulators.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Instrument Modulators page: Mod 1 is a Sine LFO on Cutoff at 0.80 Hz and Mod 2 is a Trig envelope that moves Volume by minus 100 percent with a 100 ms decay, fired by track 2.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body class="">
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <div class="wrap bar-in">
+    <a class="brand" href="../../" aria-label="tracker-ff home"><span class="brand-ff">FF</span><span class="brand-name">tracker-ff</span></a>
+    <nav aria-label="Main"><a href="../../features/" aria-current="page">Features</a><a href="../../editor/"><span class="nav-wide">Synth editor</span><span class="nav-narrow">Editor</span></a><a href="../../videos/">Videos</a><a href="../../changelog/">Changelog</a><a href="../../install/" class="nav-install">Install</a></nav>
+  </div>
+</header>
+<main id="main">
+
+<div class="wrap fpage">
+  <p class="crumb"><a href="../../features/">Features</a> / <a href="../../features/#sound">Sound and effects</a></p>
+  <h1>Free modulators</h1>
+  <p class="lede">Four more modulators on every sample instrument, each aimed at the part of the sound you pick.</p>
+  <dl class="facts">
+    <div><dt>Since</dt><dd><a href="../../changelog/#v2.1.0">2.1.0</a></dd></div>
+    <div><dt>Runs on</dt><dd><span class="plat plat-og" title="Original Tracker">Original</span> <span class="plat plat-plus" title="Tracker+">Tracker+</span> <span class="plat plat-mini" title="Tracker Mini">Mini</span></dd></div>
+  </dl>
+  <figure class="lcd "><div class="lcd-frame"><img src="../../assets/screens/modulators.png" width="800" height="480" alt="The Instrument Modulators page: Mod 1 is a Sine LFO on Cutoff at 0.80 Hz and Mod 2 is a Trig envelope that moves Volume by minus 100 percent with a 100 ms decay, fired by track 2" fetchpriority="high"></div><figcaption>The Instrument Modulators page: Mod 1 is a Sine LFO on Cutoff at 0.80 Hz and Mod 2 is a Trig envelope that moves Volume by minus 100 percent with a 100 ms decay, fired by track 2</figcaption></figure>
+  
+  <div class="prose"><p>Each sample instrument gets 4 more modulator slots on top of its 6 fixed envelopes. A slot is AHD, ADSR, Drum, LFO, Tracking or Trig env.</p>
+<p><strong>Aim it anywhere.</strong> A slot can drive Volume, Pan, Cutoff, Resonance, Finetune, Position, Loop Start, Length (the loop end), Delay send or Reverb send. It can also drive the amount of a later slot. The slots run in order 1 to 4.</p>
+<p><strong>LFO.</strong> Triangle, Sine, Ramp up, Ramp down, Square, Random, Exp up, Exp down and Drunk from 0.05 Hz to about 79 Hz. The trigger is Free, Retrig, Hold or Once. The Volume LFO has the Exp Up, Exp Down and Drunk shapes too. Tri Once, Sqr Once and Rnd Once play one period per note and hold the end value.</p>
+<p><strong>Trig env.</strong> An attack, hold and decay envelope that fires on every note of another track (Track 1 to 8). Point it at Volume with -100 % and the hits of track 2 duck the sound.</p>
+<p><strong>The Modulators page.</strong> Params cycles Parameters, Automation, Modulators and Table. The Tracker Mini lists the page in its page menu. It has five columns: the 4 slots and Tracking, which holds the note and velocity amounts for Cutoff, Pan, Position and Finetune. F1 to F5 or Left and Right pick the column and Up and Down pick the row. The encoder changes the value. Delete sets the default and on Type it turns the slot off.</p>
+<p><strong>Loud sounds.</strong> A Volume modulator changes the level in a straight line. On a sound that is already loud the master saturation flattens the top of the swing, so the way back to full level sounds faster. Lower the sample or the instrument volume or the master level to hear the straight line.</p>
+<p>A project without modulators plays and saves as before.</p>
+</div>
+  
+  <p class="getit"><a class="btn" href="../../install/">Install tracker-ff</a> <a href="../../changelog/#v2.1.0">What else came in 2.1.0</a></p>
+  <section class="related"><h2>More in Sound and effects</h2><ul><li><a href="../../features/master-inserts/">Master inserts</a></li><li><a href="../../features/sends-and-ducking/">Send ducking and effect mute</a></li><li><a href="../../features/sample-play-modes/">Sample play modes</a></li><li><a href="../../features/oscillator-scans/">Oscillator scans</a></li><li><a href="../../features/sample-editor-effects/">Sample Editor effects</a></li><li><a href="../../features/track-eq/">Track EQ</a></li></ul></section>
+</div>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/NOTICE.md">NOTICE.md</a>.</p>
+    <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
+    <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
+  </div>
+</footer>
+<script src="../../assets/site.js" defer></script>
+</body>
+</html>
