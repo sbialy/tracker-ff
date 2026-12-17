@@ -30,17 +30,137 @@
   </div>
 </header>
 <main id="main">
-<div class="wrap cl"><h1>Changelog</h1><p class="lede">Every release, newest first. The short version is on top and the full list opens under it.</p><nav class="toc" aria-label="Releases"><ul><li><a href="#v2.0.0-rc.3" class="is-pre">2.0.0 RC 3</a></li><li><a href="#v1.4.0" class="is-latest">1.4.0</a></li><li><a href="#v1.3.1" class="">1.3.1</a></li><li><a href="#v1.3.0" class="">1.3.0</a></li><li><a href="#v1.2.0" class="">1.2.0</a></li><li><a href="#v1.1.0" class="">1.1.0</a></li><li><a href="#v1.0.0" class="">1.0.0</a></li></ul></nav><section class="rel" id="v2.0.0-rc.3">
-  <div class="rel-rail"><span id="v2.0.0-pre"></span><h2>2.0.0 RC 3</h2><p class="relmeta"><time datetime="2026-12-08">2026-12-08</time> <span class="badge beta">Pre-release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.0.0-rc.3" rel="noopener">Downloads on GitHub</a></p><ul class="rel-zips" aria-label="Direct downloads"><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-rc.3/PolyendTracker_FF_2.0.0.zip" rel="noopener">Original Tracker<span>PolyendTracker_FF_2.0.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-rc.3/TrackerPlus_FF_2.0.0.zip" rel="noopener">Tracker+<span>TrackerPlus_FF_2.0.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-rc.3/TrackerMini_FF_2.0.0.zip" rel="noopener">Tracker Mini<span>TrackerMini_FF_2.0.0.zip</span></a></li></ul></div>
-  <div class="rel-body"><div class="prose short"><p>2.0.0 RC 3 is the third release candidate for the final 2.0.0. It runs on the original Tracker, the Tracker+ and the Tracker Mini.</p>
+<div class="wrap cl"><h1>Changelog</h1><p class="lede">Every release, newest first. The short version is on top and the full list opens under it.</p><nav class="toc" aria-label="Releases"><ul><li><a href="#v2.1.0" class="is-latest">2.1.0</a></li><li><a href="#v1.4.0" class="">1.4.0</a></li><li><a href="#v1.3.1" class="">1.3.1</a></li><li><a href="#v1.3.0" class="">1.3.0</a></li><li><a href="#v1.2.0" class="">1.2.0</a></li><li><a href="#v1.1.0" class="">1.1.0</a></li><li><a href="#v1.0.0" class="">1.0.0</a></li></ul></nav><section class="rel" id="v2.1.0">
+  <div class="rel-rail"><span id="v2.0.0-pre"></span><h2>2.1.0</h2><p class="relmeta"><time datetime="2026-12-16">2026-12-16</time> <span class="badge latest">Latest release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.1.0" rel="noopener">Downloads on GitHub</a></p><ul class="rel-zips" aria-label="Direct downloads"><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/PolyendTracker_FF_2.1.0.zip" rel="noopener">Original Tracker<span>PolyendTracker_FF_2.1.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/TrackerPlus_FF_2.1.0.zip" rel="noopener">Tracker+<span>TrackerPlus_FF_2.1.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/TrackerMini_FF_2.1.0.zip" rel="noopener">Tracker Mini<span>TrackerMini_FF_2.1.0.zip</span></a></li></ul></div>
+  <div class="rel-body"><div class="prose short"><p>2.1.0 is a full release for the original Tracker, the Tracker+ and the Tracker Mini. It is the next step for everyone on 2.0 and for everyone still on 1.4.0.</p>
 <ul>
-<li>Osc Prep turns a pitched sample into a clean Oscillator scan in one Apply.</li>
-<li>Oscillator loops end without a click and the scan restarts on every note.</li>
-<li>Record join spreads the notes you play together over the armed tracks again.</li>
-<li>Loop Part takes a Part queued with F2.</li>
-<li>Parts notices close by themselves.</li>
+<li>Track EQ gives each of the 8 sample tracks three bands, with 16 shared EQ banks that a step FX can switch.</li>
+<li>Eight send step FX move the Delay, the Reverb and the ModFX of a note from any track.</li>
+<li>Every sample instrument gets 4 more free routing modulators and a Modulators page.</li>
+<li>MIDI learn maps a CC of your controller to a mixer volume or an instrument parameter.</li>
+<li>OXIDE is a new tape synth and OTT is a new master insert.</li>
+<li>Tables take three FX in a row and can step by octave, velocity or note.</li>
+<li>Cards shared with CE 1.1 work and the CE 1.1 effects load.</li>
 </ul>
-</div><details class="full" id="v2.0.0-rc.3-full"><summary>All changes in 2.0.0 RC 3</summary><div class="prose"><h3>New since RC 2</h3>
+</div><details class="full" id="v2.1.0-full"><summary>All changes in 2.1.0</summary><div class="prose"><p>Back up your card before you flash and report every problem you find with your model, what you did and what happened. A photo of the screen helps.</p>
+<h3>Coming from 2.0</h3>
+<p>2.1.0 is 2.0 plus everything below. Back up the card, unzip the zip of your model onto the card root, let the computer replace the files that are there and flash the <code>.ptf</code> of the zip.</p>
+<ul>
+<li><strong><code>Plugins/<wbr>Ext/<wbr>extras-abi3.plg</code> (original Tracker).</strong> It replaces the <code>extras.plg</code> of 2.0 for MOD and IT, custom themes, the factory self test and Capture. 2.1.0 does not read <code>extras.plg</code> and 2.0 does not read the new file, so copy the new one and leave the old one where it is. Going back to 2.0 still works. The Tracker+ and the Tracker Mini need no card file for it.</li>
+<li><strong>ALCO 1.2, JU6 1.2.0 and CS-Type 1.1.0</strong> in <code>Plugins/<wbr>Synth/</code>. ALCO 1.2 needs firmware 2.1.0 or newer and 2.0 refuses its file, so put the <code>alco.plg</code> of the 2.0 zip back before you go back to 2.0.</li>
+<li><strong>OXIDE and OTT are new.</strong> OXIDE is <code>Plugins/<wbr>Synth/<wbr>oxide.plg</code> and its Tape File row needs the <code>Waves/</code> and <code>System/</code> folders of the zip. OTT is a master insert in <code>Plugins/<wbr>Master/</code>. The other engine and effect files of the zip are the same as in 2.0.</li>
+<li><strong>Track Settings.</strong> The per track settings (Scale snap, Stereo pairs on the original Tracker and Groove) left Project Settings and sit on the new Track Settings page on the Master key. Your projects keep their values.</li>
+<li><strong>Delay and Reverb Mute save CPU on the Tracker+ and the Tracker Mini.</strong> In 2.0 they silenced the effect but it kept running.</li>
+<li><strong>Program in.</strong> Config &gt; MIDI &gt; Program in is Off, Synth slot or Pattern. Synth slot is the old On.</li>
+<li><strong>Sample memory</strong> on the Tracker+ and the Tracker Mini is 60.00 MB now (it was 62.29 MB).</li>
+</ul>
+<p>Steps and the way back to 2.0 are in the upgrade guide on the install page.</p>
+<h3>New since 2.0</h3>
+<h4>Mixing and sound</h4>
+<ul>
+<li><strong>Track EQ.</strong> Three bands on each of the 8 sample tracks with 7 band types, set in the Track EQ menu of the Track Settings page. The synth parts have no Track EQ.</li>
+<li><strong>Track Settings overview.</strong> The Master key cycles Master, Track Mixer, Global Mixer and Track Settings, one grid of all 16 tracks with Vol, Snap, Groove, Swing, Follow, Pair (original Tracker), EQ (the 8 sample tracks only) and Duck. Swing is a groove amount for each track. The settings that used to sit in Project Settings per track moved here.</li>
+<li><strong>EQ banks.</strong> 16 shared EQ settings and a step FX that switches a sample track to one of them. MIDI learn can move the EQ too.</li>
+<li><strong>Drive modes.</strong> Clip, Sin, Fold and Wrap for the Overdrive stage of a sample instrument.</li>
+<li><strong>DJ filter and ModFX on the master.</strong> One Master page holds the filter, its resonance and type (LP:HP, LP:BS or BS:HP) and a ModFX base send, all saved with the project.</li>
+<li><strong>Send effect step FX.</strong> Eight step FX move the Delay time, the Delay feedback, the Reverb size, the Reverb damping, the Reverb freeze, the ModFX volume and the Delay and Reverb send gain of the notes from any track. What a note has already sent into the Delay or the Reverb keeps its level, a later step without a note does not change that tail.</li>
+<li><strong>Oscillator Rev and Oscillator Pingpong.</strong> Two new play modes for Oscillator instruments, with a Keep option that carries the cycle phase from note to note.</li>
+<li><strong>Repitch BPM.</strong> A loop recorded at 120 BPM plays at 120 BPM at any tempo.</li>
+<li><strong>OTT master insert.</strong> A 3-band upward and downward compressor with Amount, Time, Color and Mix, one more insert for the Inserts page. It fits beside every other insert and comes from tracker-effects 1.4.1.</li>
+</ul>
+<h4>Modulation</h4>
+<ul>
+<li><strong>Free routing modulators.</strong> Every sample instrument gets 4 more slots (AHD, ADSR, Drum, LFO or Tracking) with 11 destinations. A slot can modulate the amount of a later one.</li>
+<li><strong>Modulators page.</strong> A third page for the slots and the note and velocity tracking, plus a Trig env that fires on the notes of another track, for example a duck from the drums.</li>
+<li><strong>More Instrument Automation shapes.</strong> Exp Up, Exp Down and Drunk on every destination including Volume, three Once shapes for one pass LFOs and note tracking.</li>
+</ul>
+<h4>Tables</h4>
+<ul>
+<li><strong>Full tables.</strong> Three FX in a row and a Hop entry. Table, Chance FX, Kil and Del in a row let tables chain.</li>
+<li><strong>Table speed modes.</strong> A table can step with every note or pick its row by octave, velocity or note.</li>
+<li><strong>Retrigger, arpeggio and random in a row.</strong> Ret, Arp, Rnd and Rnl in a table row.</li>
+<li><strong>Send effect FX in table rows.</strong> The eight send step FX work in a table row too.</li>
+</ul>
+<h4>Workflow</h4>
+<ul>
+<li><strong>MIDI learn.</strong> Map a CC of your controller to a mixer volume or an instrument parameter in Project Settings.</li>
+<li><strong>Render selection straight to an instrument.</strong> The right Render button writes the WAV and loads it into the next free instrument.</li>
+<li><strong>Render Options.</strong> Repeat a song export up to 8 times and bypass the Delay, the Reverb or the ModFX in the render.</li>
+<li><strong>The Song key switches Patterns and Parts.</strong> A tap of Song on the Song screen flips between the two views, next to Shift + Song and Shift + F8.</li>
+<li><strong>Reset tuning.</strong> The last row of the Tuning group puts the project back to 12 notes.</li>
+<li><strong>The FX type shows in a box.</strong> In the pattern grid the type of every set FX sits in a filled box, so a type and its value no longer read as one number.</li>
+<li><strong>Table page reads like the pattern editor.</strong> Pan, Tune and Micro-tune show the same values, Hop, Ret, Arp, Rnd and Rnl step in hex with Shift for the high digit and the header shows the row time at the current tempo.</li>
+<li><strong>Transpose for reused patterns.</strong> Play a pattern again in another key without copying it. Project Settings has a project Transpose row too.</li>
+<li><strong>Groove tables and Flow step FX.</strong> Groove gets a column on the Track Settings page with presets per track and a Custom groove that is remembered. Flow is a new step FX.</li>
+<li><strong>MIDI Glide.</strong> Glide between notes, also with MPE out.</li>
+<li><strong>Slice with Play Thru Loop.</strong> Play Thru Loop now works for Slice and Beat Slice. The Sample Editor has Delete and Voice Character effects.</li>
+<li><strong>A default length for new patterns.</strong></li>
+<li><strong>The title bar shows the value of any FX.</strong> The value of the FX under the cursor is on screen.</li>
+<li><strong>Centre zero bars.</strong> The Master EQ and the insert parameters that run below zero fill up from the middle.</li>
+</ul>
+<h4>Made for CE 1.1</h4>
+<ul>
+<li><strong>Cards shared with CE 1.1.</strong> The firmware reads the CE 1.1 card layout (the <code>/System</code> folder or <code>/.system</code>) and the folders of the card root that 1.4.0 used. A card without <code>/System</code> works as before.</li>
+<li><strong>CE 1.1 effects.</strong> The <code>.ptfx</code> effects of CE 1.1 (Convolution Reverb, Speech Generator, Sample Cross-Mod) load from the effects folder. On the Tracker+ and the Tracker Mini a Load Effect row opens a file picker, effect parameters can pick a WAV or type a text and each loaded effect gets a presets page. The original Tracker lists and runs them without the picker.</li>
+<li><strong>Program Change picks a Pattern.</strong> Config &gt; MIDI &gt; Program in has a Pattern mode that picks Pattern 1 to 128 with a Program Change. The Synth slot mode works as before.</li>
+<li><strong>A faster screen.</strong> Pages change faster on all three trackers. The audio load stays the same.</li>
+<li><strong>Lower CPU.</strong> The Tracker+ and the Tracker Mini use less processing time when nothing sounds and the USB audio outputs stay off until a computer records. A filter that went silent no longer keeps the original Tracker busy after a note. Delay and Reverb Mute put the effect to sleep on the Tracker+ and the Tracker Mini too.</li>
+<li><strong>Volume lane Off.</strong> The V slot of a step can be set to <code>!OFF</code>, the step then plays at the volume of its instrument.</li>
+</ul>
+<h4>Synths</h4>
+<ul>
+<li><strong>OXIDE, ALCO 1.2 and FF logos.</strong> OXIDE is the tape synth of Tracker CE as a synth plugin. Its Tape File row needs the <code>Waves/</code> and <code>System/</code> folders of the zip on the card and four tape files of our own come in <code>System/<wbr>Synths/<wbr>Samples/<wbr>OXIDE/</code>. ALCO follows a note velocity and its pitch envelope, JU6 and CS-Type follow the velocity too. Our engines carry an FF in their logo. Patches from the Polyend Community Edition and OpenTracker 3 open on the engine of this unit. The wave file knob stops at the last file. ALCO 1.2 needs firmware 2.1.0 or newer.</li>
+</ul>
+<h4>Fixes</h4>
+<ul>
+<li><strong>Safer saves, more of them.</strong> A save keeps an instrument that did not fit in sample memory and stops before it can damage a streamed sample. A pattern left as a backup file loads again and a Part edit no longer overwrites a pattern the card failed to read. Cancelling a render removes only its own files and deleting a very deep folder stops at 8 levels.</li>
+<li><strong>Sequencer fixes.</strong> A TSP step FX that does not play no longer moves the transpose, INS no longer transposes a note twice and a pad table no longer leaves its send FX behind.</li>
+<li><strong>Sample pitch fixes.</strong> Velocity tracking follows the step volume. Repitch BPM plays the right speed with Glide and Finetune. Repitch BPM and Repitch Steps follow a tempo change with their Finetune FX. Oscillator Rev and Oscillator Pingpong keep C5 on a short cycle, Pingpong with Glide on an Oscillator note reaches its pitch and Osc retrig Keep on a Pingpong note going back keeps its phase.</li>
+<li><strong>Safer sample edits.</strong> A sample edit the card cannot save leaves the instrument file untouched and says <code>Sample not saved</code>.</li>
+<li><strong>Table fixes.</strong> A table <code>Ret</code> with a velocity ramp starts from the level the note plays at, so the first retrigger is no longer louder.</li>
+<li><strong>Quieter notes.</strong> Notes like <code>Stop the playback first</code> go away after 1.5 seconds.</li>
+<li><strong>CE 1.1 fixes.</strong> Bad tempo and pattern values, the note table, granular and wavetable settings are guarded, a stereo import is checked and the first note after an instrument with sends no longer pings on the Tracker+ and the Tracker Mini.</li>
+<li><strong>Tape File fixes.</strong> A Tape File from the CE folder plays that file, the row names the file the patch plays on the Tracker+ and the Tracker Mini and a file copied onto the card later plays.</li>
+<li><strong>Safer saves.</strong> A save that does not finish says so, a power cut during a save keeps your pattern files and a Patch FX slot comes back after a power loss.</li>
+<li><strong>Fewer false stops after a crash.</strong> A crash after a restart restarts again and a restart right after a plugin starts is not counted as a crash. Pulling the USB cable lets go of held notes on the Tracker+ and the Tracker Mini.</li>
+<li><strong>Tables set a send once.</strong> When two FX columns of a table row set the same thing, for example the Delay send, the column written last now wins. Before, a send set to 100 in one column and to 0 in another could stay at 100 for the rest of the table.</li>
+<li><strong>Exact Render Options bypass on the Tracker+ and the Tracker Mini.</strong> A bypassed Reverb or Delay no longer leaks the start of its tail into the render.</li>
+<li><strong>USB drive on the Tracker+ and the Tracker Mini.</strong> The USB drive on them copies in smaller pieces. Nothing else changes and the original Tracker is not affected.</li>
+</ul>
+<h3>Coming from 1.4.0</h3>
+<p>2.1.0 brings everything that 2.0 added and then everything under New since 2.0 above. The card file for MOD and IT, custom themes, the factory self test and Capture is <code>extras-abi3.plg</code> here too (1.4.0 had <code>modit.plg</code>).</p>
+<ul>
+<li><strong>Three trackers, one firmware.</strong> The Tracker+ and the Tracker Mini run tracker-ff now.</li>
+<li><strong>Capture.</strong> Never lose an idea. Play freely and one button writes what you just played into the track.</li>
+<li><strong>Tuning.</strong> Play any scale. Load a Scala file with 1 to 128 notes per period.</li>
+<li><strong>Stereo on the original Tracker.</strong> Linked track pairs play stereo samples as one voice. You can record in stereo too.</li>
+<li><strong>Tables, MPE out and MIDI Program Change in.</strong> Nine more chords for the MIDI Chord FX, Reverse, Oscillator and Repitch for samples. Shift + FX1 and Shift + FX2 select FX3 and FX4.</li>
+<li><strong>Oscillator scans.</strong> Turn a pitched sample into a clean Oscillator scan with Osc Prep in the Sample Editor.</li>
+</ul>
+<h3>Known issues</h3>
+<ul>
+<li>A TSP step FX moves its own track and the tracks after it from that row on. The tracks before it in the same row play that row with the transpose they had.</li>
+<li>Osc retrig Keep can click on a retrigger. Use Restart where a click matters.</li>
+<li>A held note does not follow a tuning change. It keeps its pitch and the next note takes the new tuning.</li>
+<li>Firmware 1.4.0 plays a project saved with a tuning in 12 notes and keeps the tuning lines for 2.x.</li>
+</ul>
+<h4>On the Tracker+ and the Tracker Mini</h4>
+<ul>
+<li>The A/B pair on the Synth play page plays 4 + 4 voices. The original Tracker plays 8 + 8.</li>
+<li>The synth order list holds 64 engines. The original Tracker holds 256.</li>
+<li>Linked stereo pairs of a project from the original Tracker are kept but not played.</li>
+<li>A note on a plugin engine is never held back when the audio load is high.</li>
+<li>The Model list installs an engine at every step. The original Tracker waits one second first.</li>
+<li>CHIP is the built-in engine, so the CHIP plugin with the 8+8 mode does not install.</li>
+<li>A part on a stock engine keeps Release for New note, stays in 12 notes, bends 2 semitones and ignores the Tape FX and MPE per note.</li>
+</ul>
+<p><span id="v2.0.0-builds-full"></span></p>
+<h3 id="v2.0.0-builds">The 2.0.0 builds before 2.1.0</h3>
+
+<p>2.1.0 includes every change of the builds below, newest first. Each list says which build brought a change.</p>
+<p><span id="v2.0.0-rc.3-full"></span></p>
+<h3 id="v2.0.0-rc.3">2.0.0 RC 3</h3>
+
 <ul>
 <li><strong>Osc Prep (all three trackers).</strong> The new last row of the Sample Editor effect list turns a pitched sample into a clean Oscillator scan in one Apply.</li>
 <li><strong>Oscillator loops without a click (all three trackers).</strong> A raw recording now ends its Oscillator loop in a short blend, so the wrap no longer makes a burst of high frequencies.</li>
@@ -48,18 +168,16 @@
 <li><strong>Record join works with several tracks again (all three trackers).</strong> Notes you play together spread over the armed tracks as before 2.0 and only an exact chord joins one step. The new row Config &gt; General &gt; Record join switches it off.</li>
 <li><strong>Loop Part takes a queued Part (all three trackers).</strong> F2 and Shift + F2 queue a Part in Loop Part and the queued Part takes over at the end of the pass and keeps looping.</li>
 <li><strong>Parts notices close by themselves (all three trackers).</strong> Notices such as Copied Part close after 2 seconds.</li>
-<li><strong>Stricter release checks.</strong> The release gate stops when a plugin file is missing and the tests cover Osc Prep, the Oscillator seam and the Parts pages.</li>
 </ul>
 <p><span id="v2.0.0-rc.2-full"></span></p>
-<h3 id="v2.0.0-rc.2">RC 2</h3>
+<h3 id="v2.0.0-rc.2">2.0.0 RC 2</h3>
 
 <ul>
 <li><strong>Oscillator scans (all three trackers).</strong> The Wavetable Position envelope, the LFO and the Position step FX now move the cycle of an Oscillator instrument across the sample. The cycle keeps its pitch and the window fades into the next one without a click. A loop no longer clicks at its seam.</li>
 <li><strong>ALCO 1.1.3 uses less CPU.</strong> Saw x7 and the Ring, AM Rect, Bit Xor, Sign Mix, Chop and Invert algorithms take less processing time. With 3 voices Saw x7 frees about 18 percent of an audio block. The sound is unchanged, so no patch sounds different.</li>
-<li><strong>Known issues are updated.</strong> The list below is the one for the final 2.0.0.</li>
 </ul>
 <p><span id="v2.0.0-rc.1-full"></span></p>
-<h3 id="v2.0.0-rc.1">RC 1</h3>
+<h3 id="v2.0.0-rc.1">2.0.0 RC 1</h3>
 
 <p>Everything RC 1 changed since beta 4.</p>
 <ul>
@@ -149,21 +267,9 @@
 <li><strong>Delete a patch slot.</strong> Delete on the slot place of the Synth screen removes slot 1 to 15 after a confirm, on all three trackers.</li>
 <li><strong>Patch FX and Random FX over the filled slots.</strong> A Patch FX step on an empty slot plays slot 0 and a Random FX next to a Patch FX rolls among the slots that hold a patch.</li>
 </ul>
-<h3>Known issues</h3>
-<p>On the Tracker+ and the Tracker Mini:</p>
-<ul>
-<li><strong>A/B pair on the Synth play page.</strong> It plays 4 + 4 voices. The original Tracker plays 8 + 8.</li>
-<li><strong>Synth order list.</strong> It holds 64 engines. The original Tracker holds 256.</li>
-<li><strong>Mute does not save CPU.</strong> Mute on the Delay and the Reverb silences them but they keep running.</li>
-<li><strong>Linked stereo pairs.</strong> The pairs of a project from the original Tracker are kept but not played.</li>
-<li><strong>No note check for plugin engines.</strong> A note on a plugin engine is never held back when the audio load is high.</li>
-<li><strong>Model list.</strong> It installs an engine at every step. The original Tracker waits one second first.</li>
-<li><strong>CHIP plugin.</strong> CHIP is the built-in engine, so the CHIP plugin with the 8+8 mode does not install.</li>
-<li><strong>Parts on a stock engine.</strong> A part on a stock engine keeps Release for New note, stays in 12 notes, bends 2 semitones and ignores the Tape FX and MPE per note.</li>
-</ul>
 </div></details></div>
 </section><section class="rel" id="v1.4.0">
-  <div class="rel-rail"><h2>1.4.0</h2><p class="relmeta"><time datetime="2026-11-18">2026-11-18</time> <span class="badge latest">Latest release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.4.0" rel="noopener">Downloads on GitHub</a></p><ul class="rel-zips" aria-label="Direct downloads"><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v1.4.0/PolyendTracker_FF_1.4.0.zip" rel="noopener">Original Tracker<span>PolyendTracker_FF_1.4.0.zip</span></a></li></ul></div>
+  <div class="rel-rail"><h2>1.4.0</h2><p class="relmeta"><time datetime="2026-11-18">2026-11-18</time> </p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v1.4.0" rel="noopener">Downloads on GitHub</a></p></div>
   <div class="rel-body"><div class="prose short"><p>1.4.0 brings Parts, two more FX slots on every step and the Synth play page to the original Tracker.</p>
 <ul>
 <li>Parts build a song from source patterns and you hear an edit while a Part plays.</li>
@@ -609,7 +715,7 @@
 </main>
 <footer class="foot">
   <div class="wrap foot-in">
-    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-rc.3/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-rc.3/NOTICE.md">NOTICE.md</a>.</p>
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/NOTICE.md">NOTICE.md</a>.</p>
     <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
     <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
   </div>

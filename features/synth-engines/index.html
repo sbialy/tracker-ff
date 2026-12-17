@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Synth engines - tracker-ff</title>
-<meta name="description" content="Nineteen synth engines for the original Tracker, which ships with none. Five are built in and fourteen load from the card.">
+<meta name="description" content="Twenty synth engines for the original Tracker, which ships with none. Five are built in and fifteen load from the card.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#1b1e2e">
 <link rel="canonical" href="https://sbialy.github.io/tracker-ff/features/synth-engines/">
@@ -12,7 +12,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tracker-ff">
 <meta property="og:title" content="Synth engines - tracker-ff">
-<meta property="og:description" content="Nineteen synth engines for the original Tracker, which ships with none. Five are built in and fourteen load from the card.">
+<meta property="og:description" content="Twenty synth engines for the original Tracker, which ships with none. Five are built in and fifteen load from the card.">
 <meta property="og:url" content="https://sbialy.github.io/tracker-ff/features/synth-engines/">
 <meta property="og:image" content="https://sbialy.github.io/tracker-ff/assets/og.png">
 <meta property="og:image:width" content="1200">
@@ -34,7 +34,7 @@
 <div class="wrap fpage">
   <p class="crumb"><a href="../../features/">Features</a> / <a href="../../features/#synth">Synth</a></p>
   <h1>Synth engines</h1>
-  <p class="lede">Nineteen synth engines for the original Tracker, which ships with none. Five are built in and fourteen load from the card.</p>
+  <p class="lede">Twenty synth engines for the original Tracker, which ships with none. Five are built in and fifteen load from the card.</p>
   <dl class="facts">
     <div><dt>Since</dt><dd><a href="../../changelog/#v1.0.0">1.0.0</a></dd></div>
     <div><dt>Runs on</dt><dd><span class="plat plat-og" title="Original Tracker">Original</span> <span class="plat plat-plus" title="Tracker+">Tracker+</span> <span class="plat plat-mini" title="Tracker Mini">Mini</span></dd></div>
@@ -43,9 +43,9 @@
   
   <div class="prose"><p>Polyend&#39;s synth engines run only on the Tracker+ and the Mini. tracker-ff gives the original Tracker an open synth layer of its own, so it gets synth parts too.</p>
 <p><strong>Built in:</strong> ACD, FAT, VAP, WTFM and PERC.</p>
-<p><strong>From the card:</strong> CHIP, JU6, PHZ, FM4, D-Type, CS-Type, A-Type, T-Type, 8-Type, Hand-Type, B-Type, Arc-Type, PLK and <a href="../../features/engine-alco/">ALCO</a>. Each is a <code>.plg</code> file with a <code>.plgi</code> logo in <code>/Plugins/<wbr>Synth/</code>. The Tracker installs an engine when a part picks it or a project needs it. A part whose engine is not on the card shows <code>Missing</code> and keeps its settings.</p>
+<p><strong>From the card:</strong> CHIP, JU6, PHZ, FM4, D-Type, CS-Type, A-Type, T-Type, 8-Type, Hand-Type, B-Type, Arc-Type, PLK, <a href="../../features/engine-alco/">ALCO</a> and OXIDE. Each is a <code>.plg</code> file with a <code>.plgi</code> logo in <code>/Plugins/<wbr>Synth/</code>. The Tracker installs an engine when a part picks it or a project needs it. A part whose engine is not on the card shows <code>Missing</code> and keeps its settings.</p>
 <p><strong>Voices.</strong> A synth part plays up to 4 voices, or up to 8 on the <a href="../../features/synth-play/">Synth play page</a>. In a song the three parts share a pool of 4 voices. PERC and T-Type are drum engines with one voice. When the audio load gets too high a governor drops voices. A new note that would overload the audio starts at most one block late and is never dropped.</p>
-<p><strong>Your order.</strong> Shift + F1 on the Model column of the Synth screen edits the engine list. Shift + Up and Shift + Down move an engine, Delete hides it and Insert shows it again. The order is saved on the card. See the <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-rc.3/docs/synth_order.md" rel="noopener">synth order guide</a>.</p>
+<p><strong>Your order.</strong> Shift + F1 on the Model column of the Synth screen edits the engine list. Shift + Up and Shift + Down move an engine, Delete hides it and Insert shows it again. The order is saved on the card. See the <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/docs/synth_order.md" rel="noopener">synth order guide</a>.</p>
 <p><strong>Tracker+ and Mini.</strong> They keep Polyend&#39;s stock engines and list the plugin engines from the card after them. They play the stock CHIP and do not read <code>chip.plg</code>.</p>
 <p><strong>Try them first.</strong> The <a href="../../editor/">synth editor</a> plays the engines in your browser and saves the patches for your card.</p>
 </div>
@@ -56,7 +56,7 @@
 </main>
 <footer class="foot">
   <div class="wrap foot-in">
-    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-rc.3/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-rc.3/NOTICE.md">NOTICE.md</a>.</p>
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/NOTICE.md">NOTICE.md</a>.</p>
     <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
     <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
   </div>

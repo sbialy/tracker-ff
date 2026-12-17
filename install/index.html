@@ -35,30 +35,19 @@
 <p class="lede">Unzip the release onto the SD card and flash it from the Tracker. It takes a few minutes.</p>
 <section class="pick" aria-labelledby="pick-h">
   <h2 id="pick-h">Pick your tracker</h2>
-  <ul class="picklist"><li class="pick-og"><h3>Original Tracker</h3><p class="pick-rel"><span class="pick-ver">1.4.0</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">PolyendTracker_FF_1.4.0.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v1.4.0/PolyendTracker_FF_1.4.0.zip" aria-label="Download PolyendTracker_FF_1.4.0.zip for the Original Tracker">Download</a></li><li class="pick-plus"><h3>Tracker+</h3><p class="pick-rel"><span class="pick-ver">2.0.0 RC 3</span> <span class="badge beta">Pre-release</span></p><p class="pick-zip pick-how">Save the CE 1.0.0 recovery image, then pick your zip.</p><a class="btn alt" href="#beta" aria-label="Install steps for 2.0.0 RC 3 on the Tracker+">Install steps</a></li><li class="pick-mini"><h3>Tracker Mini</h3><p class="pick-rel"><span class="pick-ver">2.0.0 RC 3</span> <span class="badge beta">Pre-release</span></p><p class="pick-zip pick-how">Save the CE 1.0.0 recovery image, then pick your zip.</p><a class="btn alt" href="#beta" aria-label="Install steps for 2.0.0 RC 3 on the Tracker Mini">Install steps</a></li></ul>
-  <p class="betaline">The Tracker+ and the Tracker Mini start with 2.0.0. It is out now as 2.0.0 RC 3, a pre-release for testing, and it runs on the original Tracker too.</p>
+  <ul class="picklist"><li class="pick-og"><h3>Original Tracker</h3><p class="pick-rel"><span class="pick-ver">2.1.0</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">PolyendTracker_FF_2.1.0.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/PolyendTracker_FF_2.1.0.zip" aria-label="Download PolyendTracker_FF_2.1.0.zip for the Original Tracker">Download</a></li><li class="pick-plus"><h3>Tracker+</h3><p class="pick-rel"><span class="pick-ver">2.1.0</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">TrackerPlus_FF_2.1.0.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/TrackerPlus_FF_2.1.0.zip" aria-label="Download TrackerPlus_FF_2.1.0.zip for the Tracker+">Download</a></li><li class="pick-mini"><h3>Tracker Mini</h3><p class="pick-rel"><span class="pick-ver">2.1.0</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">TrackerMini_FF_2.1.0.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/TrackerMini_FF_2.1.0.zip" aria-label="Download TrackerMini_FF_2.1.0.zip for the Tracker Mini">Download</a></li></ul>
+  
 </section>
-<h2 class="steps-h">Install 1.4.0 on the original Tracker</h2>
+<h2 class="steps-h">Install 2.1.0</h2>
 <ol class="steps">
 <li><div><strong>Back up the SD card.</strong> Copy it to your computer, at least <code>Projects/</code>, <code>Patches/</code>, <code>Plugins/</code>, <code>Effects/</code> and <code>Workspace/</code>.</div></li>
 <li><div><strong>Unzip the whole zip onto the root of the card.</strong> Let it replace the files that are there. The zip is laid out like the card.</div></li>
-<li><div><strong>Flash it.</strong> On the Tracker open Config &gt; Firmware &gt; Firmware update, select <code>PolyendTracker_FF_1.4.0.ptf</code> and confirm.</div></li>
-<li><div><strong>Wait for the restart.</strong> Config &gt; Info &gt; About then says tracker-ff 1.4.0.</div></li>
+<li><div><strong>Flash it.</strong> On the Tracker open Config &gt; Firmware &gt; Firmware update, select the <code>.ptf</code> in <code>Firmware/</code>, the zip holds the one for your tracker, and confirm.</div></li>
+<li><div><strong>Wait for the restart.</strong> Config &gt; Info &gt; About then says tracker-ff 2.1.0.</div></li>
 </ol>
 <p class="callout">Back up first. A project saved by this firmware cannot be read by older official firmware. Do not rename the <code>.ptf</code> and do not flash it without the other files of the zip.</p>
 <h2 class="more-h">More help</h2>
-<details class="full acc" id="beta"><summary>Try the 2.0.0 RC 3: original Tracker, Tracker+ and Tracker Mini</summary><div class="prose">
-<p>2.0.0 RC 3 is a pre-release for testing. It is the first tracker-ff for the Tracker+ and the Tracker Mini.</p>
-<ol>
-<li><strong>Tracker+ and Mini: save your way back first.</strong> Download the CE 1.0.0 image for your model from the <a href="https://github.com/polyend/tracker-ce/releases" rel="noopener">tracker-ce releases</a> and keep it on your computer. The recovery steps below use it.</li>
-<li>Copy the whole SD card to your computer. Keep at least <code>Projects/</code>, <code>Patches/</code>, <code>Plugins/</code>, <code>Effects/</code> and <code>Workspace/</code>.</li>
-<li>Download the zip for your tracker.<span class="dlrow"><a class="btn alt" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-rc.3/PolyendTracker_FF_2.0.0.zip">Original Tracker<span>PolyendTracker_FF_2.0.0.zip</span></a><a class="btn alt" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-rc.3/TrackerPlus_FF_2.0.0.zip">Tracker+<span>TrackerPlus_FF_2.0.0.zip</span></a><a class="btn alt" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.0.0-rc.3/TrackerMini_FF_2.0.0.zip">Tracker Mini<span>TrackerMini_FF_2.0.0.zip</span></a></span></li>
-<li>Unzip the whole zip onto the root of the SD card and let it replace the files there.</li>
-<li>Open Config &gt; Firmware &gt; Firmware update, select the <code>.ptf</code> from <code>Firmware/</code> and confirm. Do not flash the <code>.ptf</code> alone, the card files of the zip belong to it.</li>
-<li>Wait for the tracker to flash and restart. Config &gt; Firmware then shows 2.0.0 tracker-ff.</li>
-</ol>
-<p>Coming from an earlier beta the steps are the same. Please report what you find, a boot that works included, in the <a href="https://github.com/sbialy/tracker-ff/issues" rel="noopener">issue tracker</a>. <a href="../changelog/#v2.0.0-rc.3">What is new in 2.0.0 RC 3</a></p>
-</div></details><details class="full acc" id="recovery"><summary>If the tracker does not boot: recovery with the reset pinhole</summary><div class="prose">
+<details class="full acc" id="recovery"><summary>If the tracker does not boot: recovery with the reset pinhole</summary><div class="prose">
 <p>The update only writes the firmware. Your projects stay on the card.</p>
 <h3>Original Tracker</h3>
 <ol>
@@ -76,9 +65,26 @@
 <li>Wait for the progress bar to reach 100 %. If the unit does not restart on its own after a minute, power it off and on by hand.</li>
 </ol></div></details><details class="full acc" id="go-back"><summary>Going back to stock, CE or an older tracker-ff</summary><div class="prose">
 <p>Flash the official Polyend firmware, the stock CE <code>.ptf</code> or the <code>.ptf</code> of an older tracker-ff the same way: copy it to <code>/Firmware</code>, open Config &gt; Firmware &gt; Firmware update and select it. Leave the <code>.ptf</code> of your old version in <code>/Firmware</code> as your way back.</p>
-<p>Community Edition based firmware saves patterns in a newer format that older official firmware cannot read, so keep the backup of your <code>Projects/</code> folder.</p></div></details><details class="full acc" id="upg-from-1-4-0-to-2-0-0"><summary>Upgrade from 1.4.0 to the 2.0.0 release candidate: what changes on the card and in a project</summary><div class="prose"><p>This guide is for the original Polyend Tracker (MK66) when you come from tracker-ff 1.4.0. The Tracker+ and the Tracker Mini are covered at the end of &quot;From 1.4.0 to 2.0.0&quot;. The sections after &quot;Before you start&quot; describe the steps for 1.4.0, they are the same for 2.0.0. If you come from 1.3.x, 1.2.0 or 1.1.0, read &quot;From 1.3.0 or 1.3.1&quot; and &quot;From 1.2.0 or 1.1.0&quot; as well. A fresh install needs only the &quot;Flash&quot; section of the README of the repository.</p>
-<p>The steps are always the same: back up, unzip the zip onto the card, flash, check. 2.0.0 has new files that the image needs, so use the zip and do not flash the <code>.ptf</code> alone.</p>
-<p>Projects, patches and the plugin format of 1.4.0 work in 2.0.0 as they are, you need no conversion. One card file changes name and the zip brings the new one:</p>
+<p>Community Edition based firmware saves patterns in a newer format that older official firmware cannot read, so keep the backup of your <code>Projects/</code> folder.</p></div></details><details class="full acc" id="upg-several-releases-on-one-card-and-going-back"><summary>Several releases on one card: card files and the way back to 2.0 or 1.4.0</summary><div class="prose"><p>This guide is for the original Polyend Tracker (MK66) when you come from tracker-ff 2.0 (any 2.0 build) or 1.4.0. &quot;From 2.0 to 2.1.0&quot; comes first and the Tracker+ and the Tracker Mini are covered at the end of it and at the end of &quot;From 1.4.0 to 2.1.0&quot;. The sections after &quot;Before you start&quot; describe the steps for 1.4.0, they are the same for 2.1.0. If you come from 1.3.x, 1.2.0 or 1.1.0, read &quot;From 1.3.0 or 1.3.1&quot; and &quot;From 1.2.0 or 1.1.0&quot; as well. A fresh install needs only the &quot;Flash&quot; section of the README of the repository.</p>
+<p>The steps are always the same: back up, unzip the zip onto the card, flash, check. 2.1.0 has new files that the image needs, so use the zip and do not flash the <code>.ptf</code> alone.</p>
+<p>The card file for MOD and IT import and export, custom themes, the factory self test, Capture and the random names and help texts was tied to one exact firmware image up to 2.0.0. 1.4.0 read it as <code>Plugins/<wbr>Ext/<wbr>modit.plg</code> and 2.0 (every 2.0 build) as <code>Plugins/<wbr>Ext/<wbr>extras.plg</code>. A card held the file of one release only, so after a switch the other release lost those functions. 2.1.0 reads <code>Plugins/<wbr>Ext/<wbr>extras-abi3.plg</code>. The name carries the format version of the file (abi3) and not the release, so every release and every patch release with the same format version reads the same file and a patch release brings no new file. A new format version gets a new name (<code>extras-abi3.plg</code>) so it never replaces the file of an older one. The zip carries the file of its own format version and no <code>extras.plg</code>, so unzipping it never replaces the file of 2.0 or 1.4.0.</p>
+<p>Going up to a newer release:</p>
+<ol>
+<li>Back up the card as in &quot;Before you start&quot;.</li>
+<li>Unzip the zip of the new release onto the card root and let the computer replace the files that are there. Leave the other files in <code>Plugins/<wbr>Ext</code> alone. The <code>extras.plg</code> or <code>modit.plg</code> of your old release stays where it is.</li>
+<li>Flash the new image from Config &gt; Firmware &gt; Firmware update.</li>
+</ol>
+<p>Going back to an older release (2.0, 1.4.0 or a newer one you used before):</p>
+<ol>
+<li>Back up the card.</li>
+<li>Look in <code>Plugins/<wbr>Ext</code>. The file of the old release is there when you used that release on this card (<code>extras.plg</code> for 2.0, <code>modit.plg</code> for 1.4.0, <code>extras-abi3.plg</code> for 2.1.0 and its patch releases, a beta of 2.1.0 used <code>extras-abi2.plg</code>). If it is not, unzip the zip of the old release onto the card root. It brings the file back and leaves the files of the other releases in place.</li>
+<li>Flash the <code>.ptf</code> of the old release from Config &gt; Firmware &gt; Firmware update. Keep it in <code>/Firmware</code> for that.</li>
+</ol>
+<p>To go back to 2.0 use its own zip and its own file names. The zip is <code>PolyendTracker_FF_2.0.0.zip</code> (<code>TrackerPlus_FF_2.0.0.zip</code> and <code>TrackerMini_FF_2.0.0.zip</code> for the other two trackers), the image inside is <code>Firmware/<wbr>PolyendTracker_FF_2.0.0.ptf</code> and you find the 2.0 download on the GitHub release page with the tag <code>tracker-ff-v2.0.0-rc.3</code>, the last 2.0 build. 2.0 reads <code>Plugins/<wbr>Ext/<wbr>extras.plg</code>, which 2.1.0 leaves where it is. One file shares its name between the releases: ALCO 1.2 of 2.1.0 is <code>Plugins/<wbr>Synth/<wbr>alco.plg</code> and 2.0 refuses it at the scan, so put the <code>alco.plg</code> and <code>alco.plgi</code> of the 2.0 zip back before you flash 2.0. A project that uses features new in 2.1.0 opens on 2.0 as far as 2.0 knows them (see &quot;From 2.0 to 2.1.0&quot;).</p>
+<p>Nothing in the newer files has to be deleted. Each firmware loads only the file with its own name and ignores the rest. A card with the files of three releases is fine and costs at most about 80 KB for each (<code>extras-abi3.plg</code> of 2.1.0 is the biggest, it also carries the Liberation Sans font and two themes).</p>
+<p>2.1.0 on the original Tracker needs nothing on the card beyond <code>extras-abi3.plg</code>, apart from the new synth plugin OXIDE. OXIDE is <code>Plugins/<wbr>Synth/<wbr>oxide.plg</code> with <code>oxide.plgi</code>, and its Tape File row lists only the <code>.wav</code> files it finds in <code>/Waves</code> (and in <code>/System/<wbr>Synths/<wbr>Samples</code>). On a card without one the row is not shown at all and OXIDE plays its tape oscillator. So copy the <code>Plugins/<wbr>Synth/</code> folder and the <code>Waves/</code> folder of the zip (143 single cycle waves, CC0, they are in the same zip), and the <code>System/</code> folder too: <code>System/<wbr>Synths/<wbr>Samples/<wbr>OXIDE/</code> holds four tape files (<code>Bell_C4.wav</code>, <code>Pad_C4.wav</code>, <code>Pluck_C3.wav</code> and <code>Thump_C2.wav</code>, the sounds of the OXIDE demo, our own render, CC0). Then Tape File lists the 143 waves and after them the four tape files, <code>None</code> is the tape oscillator and any other value plays that file. The unzip puts every folder where it belongs.</p>
+<p>If the file of the running release is missing, the Tracker plays on without it. MOD and IT import and export, the factory self test and Capture show a popup that names the file to copy. A custom theme falls back to the default theme and new projects are named Untitled. A short notice names the file once after each start, so you do not have to find out by pressing a key. 2.0 and 1.4.0 show their popup only when you press a key that needs the file.</p>
+</div></details><details class="full acc" id="upg-from-2-0-to-2-1-0"><summary>Upgrade from 2.0 to 2.1.0: new card files and what works differently</summary><div class="prose"><p>The steps are the same as for any release: back up the card, unzip the zip of 2.1.0 onto the card root, flash the image. The zip carries these new and changed card files:</p>
 <table class="kv">
 <thead>
 <tr>
@@ -87,31 +93,78 @@
 </tr>
 </thead>
 <tbody><tr>
-<td><code>Plugins/<wbr>Ext/<wbr>extras.plg</code></td>
-<td><strong>New and required for MOD and IT.</strong> It replaces <code>Plugins/<wbr>Ext/<wbr>modit.plg</code> of 1.4.0 and does the same job (MOD import, IT import and MOD/IT export load from it on first use). On the original Tracker it also carries the custom theme loader (<code>/Themes/<wbr>*.json</code>, without the file a custom theme falls back to Original), the factory self test and the take logic of Capture (on by default, without the file button 3 of the pattern editor names <code>extras.plg</code> and nothing is captured). The Tracker+ and the Tracker Mini have these in their image and need no card file. It belongs to the exact image of 2.0.0, so take it from the zip of 2.0.0. <code>modit.plg</code> is no longer read, you can delete it.</td>
+<td><code>Plugins/<wbr>Ext/<wbr>extras-abi3.plg</code></td>
+<td><strong>New and required on the original Tracker.</strong> It replaces <code>Plugins/<wbr>Ext/<wbr>extras.plg</code> of 2.0 and does the same job (MOD and IT import and export, custom themes, the factory self test, Capture and the names and help texts). 2.1.0 does not read <code>extras.plg</code> and 2.0 does not read <code>extras-abi3.plg</code>, so leave the old file where it is and going back to 2.0 still works. The Tracker+ and the Tracker Mini need no card file for it.</td>
 </tr>
 <tr>
-<td><code>PolyendTracker_FF_2.0.0.ptf</code></td>
+<td><code>Firmware/<wbr>PolyendTracker_FF_2.1.0.ptf</code></td>
+<td>The image of the original Tracker. The Tracker+ and the Tracker Mini take the <code>TrackerPlus</code> or <code>TrackerMini</code> image of their zip. Flash it from Config &gt; Firmware &gt; Firmware update as before. Do not flash the <code>.ptf</code> alone.</td>
+</tr>
+<tr>
+<td><code>Plugins/<wbr>Synth/<wbr>alco.plg</code> and <code>alco.plgi</code></td>
+<td><strong>Replace.</strong> ALCO 1.2 adds Env Pitch A and B and velocity to the filter cutoff and the algorithm Amount. <strong>It needs firmware 2.1.0 or newer</strong>, 2.0 refuses the file. Copy it with the rest of <code>Plugins/<wbr>Synth/</code> from the zip. A patch made before sounds as it did.</td>
+</tr>
+<tr>
+<td><code>Plugins/<wbr>Synth/</code> (JU6 and CS-Type)</td>
+<td><strong>Replace.</strong> JU6 1.2.0 and CS-Type 1.1.0 follow the real note velocity. All new values stay at 0 for a patch made before, which sounds as it did.</td>
+</tr>
+<tr>
+<td><code>Plugins/<wbr>Synth/<wbr>oxide.plg</code> and <code>oxide.plgi</code>, <code>Waves/</code> and <code>System/</code></td>
+<td><strong>New.</strong> OXIDE is the tape synth of Tracker CE. Its Tape File row lists only the <code>.wav</code> files it finds in <code>/Waves</code> and in <code>/System/<wbr>Synths/<wbr>Samples</code>, so copy the <code>Waves/</code> folder and the <code>System/</code> folder of the zip as well. See &quot;Several releases on one card and going back&quot; for what the files hold.</td>
+</tr>
+<tr>
+<td><code>Plugins/<wbr>Master/</code> (OTT)</td>
+<td><strong>New.</strong> One more master insert, OTT, for the Inserts page.</td>
+</tr>
+</tbody></table>
+<p>What behaves differently in 2.1.0 for a user of 2.0:</p>
+<ul>
+<li>Per track settings moved. Scale snap, Stereo pairs (original Tracker) and Groove are no longer rows of Project Settings. They are columns of the new Track Settings page, together with Vol, Swing, Follow, EQ and Duck. The Master key cycles Master, Track Mixer, Global Mixer, Track Settings and the Inserts page now. Your projects keep their values, only the rows moved.</li>
+<li>Sample memory on the Tracker+ and the Tracker Mini is 60.00 MB now (it was 62.29 MB) to make room for the new features.</li>
+<li>Delay and Reverb Mute put the effect to sleep on the Tracker+ and the Tracker Mini too, the way they do on the original Tracker. In 2.0 they silenced the effect but it kept running.</li>
+<li>The FX type of a pattern step sits in a filled box and the title bar shows the value of the FX under the cursor.</li>
+<li>Synth patches of the Polyend Community Edition and OpenTracker 3 open on the engine of this unit.</li>
+<li>The Tuning group of Project Settings has a Reset tuning row at the end, it puts the project back to 12 notes.</li>
+<li>SD card layout: 2.1.0 reads the CE 1.1 layout (the <code>/System</code> folder, or <code>/.system</code>) as well as the folders of the card root that 2.0 used, so a card shared with CE 1.1 works. A card without <code>/System</code> keeps working as before. <code>/Plugins</code>, <code>/Waves</code> and <code>/Tunings</code> stay at the top of the card.</li>
+<li>Program in (Config &gt; MIDI) has a Pattern mode that picks Pattern 1 to 128 with a Program Change. The Synth slot mode is the old On and works as before.</li>
+</ul>
+<p>A project that uses the new features of 2.1.0 (Track EQ, EQ banks, table speed modes, more FX in a table row, Repitch BPM, Oscillator Rev and Oscillator Pingpong, the send effect step FX) opens on 2.0 but plays those parts differently or without them, and a project with the two new Oscillator modes plays them as silence on 2.0, so it should not go back. The CHANGELOG item of each feature says what an older firmware does with it.</p>
+</div></details><details class="full acc" id="upg-from-1-4-0-to-2-1-0"><summary>Upgrade from 1.4.0 to 2.1.0: what changes on the card and in a project</summary><div class="prose"><p>Projects, patches and the plugin format of 1.4.0 work in 2.1.0 as they are, you need no conversion. Everything that 2.0 added comes with it, and so do the changes listed under &quot;From 2.0 to 2.1.0&quot;. One card file changes name and the zip brings the new one:</p>
+<table class="kv">
+<thead>
+<tr>
+<th>File</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Plugins/<wbr>Ext/<wbr>extras-abi3.plg</code></td>
+<td><strong>New and required for MOD and IT.</strong> It replaces <code>Plugins/<wbr>Ext/<wbr>modit.plg</code> of 1.4.0 and does the same job (MOD import, IT import and MOD/IT export load from it on first use). On the original Tracker it also carries the custom theme loader (<code>/Themes/<wbr>*.json</code>, without the file a custom theme falls back to Original), the factory self test and the take logic of Capture (on by default, without the file button 3 of the pattern editor names <code>extras-abi3.plg</code> and nothing is captured). The Tracker+ and the Tracker Mini have these in their image and need no card file. It is named after its format version, so every 2.1.x release reads it, take it from the zip of 2.1.0. 1.4.0 read <code>modit.plg</code>. <code>modit.plg</code> is no longer read, you can delete it.</td>
+</tr>
+<tr>
+<td><code>PolyendTracker_FF_2.1.0.ptf</code></td>
 <td>The image. Flash it from Config &gt; Firmware &gt; Firmware update as before.</td>
 </tr>
 </tbody></table>
-<p>Where the text below says <code>modit.plg</code>, read <code>extras.plg</code> for 2.0.0. Without <code>extras.plg</code> (or with the file of another release) the MOD and IT import and export keys show a popup that names <code>extras.plg</code> and nothing else changes.</p>
+<p>Where the text below says <code>modit.plg</code>, read <code>extras-abi3.plg</code> for 2.1.0. Without <code>extras-abi3.plg</code> (or with the file of another release) the MOD and IT import and export keys show a popup that names <code>extras-abi3.plg</code> and nothing else changes. See &quot;Several releases on one card and going back&quot; for a card that holds the files of more than one release.</p>
 <p>What is new in a project:</p>
 <ul>
-<li>The settings of the new features (Tuning, Stereo pairs, Tables, the New note action, part destinations of Synth Automation) are stored in the project files and the patch files only when they differ from the default. A project that sets none of them is written as 1.4.0 wrote it. A project of 1.4.0 opens in 2.0.0 with every new setting at its default.</li>
+<li>The settings of the new features (Tuning, Stereo pairs, Tables, the New note action, part destinations of Synth Automation) are stored in the project files and the patch files only when they differ from the default. A project that sets none of them is written as 1.4.0 wrote it. A project of 1.4.0 opens in 2.1.0 with every new setting at its default.</li>
 <li>A project that uses these settings plays on firmware 1.4.0 without them. The new chord values play as plain notes there.</li>
-<li>Tuning: copy your <code>.scl</code> files to a <code>Tunings</code> folder at the top of the card (the zip brings five examples there), then pick one in Project Settings &gt; Tuning &gt; Scale file. A project stores a copy of the scale in <code>project.mtff</code>, so it still plays when it is opened on a card without the file. A project that does not use a tuning is stored exactly as before. Firmware 1.4.0 does not know the Tuning lines (<code>tune.n</code>, <code>tune.file</code>, <code>tune.cents</code>, <code>tune.names</code> and the others): it ignores them, keeps them when it saves the project and plays the project in 12 notes. In a tuned project Finetune changes meaning (cents, it was a hundredth of a key), so a project made with Finetune values in a tuning other than 12 notes sounds different after the update.</li>
+<li>Tuning: copy your <code>.scl</code> files to a <code>Tunings</code> folder at the top of the card (the zip brings five examples there), then pick one in Project Settings &gt; Tuning &gt; Scale file. The last row of the group, Reset tuning, puts the project back to 12 notes and drops the scale file. A project stores a copy of the scale in <code>project.mtff</code>, so it still plays when it is opened on a card without the file. A project that does not use a tuning is stored exactly as before. Firmware 1.4.0 does not know the Tuning lines (<code>tune.n</code>, <code>tune.file</code>, <code>tune.cents</code>, <code>tune.names</code> and the others): it ignores them, keeps them when it saves the project and plays the project in 12 notes. In a tuned project Finetune changes meaning (cents, it was a hundredth of a key), so a project made with Finetune values in a tuning other than 12 notes sounds different after the update.</li>
 <li>The MIDI Chord FX table has 77 chords. A synth plugin engine built for an older firmware keeps its own chord list.</li>
 <li>MPE out: the <code>MPE out</code> row of Project Settings is stored as <code>mpe.out</code> in <code>project.mtff</code> only when it is on. Older builds keep the line and play the project with the plain MIDI out.</li>
 <li>One Project Settings page: the nine project rows of the old Config group <code>Project Settings</code> (<code>Pattern divider</code>, <code>Anti-aliasing</code>, <code>Limiter mode</code>, <code>Sends mode</code>, <code>Extra headroom</code>, <code>Snap to zero</code>, <code>Notes scale</code>, <code>Root note</code>, <code>Notes layout</code>) are on the File screen now, F7 Project Settings, next to the rows of the page. The Config group has one row left, <code>Open the page</code>. <code>Performance presets</code> is the last row of Config &gt; General. The rows write the same project fields as before, so a project saved after the same edits is the same file and opens on 1.4.0.</li>
+<li>Per track settings: the rows of Project Settings that set one value per track (Scale snap, Stereo pairs on the original Tracker, Groove and Track EQ) moved to the Track Settings page. The Master key cycles Master, Track Mixer, Global Mixer, Track Settings and the Inserts page. Your projects keep their values, only the rows moved.</li>
+<li>SD card layout: 2.1.0 reads the CE 1.1 layout (the <code>/System</code> folder, or <code>/.system</code>) as well as the folders of the card root that 1.4.0 used, so a card shared with CE 1.1 works. A card without <code>/System</code> keeps working as before. <code>/Plugins</code>, <code>/Waves</code> and <code>/Tunings</code> stay at the top of the card.</li>
 <li>Shift + FX1 and Shift + FX2 select FX3 and FX4 when the 4 FX switch is on. It works from any column and from either bank.</li>
 <li>New note action: the <code>New note</code> setting of a synth part and the <code>Q - NNA</code> step FX are new. A project that never sets them plays as before. Firmware 1.4.0 shows the step FX as no FX and plays the part setting.</li>
 <li>Capture writes the take with the sequencer running or stopped. On a stereo pair the Mixer shows a left and a right strip under one label.</li>
 </ul>
-<p>The Tracker+ and the Tracker Mini run the same source from 2.0.0. They take the project features of the original Tracker that do not need its hardware. What the release adds on the original Tracker (stereo track pairs, USB audio 8+3 and its own USB drive mode) is not part of them. They have stereo recording and editing, USB audio and the USB drive from Polyend&#39;s firmware. The contents of <code>extras.plg</code> are linked into their image, so they need no card file for it. Synth Automation there now takes every engine parameter and the macros M1 to M6 as well as the part destinations, and the slots are stored in the patch as on the original Tracker. A project saved by an earlier Tracker+ or Mini build with part destinations opens with the same slots. The <code>O - Patch</code> step FX there now switches the macros and the automation of the slot as well as its values, as on the original Tracker (a MIDI Program Change and the Synth play page too). Before, the macros and the automation stayed those of the slot that was open on the Synth screen, so a song that relied on that can sound different. A step in the Model list keeps the patch you edited and brings it back when you return to its engine (<code>Previous patch restored</code>). Before, the step loaded the Init patch of each engine on the way. The CHANGELOG lists the details. Their synth parts keep the stock engines, and the image also reads the plugin synth engines from <code>/Plugins/<wbr>Synth</code> on the card and loads one when a part picks it (the <code>chip.plg</code> file is not used there, the stock CHIP engine plays). A plugin engine there follows the pitch bend (up to 12 semitones) and the tuning of the project, takes the transpose and the volume of a Table row, runs the Tape FX, reads the wave files of <code>/Waves</code> for ALCO, plays the <code>0 - MIDI Chord</code> step of JU6 and ALCO at Para as one paraphonic note, takes the pitch bend and the pressure of each note of an MPE controller and has the <code>New note</code> setting and the <code>Q - NNA</code> step FX. The stock engines of those two keep <code>Release</code>, bend 2 semitones for the whole part and do not take the Table volume or the Tape FX. Flash their image the same way (Config &gt; Firmware &gt; Firmware update). Copy the <code>Tunings/</code> folder of the zip to the card for the example scales. Their image also reads the master insert plugins from <code>Plugins/<wbr>Master</code> and the synth engines from <code>Plugins/<wbr>Synth</code> (not <code>chip.plg</code>), so those folders of the zip work there too. The other card files of the zip, among them <code>extras.plg</code>, are made for the original Tracker.</p>
+<p>The Tracker+ and the Tracker Mini run the same source as the original Tracker. They take the project features of the original Tracker that do not need its hardware. What the release adds on the original Tracker (stereo track pairs, USB audio 8+3 and its own USB drive mode) is not part of them. They have stereo recording and editing, USB audio and the USB drive from Polyend&#39;s firmware. The contents of <code>extras-abi3.plg</code> are linked into their image, so they need no card file for it. Synth Automation there now takes every engine parameter and the macros M1 to M6 as well as the part destinations, and the slots are stored in the patch as on the original Tracker. A project saved by an earlier Tracker+ or Mini build with part destinations opens with the same slots. The <code>O - Patch</code> step FX there now switches the macros and the automation of the slot as well as its values, as on the original Tracker (a MIDI Program Change and the Synth play page too). Before, the macros and the automation stayed those of the slot that was open on the Synth screen, so a song that relied on that can sound different. A step in the Model list keeps the patch you edited and brings it back when you return to its engine (<code>Previous patch restored</code>). Before, the step loaded the Init patch of each engine on the way. The CHANGELOG lists the details. Their synth parts keep the stock engines, and the image also reads the plugin synth engines from <code>/Plugins/<wbr>Synth</code> on the card and loads one when a part picks it (the <code>chip.plg</code> file is not used there, the stock CHIP engine plays). A plugin engine there follows the pitch bend (up to 12 semitones) and the tuning of the project, takes the transpose and the volume of a Table row, runs the Tape FX, reads the wave files of <code>/Waves</code> for ALCO, plays the <code>0 - MIDI Chord</code> step of JU6 and ALCO at Para as one paraphonic note, takes the pitch bend and the pressure of each note of an MPE controller and has the <code>New note</code> setting and the <code>Q - NNA</code> step FX. The stock engines of those two keep <code>Release</code>, bend 2 semitones for the whole part and do not take the Table volume or the Tape FX. Flash their image the same way (Config &gt; Firmware &gt; Firmware update). Copy the <code>Tunings/</code> folder of the zip to the card for the example scales. Their image also reads the master insert plugins from <code>Plugins/<wbr>Master</code> and the synth engines from <code>Plugins/<wbr>Synth</code> (not <code>chip.plg</code>), so those folders of the zip work there too. The other card files of the zip, among them <code>extras-abi3.plg</code>, are made for the original Tracker.</p>
 </div></details><details class="full acc" id="upg-before-you-start"><summary>Before an upgrade: back up and unzip</summary><div class="prose"><ol>
 <li>Put the SD card in your computer and copy the whole card to a folder on the computer. At least <code>Projects/</code>, <code>Patches/</code>, <code>Plugins/</code>, <code>Effects/</code> and <code>Workspace/</code> should be in the copy. A project saved by 1.4.0 opens on 1.3.x (see &quot;Going back to 1.3.x&quot;), but a copy costs nothing.</li>
-<li>Download <code>PolyendTracker_FF_2.0.0.zip</code> from the release page of the tag <code>tracker-ff-v2.0.0</code>. Check it with the <code>SHA256SUMS</code> asset. The zip is the whole release. The firmware image is inside it as <code>Firmware/<wbr>PolyendTracker_FF_2.0.0.ptf</code>.</li>
+<li>Download <code>PolyendTracker_FF_2.1.0.zip</code> from the release page of the tag <code>tracker-ff-v2.1.0</code>. Check it with the <code>SHA256SUMS</code> asset. The zip is the whole release. The firmware image is inside it as <code>Firmware/<wbr>PolyendTracker_FF_2.1.0.ptf</code>.</li>
 <li>Unzip it. The folders in it (<code>Firmware/</code>, <code>Plugins/</code>, <code>Effects/</code>) are laid out like the card, so you can unzip straight onto the card root and let the computer replace the files that are there. The documents are under <code>tracker-ff/</code>. <code>tracker-ff/<wbr>SHA256SUMS</code> lists every file with its path from the card root. From the card root, <code>shasum -a 256 -c tracker-ff/<wbr>SHA256SUMS</code> checks the copy.</li>
 </ol>
 </div></details><details class="full acc" id="upg-from-1-3-0-or-1-3-1"><summary>Upgrade from 1.3.0 or 1.3.1: new files, flashing and what sounds different</summary><div class="prose"><p>Projects, <code>.patch</code> files and the plugin format of 1.3.x work in 1.4.0 as they are. You need no conversion.</p>
@@ -124,7 +177,7 @@
 </tr>
 </thead>
 <tbody><tr>
-<td><code>Firmware/<wbr>PolyendTracker_FF_2.0.0.ptf</code></td>
+<td><code>Firmware/<wbr>PolyendTracker_FF_2.1.0.ptf</code></td>
 <td>New. The unzip puts it in <code>/Firmware/</code>. Leave the <code>.ptf</code> of your old version there as your way back (the firmware update menu lists both).</td>
 </tr>
 <tr>
@@ -140,6 +193,18 @@
 <td>New. ALCO, a synth plugin with two oscillators, a sub, 20 algorithms and a wave mode that reads single cycle waves from <code>/Waves</code>.</td>
 </tr>
 <tr>
+<td><code>Waves/<wbr>*.wav</code></td>
+<td><strong>New and required for the Tape File row of OXIDE.</strong> The 143 single cycle waves of the zip. OXIDE lists the <code>.wav</code> files of <code>/Waves</code> (and of <code>/System/<wbr>Synths/<wbr>Samples</code>) as its Tape File, and a card without any shows no Tape File row. ALCO reads its A File and B File from the same folder. Waves you already have in <code>/Waves</code> stay, nothing is deleted.</td>
+</tr>
+<tr>
+<td><code>System/<wbr>Synths/<wbr>Samples/<wbr>OXIDE/<wbr>*.wav</code></td>
+<td>New. Four tape files for OXIDE (<code>Bell_C4</code>, <code>Pad_C4</code>, <code>Pluck_C3</code>, <code>Thump_C2</code>, 240 KB, our own sound, CC0). The Tape File row lists them after the files of <code>/Waves</code>. The folder is CE&#39;s sample folder, if the card has one from Polyend&#39;s firmware the unzip only adds these files to it.</td>
+</tr>
+<tr>
+<td><code>Plugins/<wbr>Synth/<wbr>oxide.plg</code> and <code>oxide.plgi</code></td>
+<td>New. OXIDE, the tape synth of Tracker CE. Take <code>Waves/</code> and <code>System/</code> with it (rows above).</td>
+</tr>
+<tr>
 <td><code>Plugins/<wbr>Synth/<wbr>chip.plg</code>, <code>cstype.plg</code>, <code>ju6.plg</code></td>
 <td>Replace the old files. CHIP 1.1.1 and CS-Type 1.0.1 sound the same as before and use less CPU, CHIP also holds 16 voices for the A/B page. JU6 1.1.0 has a Para chord mode and a Strum and needs firmware 1.3.0 or newer. The old files keep working in 1.4.0, but the A/B page needs the new CHIP for 8+8 voices.</td>
 </tr>
@@ -151,9 +216,9 @@
 <h3>Flash</h3>
 <ol>
 <li>Unzip the zip onto the card root as in &quot;Before you start&quot;.</li>
-<li>Put the card in the Tracker. Open <strong>Config &gt; Firmware &gt; Firmware update</strong>, pick <code>PolyendTracker_FF_2.0.0.ptf</code> and confirm.</li>
+<li>Put the card in the Tracker. Open <strong>Config &gt; Firmware &gt; Firmware update</strong>, pick <code>PolyendTracker_FF_2.1.0.ptf</code> and confirm.</li>
 <li>Wait until the Tracker restarts by itself. Do not switch it off while it flashes.</li>
-<li>Open <strong>Config &gt; Firmware</strong>. The version reads <code>2.0.0 tracker-ff</code>.</li>
+<li>Open <strong>Config &gt; Firmware</strong>. The version reads <code>2.1.0 tracker-ff</code>.</li>
 </ol>
 <h3>Flashing the image without the zip</h3>
 <p>The update works with the <code>.ptf</code> alone and the Tracker boots and opens your projects. What you are missing is the card files of the table above:</p>
@@ -161,6 +226,7 @@
 <li>The nine Sample Editor effects read <code>Missing: &lt;name&gt;</code> until <code>Effects/<wbr>se_*.ptfx</code> are on the card.</li>
 <li>The MOD and IT import and export keys show a popup until <code>Plugins/<wbr>Ext/<wbr>modit.plg</code> of this release is on the card.</li>
 <li>A part on ALCO shows Missing until <code>alco.plg</code> and <code>alco.plgi</code> are in <code>/Plugins/<wbr>Synth/</code>.</li>
+<li>OXIDE shows no Tape File row until <code>/Waves</code> or <code>/System/<wbr>Synths/<wbr>Samples</code> holds a <code>.wav</code> file, copy the <code>Waves/</code> and <code>System/</code> folders of the zip.</li>
 </ul>
 <p>Copy the files, restart the Tracker and everything comes back. A Missing part keeps its settings and its patch file.</p>
 <h3>What to check afterwards</h3>
@@ -183,7 +249,7 @@
 <li><strong>Strum volume.</strong> A project from an earlier version has no setting and plays with the ramp off until you turn it on. A new project starts at 100.</li>
 <li><strong>Macro depth.</strong> The default is Per patch, which loads and plays every patch as before.</li>
 <li><strong>4 FX Slots.</strong> Off for every project of an earlier version. A project with the switch off writes the files it wrote before. Turning it on gives every pattern step two more FX slots. <strong>A project that uses FX3 and FX4 is silent in those two slots on 1.3.x and on stock CE.</strong> See &quot;Going back to 1.3.x&quot;.</li>
-<li><strong>Parts.</strong> Shift + F8 on the Song screen switches between the Patterns and the Parts view. A project with no Parts plays its song as before. The pattern files are not touched.</li>
+<li><strong>Parts.</strong> Shift + F8 or a tap of the Song key on the Song screen switches between the Patterns and the Parts view. A project with no Parts plays its song as before. The pattern files are not touched.</li>
 <li><strong>Snap FX.</strong> A step FX (<code>N</code>) that sets the scale snap of its track from that step on. The values are Off, Nearest, Down, Up and Track. Track goes back to the Project Settings value.</li>
 <li><strong>Step FX that are new.</strong> Chance FX (<code>K</code>), Tape (<code>W</code> for a Stop, <code>Z</code> for a Start), Morph (<code>o</code>) and Snap (<code>N</code>). The old firmware shows them as unknown FX or plays the note without them.</li>
 </ul>
@@ -204,7 +270,7 @@
 </div></details><details class="full acc" id="upg-if-it-does-not-work"><summary>Troubleshooting: something is missing or wrong after the update</summary><div class="prose"><ul>
 <li><strong>A part shows Missing.</strong> The plugin file is not in <code>/Plugins/<wbr>Synth/</code>. Copy it, together with its <code>.plgi</code>. File names are up to 23 characters. The plugin library is read at boot only, so a plugin you copy to the card while the Tracker is on shows as Missing until the next restart. A Missing part keeps its settings, its patch file and its stored engine number, so nothing is lost. To use another engine on such a part, pick it in the Model list. The part changes to that engine after the list has rested for 1 s and its old patch is kept as <code>&lt;P&gt;-b.patch</code>.</li>
 <li><strong>The nine Sample Editor effects read Missing.</strong> <code>Effects/<wbr>se_*.ptfx</code> are not on the card.</li>
-<li><strong>MOD and IT import or export shows a popup.</strong> <code>Plugins/<wbr>Ext/<wbr>modit.plg</code> is not on the card or it belongs to another release. Copy the one from the zip of this release.</li>
+<li><strong>MOD and IT import or export shows a popup.</strong> The extras file of this release is not on the card. Copy the <code>extras-abi3.plg</code> named in the popup from the zip of this release into <code>Plugins/<wbr>Ext</code>. The same file carries Config &gt; Font 2 (Liberation Sans) and the Whiteout and Anniversary themes. Without it those choices fall back to Roboto Mono and the default theme. See &quot;Several releases on one card and going back&quot;.</li>
 <li><strong>The Tracker does not list the new file in Firmware update.</strong> The bootloader lists only names that start with <code>PolyendTrac</code> and are at most 31 characters long. Do not rename the file.</li>
 <li><strong>The Tracker does not start.</strong> Put a known good <code>.ptf</code> in <code>/Firmware</code> with no other <code>.ptf</code> there, insert the card, power on and press the recessed reset pinhole on the bottom with a paperclip. The bootloader flashes the file. The README of the repository has the emergency recovery steps too.</li>
 <li><strong>A plugin crashed the Tracker.</strong> The next start loads no plugin by itself and the Inserts page names the one that crashed. Holding Shift in the first 4 seconds after power on starts without plugins.</li>
@@ -233,7 +299,7 @@
 <ul>
 <li><strong>CHIP is a plugin.</strong> <code>Plugins/<wbr>Synth/<wbr>chip.plg</code> and <code>chip.plgi</code> are required. Without them every part on CHIP shows <code>Missing: CHIP</code> and plays nothing. Copy the whole <code>Plugins/<wbr>Synth/</code> folder of the zip.</li>
 <li><strong>Engines are plugins.</strong> 1.1.0 had all its engines built in. 1.4.0 has five built in (ACD, FAT, VAP, WTFM and PERC). The other fourteen are plugins in <code>/Plugins/<wbr>Synth/</code>, each a <code>.plg</code> with a <code>.plgi</code> logo: CHIP, JU6, PHZ, FM4, D-Type, CS-Type, A-Type, T-Type, 8-Type, Hand-Type, B-Type, Arc-Type, PLK and ALCO. Hand-Type and PLK are new since 1.1.0. Engine numbers, project files and <code>.patch</code> files are the same as in 1.1.0, so your projects and patches find their engines as soon as the plugin is on the card.</li>
-<li><strong>Dirt moved to the master inserts.</strong> The five built in Dirt entries of the Saturation list are gone. Dirt is <code>dirt.plg</code> in <code>/Plugins/<wbr>Master/</code> now. A project saved with one of the old entries opens with Dirt in insert 1 at the same values, as long as <code>dirt.plg</code> is on the card. Copy the whole <code>Plugins/<wbr>Master/</code> folder of the zip. It holds Dirt, Tape, Lo-Fi, Console, Tube, BBD, Phaser and Glue. Two insert slots sit after the Global Mixer on the <strong>Inserts</strong> page. The Master button cycles Master, Track Mixer, Global Mixer and Inserts.</li>
+<li><strong>Dirt moved to the master inserts.</strong> The five built in Dirt entries of the Saturation list are gone. Dirt is <code>dirt.plg</code> in <code>/Plugins/<wbr>Master/</code> now. A project saved with one of the old entries opens with Dirt in insert 1 at the same values, as long as <code>dirt.plg</code> is on the card. Copy the whole <code>Plugins/<wbr>Master/</code> folder of the zip. It holds Dirt, Tape, Lo-Fi, Console, Tube, BBD, Phaser and Glue. Two insert slots sit after the Global Mixer on the <strong>Inserts</strong> page. The Master button cycles Master, Track Mixer, Global Mixer, Track Settings and Inserts (Track Settings is new in 2.1.0 and sits before Inserts, Shift + Master opens it directly).</li>
 <li><strong>Effects.</strong> Copy all <code>Effects/<wbr>*.ptfx</code> over the old ones. Plate Reverb was never in a public release. If a test build left a Plate Reverb <code>.ptfx</code> in your <code>/Effects/</code>, delete it.</li>
 <li><strong>Patch FX.</strong> <code>O - Patch</code> also applies the macros and the automation of the slot it switches to. In 1.2.0 it kept those of the slot that was open on the Synth screen. A song that relied on that can sound different.</li>
 <li><strong>Macro depth.</strong> New patches scale a macro amount to the room between the parameter and its end (Scale). A patch from 1.2.0 has no mode stored and keeps the old rule (Add), so it sounds as before.</li>
@@ -249,7 +315,7 @@
 </main>
 <footer class="foot">
   <div class="wrap foot-in">
-    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-rc.3/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.0.0-rc.3/NOTICE.md">NOTICE.md</a>.</p>
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/NOTICE.md">NOTICE.md</a>.</p>
     <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
     <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
   </div>
