@@ -30,8 +30,37 @@
   </div>
 </header>
 <main id="main">
-<div class="wrap cl"><h1>Changelog</h1><p class="lede">Every release, newest first. The short version is on top and the full list opens under it.</p><nav class="toc" aria-label="Releases"><ul><li><a href="#v2.1.0" class="is-latest">2.1.0</a></li><li><a href="#v1.4.0" class="">1.4.0</a></li><li><a href="#v1.3.1" class="">1.3.1</a></li><li><a href="#v1.3.0" class="">1.3.0</a></li><li><a href="#v1.2.0" class="">1.2.0</a></li><li><a href="#v1.1.0" class="">1.1.0</a></li><li><a href="#v1.0.0" class="">1.0.0</a></li></ul></nav><section class="rel" id="v2.1.0">
-  <div class="rel-rail"><span id="v2.0.0-pre"></span><h2>2.1.0</h2><p class="relmeta"><time datetime="2026-12-16">2026-12-16</time> <span class="badge latest">Latest release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.1.0" rel="noopener">Downloads on GitHub</a></p><ul class="rel-zips" aria-label="Direct downloads"><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/PolyendTracker_FF_2.1.0.zip" rel="noopener">Original Tracker<span>PolyendTracker_FF_2.1.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/TrackerPlus_FF_2.1.0.zip" rel="noopener">Tracker+<span>TrackerPlus_FF_2.1.0.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/TrackerMini_FF_2.1.0.zip" rel="noopener">Tracker Mini<span>TrackerMini_FF_2.1.0.zip</span></a></li></ul></div>
+<div class="wrap cl"><h1>Changelog</h1><p class="lede">Every release, newest first. The short version is on top and the full list opens under it.</p><nav class="toc" aria-label="Releases"><ul><li><a href="#v2.1.1" class="is-latest">2.1.1</a></li><li><a href="#v2.1.0" class="">2.1.0</a></li><li><a href="#v1.4.0" class="">1.4.0</a></li><li><a href="#v1.3.1" class="">1.3.1</a></li><li><a href="#v1.3.0" class="">1.3.0</a></li><li><a href="#v1.2.0" class="">1.2.0</a></li><li><a href="#v1.1.0" class="">1.1.0</a></li><li><a href="#v1.0.0" class="">1.0.0</a></li></ul></nav><section class="rel" id="v2.1.1">
+  <div class="rel-rail"><h2>2.1.1</h2><p class="relmeta"><time datetime="2026-12-20">2026-12-20</time> <span class="badge latest">Latest release</span></p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.1.1" rel="noopener">Downloads on GitHub</a></p><ul class="rel-zips" aria-label="Direct downloads"><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.1/PolyendTracker_FF_2.1.1.zip" rel="noopener">Original Tracker<span>PolyendTracker_FF_2.1.1.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.1/TrackerPlus_FF_2.1.1.zip" rel="noopener">Tracker+<span>TrackerPlus_FF_2.1.1.zip</span></a></li><li><a href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.1/TrackerMini_FF_2.1.1.zip" rel="noopener">Tracker Mini<span>TrackerMini_FF_2.1.1.zip</span></a></li></ul></div>
+  <div class="rel-body"><div class="prose short"><p>2.1.1 is a patch release of 2.1.0 for the original Tracker, the Tracker+ and the Tracker Mini. It adds LFO shapes to Synth Automation and fixes the table FX on synth parts.</p>
+<ul>
+<li>Every Synth Automation LFO has the 11 shapes of the sample instrument LFO.</li>
+<li>A new Trig column sets each LFO to Free or Retrig.</li>
+<li>Table FX on a synth part are put back at the next note.</li>
+<li><code>TBL 0</code> no longer leaves a raised value on after Stop.</li>
+</ul>
+</div><details class="full" id="v2.1.1-full"><summary>All changes in 2.1.1</summary><div class="prose"><p>Back up your card before you flash and report every problem you find with your model, what you did and what happened. A photo of the screen helps.</p>
+<h3>New since 2.1.0</h3>
+<ul>
+<li><strong>More LFO shapes on the Synth Automation page.</strong> An LFO slot of a synth patch has the 11 shapes of the sample instrument LFO now: Rev Saw, Saw, Triangle, Square, Random, Exp Up, Exp Down, Drunk, Tri Once, Sqr Once and Rnd Once. The three Once shapes run one cycle and hold the end value. It works on the original Tracker, the Tracker+ and the Tracker Mini.</li>
+<li><strong>Free or Retrig for each LFO slot.</strong> The new Trig column sets <code>Free</code> or <code>Retrig</code>. <code>Free</code> is what 2.1.0 does. The LFO keeps running and starts over at the first note after the part went silent. <code>Retrig</code> starts the LFO again at every note. <code>Free</code> is the default, so your patches sound as before.</li>
+<li><strong>Table FX on a synth part are put back at the next note.</strong> A table row FX that set a send or another value of a synth part (Delay send, Reverb send, CC A and the like) stayed on when a new note started the table again. The second pass began with the raised value. A synth part puts its own value back at the new note now, as a sample instrument does.</li>
+<li><strong><code>TBL 0</code> no longer leaks.</strong> A <code>TBL 0</code> FX on a later note (switch the table off) left the raised value on even after Stop. It does not any more.</li>
+</ul>
+<h3>Coming from 2.1.0</h3>
+<p>The card files of the zip are the same as in 2.1.0 apart from <code>Plugins/<wbr>Ext/<wbr>extras-abi3.plg</code> on the original Tracker, which only differs in the version in its credits text. Unzip the zip of your model onto the card root as always and flash the <code>.ptf</code> from <code>Firmware/</code> with Config &gt; Firmware &gt; Firmware update. Config &gt; Firmware then reads <code>2.1.1 tracker-ff</code>. Your projects and patches open as they are.</p>
+<h3>Coming from 2.0 or 1.4.0</h3>
+<p>Use the whole zip, unzip it onto the card root and do not flash the <code>.ptf</code> alone. This release has everything of 2.1.0. The card files that changed since your release are listed in the 2.1.0 entry below and in the upgrade guide on the install page.</p>
+<h3>Good to know</h3>
+<ul>
+<li>A synth patch that uses one of the new shapes or Retrig is saved in a new version of the automation data. 2.1.0 on the original Tracker keeps the slots in the file and writes them back unchanged but does not play them. 2.1.0 on the Tracker+ and the Mini reads the slots as Off and drops them at the next save of the patch. A patch that uses none of the new shapes and no Retrig is saved as in 2.1.0.</li>
+<li>On the Tracker+ and the Mini a <code>Free</code> slot starts over after any gap between notes, so <code>Free</code> and <code>Retrig</code> differ only when notes overlap, for example two tracks on one part.</li>
+<li>The known issues of 2.1.0 are listed in its entry below and still apply.</li>
+</ul>
+<p>Check your download with <code>SHA256SUMS</code>.</p>
+</div></details></div>
+</section><section class="rel" id="v2.1.0">
+  <div class="rel-rail"><span id="v2.0.0-pre"></span><h2>2.1.0</h2><p class="relmeta"><time datetime="2026-12-16">2026-12-16</time> </p><p class="rel-gh"><a href="https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.1.0" rel="noopener">Downloads on GitHub</a></p></div>
   <div class="rel-body"><div class="prose short"><p>2.1.0 is a full release for the original Tracker, the Tracker+ and the Tracker Mini. It is the next step for everyone on 2.0 and for everyone still on 1.4.0.</p>
 <ul>
 <li>Track EQ gives each of the 8 sample tracks three bands, with 16 shared EQ banks that a step FX can switch.</li>
@@ -715,7 +744,7 @@
 </main>
 <footer class="foot">
   <div class="wrap foot-in">
-    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/NOTICE.md">NOTICE.md</a>.</p>
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.1/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.1/NOTICE.md">NOTICE.md</a>.</p>
     <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
     <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
   </div>

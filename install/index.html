@@ -35,15 +35,15 @@
 <p class="lede">Unzip the release onto the SD card and flash it from the Tracker. It takes a few minutes.</p>
 <section class="pick" aria-labelledby="pick-h">
   <h2 id="pick-h">Pick your tracker</h2>
-  <ul class="picklist"><li class="pick-og"><h3>Original Tracker</h3><p class="pick-rel"><span class="pick-ver">2.1.0</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">PolyendTracker_FF_2.1.0.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/PolyendTracker_FF_2.1.0.zip" aria-label="Download PolyendTracker_FF_2.1.0.zip for the Original Tracker">Download</a></li><li class="pick-plus"><h3>Tracker+</h3><p class="pick-rel"><span class="pick-ver">2.1.0</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">TrackerPlus_FF_2.1.0.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/TrackerPlus_FF_2.1.0.zip" aria-label="Download TrackerPlus_FF_2.1.0.zip for the Tracker+">Download</a></li><li class="pick-mini"><h3>Tracker Mini</h3><p class="pick-rel"><span class="pick-ver">2.1.0</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">TrackerMini_FF_2.1.0.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.0/TrackerMini_FF_2.1.0.zip" aria-label="Download TrackerMini_FF_2.1.0.zip for the Tracker Mini">Download</a></li></ul>
+  <ul class="picklist"><li class="pick-og"><h3>Original Tracker</h3><p class="pick-rel"><span class="pick-ver">2.1.1</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">PolyendTracker_FF_2.1.1.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.1/PolyendTracker_FF_2.1.1.zip" aria-label="Download PolyendTracker_FF_2.1.1.zip for the Original Tracker">Download</a></li><li class="pick-plus"><h3>Tracker+</h3><p class="pick-rel"><span class="pick-ver">2.1.1</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">TrackerPlus_FF_2.1.1.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.1/TrackerPlus_FF_2.1.1.zip" aria-label="Download TrackerPlus_FF_2.1.1.zip for the Tracker+">Download</a></li><li class="pick-mini"><h3>Tracker Mini</h3><p class="pick-rel"><span class="pick-ver">2.1.1</span> <span class="badge latest">Latest release</span></p><p class="pick-zip">TrackerMini_FF_2.1.1.zip</p><a class="btn" href="https://github.com/sbialy/tracker-ff/releases/download/tracker-ff-v2.1.1/TrackerMini_FF_2.1.1.zip" aria-label="Download TrackerMini_FF_2.1.1.zip for the Tracker Mini">Download</a></li></ul>
   
 </section>
-<h2 class="steps-h">Install 2.1.0</h2>
+<h2 class="steps-h">Install 2.1.1</h2>
 <ol class="steps">
 <li><div><strong>Back up the SD card.</strong> Copy it to your computer, at least <code>Projects/</code>, <code>Patches/</code>, <code>Plugins/</code>, <code>Effects/</code> and <code>Workspace/</code>.</div></li>
 <li><div><strong>Unzip the whole zip onto the root of the card.</strong> Let it replace the files that are there. The zip is laid out like the card.</div></li>
 <li><div><strong>Flash it.</strong> On the Tracker open Config &gt; Firmware &gt; Firmware update, select the <code>.ptf</code> in <code>Firmware/</code>, the zip holds the one for your tracker, and confirm.</div></li>
-<li><div><strong>Wait for the restart.</strong> Config &gt; Info &gt; About then says tracker-ff 2.1.0.</div></li>
+<li><div><strong>Wait for the restart.</strong> Config &gt; Info &gt; About then says tracker-ff 2.1.1.</div></li>
 </ol>
 <p class="callout">Back up first. A project saved by this firmware cannot be read by older official firmware. Do not rename the <code>.ptf</code> and do not flash it without the other files of the zip.</p>
 <h2 class="more-h">More help</h2>
@@ -84,6 +84,8 @@
 <p>Nothing in the newer files has to be deleted. Each firmware loads only the file with its own name and ignores the rest. A card with the files of three releases is fine and costs at most about 80 KB for each (<code>extras-abi3.plg</code> of 2.1.0 is the biggest, it also carries the Liberation Sans font and two themes).</p>
 <p>2.1.0 on the original Tracker needs nothing on the card beyond <code>extras-abi3.plg</code>, apart from the new synth plugin OXIDE. OXIDE is <code>Plugins/<wbr>Synth/<wbr>oxide.plg</code> with <code>oxide.plgi</code>, and its Tape File row lists only the <code>.wav</code> files it finds in <code>/Waves</code> (and in <code>/System/<wbr>Synths/<wbr>Samples</code>). On a card without one the row is not shown at all and OXIDE plays its tape oscillator. So copy the <code>Plugins/<wbr>Synth/</code> folder and the <code>Waves/</code> folder of the zip (143 single cycle waves, CC0, they are in the same zip), and the <code>System/</code> folder too: <code>System/<wbr>Synths/<wbr>Samples/<wbr>OXIDE/</code> holds four tape files (<code>Bell_C4.wav</code>, <code>Pad_C4.wav</code>, <code>Pluck_C3.wav</code> and <code>Thump_C2.wav</code>, the sounds of the OXIDE demo, our own render, CC0). Then Tape File lists the 143 waves and after them the four tape files, <code>None</code> is the tape oscillator and any other value plays that file. The unzip puts every folder where it belongs.</p>
 <p>If the file of the running release is missing, the Tracker plays on without it. MOD and IT import and export, the factory self test and Capture show a popup that names the file to copy. A custom theme falls back to the default theme and new projects are named Untitled. A short notice names the file once after each start, so you do not have to find out by pressing a key. 2.0 and 1.4.0 show their popup only when you press a key that needs the file.</p>
+</div></details><details class="full acc" id="upg-from-2-1-0-to-2-1-1"><summary>Upgrade from 2.1.0 to 2.1.1: same card files and what happens to a patch</summary><div class="prose"><p>2.1.1 is a patch release. Its zip has the same card files as the zip of 2.1.0 apart from one: <code>Plugins/<wbr>Ext/<wbr>extras-abi3.plg</code> on the original Tracker only differs in the version in its credits text. Back up the card, unzip the zip of your model onto the card root as always, let the computer replace the files that are there and flash <code>Firmware/<wbr>PolyendTracker_FF_2.1.1.ptf</code> (the Tracker+ and the Tracker Mini take <code>TrackerPlus_FF_2.1.1.ptf</code> or <code>TrackerMini_FF_2.1.1.ptf</code> of their zip) from <strong>Config &gt; Firmware &gt; Firmware update</strong>. <strong>Config &gt; Firmware</strong> then reads <code>2.1.1 tracker-ff</code>.</p>
+<p>Projects and patches of 2.1.0 open as they are. A synth patch that uses one of the new LFO shapes or Retrig of 2.1.1 keeps its slots on 2.1.0 only on the original Tracker, where they are saved again unchanged but not played. On the Tracker+ and the Mini 2.1.0 reads those slots as Off and drops them at the next save of the patch. The sections below are written for 2.1.0 and apply to 2.1.1 as they are.</p>
 </div></details><details class="full acc" id="upg-from-2-0-to-2-1-0"><summary>Upgrade from 2.0 to 2.1.0: new card files and what works differently</summary><div class="prose"><p>The steps are the same as for any release: back up the card, unzip the zip of 2.1.0 onto the card root, flash the image. The zip carries these new and changed card files:</p>
 <table class="kv">
 <thead>
@@ -97,7 +99,7 @@
 <td><strong>New and required on the original Tracker.</strong> It replaces <code>Plugins/<wbr>Ext/<wbr>extras.plg</code> of 2.0 and does the same job (MOD and IT import and export, custom themes, the factory self test, Capture and the names and help texts). 2.1.0 does not read <code>extras.plg</code> and 2.0 does not read <code>extras-abi3.plg</code>, so leave the old file where it is and going back to 2.0 still works. The Tracker+ and the Tracker Mini need no card file for it.</td>
 </tr>
 <tr>
-<td><code>Firmware/<wbr>PolyendTracker_FF_2.1.0.ptf</code></td>
+<td><code>Firmware/<wbr>PolyendTracker_FF_2.1.1.ptf</code></td>
 <td>The image of the original Tracker. The Tracker+ and the Tracker Mini take the <code>TrackerPlus</code> or <code>TrackerMini</code> image of their zip. Flash it from Config &gt; Firmware &gt; Firmware update as before. Do not flash the <code>.ptf</code> alone.</td>
 </tr>
 <tr>
@@ -142,7 +144,7 @@
 <td><strong>New and required for MOD and IT.</strong> It replaces <code>Plugins/<wbr>Ext/<wbr>modit.plg</code> of 1.4.0 and does the same job (MOD import, IT import and MOD/IT export load from it on first use). On the original Tracker it also carries the custom theme loader (<code>/Themes/<wbr>*.json</code>, without the file a custom theme falls back to Original), the factory self test and the take logic of Capture (on by default, without the file button 3 of the pattern editor names <code>extras-abi3.plg</code> and nothing is captured). The Tracker+ and the Tracker Mini have these in their image and need no card file. It is named after its format version, so every 2.1.x release reads it, take it from the zip of 2.1.0. 1.4.0 read <code>modit.plg</code>. <code>modit.plg</code> is no longer read, you can delete it.</td>
 </tr>
 <tr>
-<td><code>PolyendTracker_FF_2.1.0.ptf</code></td>
+<td><code>PolyendTracker_FF_2.1.1.ptf</code></td>
 <td>The image. Flash it from Config &gt; Firmware &gt; Firmware update as before.</td>
 </tr>
 </tbody></table>
@@ -164,7 +166,7 @@
 <p>The Tracker+ and the Tracker Mini run the same source as the original Tracker. They take the project features of the original Tracker that do not need its hardware. What the release adds on the original Tracker (stereo track pairs, USB audio 8+3 and its own USB drive mode) is not part of them. They have stereo recording and editing, USB audio and the USB drive from Polyend&#39;s firmware. The contents of <code>extras-abi3.plg</code> are linked into their image, so they need no card file for it. Synth Automation there now takes every engine parameter and the macros M1 to M6 as well as the part destinations, and the slots are stored in the patch as on the original Tracker. A project saved by an earlier Tracker+ or Mini build with part destinations opens with the same slots. The <code>O - Patch</code> step FX there now switches the macros and the automation of the slot as well as its values, as on the original Tracker (a MIDI Program Change and the Synth play page too). Before, the macros and the automation stayed those of the slot that was open on the Synth screen, so a song that relied on that can sound different. A step in the Model list keeps the patch you edited and brings it back when you return to its engine (<code>Previous patch restored</code>). Before, the step loaded the Init patch of each engine on the way. The CHANGELOG lists the details. Their synth parts keep the stock engines, and the image also reads the plugin synth engines from <code>/Plugins/<wbr>Synth</code> on the card and loads one when a part picks it (the <code>chip.plg</code> file is not used there, the stock CHIP engine plays). A plugin engine there follows the pitch bend (up to 12 semitones) and the tuning of the project, takes the transpose and the volume of a Table row, runs the Tape FX, reads the wave files of <code>/Waves</code> for ALCO, plays the <code>0 - MIDI Chord</code> step of JU6 and ALCO at Para as one paraphonic note, takes the pitch bend and the pressure of each note of an MPE controller and has the <code>New note</code> setting and the <code>Q - NNA</code> step FX. The stock engines of those two keep <code>Release</code>, bend 2 semitones for the whole part and do not take the Table volume or the Tape FX. Flash their image the same way (Config &gt; Firmware &gt; Firmware update). Copy the <code>Tunings/</code> folder of the zip to the card for the example scales. Their image also reads the master insert plugins from <code>Plugins/<wbr>Master</code> and the synth engines from <code>Plugins/<wbr>Synth</code> (not <code>chip.plg</code>), so those folders of the zip work there too. The other card files of the zip, among them <code>extras-abi3.plg</code>, are made for the original Tracker.</p>
 </div></details><details class="full acc" id="upg-before-you-start"><summary>Before an upgrade: back up and unzip</summary><div class="prose"><ol>
 <li>Put the SD card in your computer and copy the whole card to a folder on the computer. At least <code>Projects/</code>, <code>Patches/</code>, <code>Plugins/</code>, <code>Effects/</code> and <code>Workspace/</code> should be in the copy. A project saved by 1.4.0 opens on 1.3.x (see &quot;Going back to 1.3.x&quot;), but a copy costs nothing.</li>
-<li>Download <code>PolyendTracker_FF_2.1.0.zip</code> from the release page of the tag <code>tracker-ff-v2.1.0</code>. Check it with the <code>SHA256SUMS</code> asset. The zip is the whole release. The firmware image is inside it as <code>Firmware/<wbr>PolyendTracker_FF_2.1.0.ptf</code>.</li>
+<li>Download <code>PolyendTracker_FF_2.1.1.zip</code> from the release page of the tag <code>tracker-ff-v2.1.1</code>. Check it with the <code>SHA256SUMS</code> asset. The zip is the whole release. The firmware image is inside it as <code>Firmware/<wbr>PolyendTracker_FF_2.1.1.ptf</code>.</li>
 <li>Unzip it. The folders in it (<code>Firmware/</code>, <code>Plugins/</code>, <code>Effects/</code>) are laid out like the card, so you can unzip straight onto the card root and let the computer replace the files that are there. The documents are under <code>tracker-ff/</code>. <code>tracker-ff/<wbr>SHA256SUMS</code> lists every file with its path from the card root. From the card root, <code>shasum -a 256 -c tracker-ff/<wbr>SHA256SUMS</code> checks the copy.</li>
 </ol>
 </div></details><details class="full acc" id="upg-from-1-3-0-or-1-3-1"><summary>Upgrade from 1.3.0 or 1.3.1: new files, flashing and what sounds different</summary><div class="prose"><p>Projects, <code>.patch</code> files and the plugin format of 1.3.x work in 1.4.0 as they are. You need no conversion.</p>
@@ -177,7 +179,7 @@
 </tr>
 </thead>
 <tbody><tr>
-<td><code>Firmware/<wbr>PolyendTracker_FF_2.1.0.ptf</code></td>
+<td><code>Firmware/<wbr>PolyendTracker_FF_2.1.1.ptf</code></td>
 <td>New. The unzip puts it in <code>/Firmware/</code>. Leave the <code>.ptf</code> of your old version there as your way back (the firmware update menu lists both).</td>
 </tr>
 <tr>
@@ -216,9 +218,9 @@
 <h3>Flash</h3>
 <ol>
 <li>Unzip the zip onto the card root as in &quot;Before you start&quot;.</li>
-<li>Put the card in the Tracker. Open <strong>Config &gt; Firmware &gt; Firmware update</strong>, pick <code>PolyendTracker_FF_2.1.0.ptf</code> and confirm.</li>
+<li>Put the card in the Tracker. Open <strong>Config &gt; Firmware &gt; Firmware update</strong>, pick <code>PolyendTracker_FF_2.1.1.ptf</code> and confirm.</li>
 <li>Wait until the Tracker restarts by itself. Do not switch it off while it flashes.</li>
-<li>Open <strong>Config &gt; Firmware</strong>. The version reads <code>2.1.0 tracker-ff</code>.</li>
+<li>Open <strong>Config &gt; Firmware</strong>. The version reads <code>2.1.1 tracker-ff</code>.</li>
 </ol>
 <h3>Flashing the image without the zip</h3>
 <p>The update works with the <code>.ptf</code> alone and the Tracker boots and opens your projects. What you are missing is the card files of the table above:</p>
@@ -315,7 +317,7 @@
 </main>
 <footer class="foot">
   <div class="wrap foot-in">
-    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.0/NOTICE.md">NOTICE.md</a>.</p>
+    <p>tracker-ff is unofficial community firmware. It is free and non-commercial. Licence: <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.1/LICENSE">MIT with the Wholesale Commercial Clone Restriction</a>. Credits are in <a href="https://github.com/sbialy/tracker-ff/blob/tracker-ff-v2.1.1/NOTICE.md">NOTICE.md</a>.</p>
     <p>Not affiliated with, endorsed by or supported by Polyend. Polyend, Tracker, Tracker+ and Tracker Mini are Polyend names and so are the engine names ACD, FAT, VAP, WTFM and PERC. This site uses no Polyend logos.</p>
     <p><a href="https://github.com/sbialy/tracker-ff">Source on GitHub</a> and <a href="https://github.com/sbialy/tracker-ff/issues">issue tracker</a>.</p>
   </div>
