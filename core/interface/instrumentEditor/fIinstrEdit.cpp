@@ -20,8 +20,17 @@
 
 #include "log.h"
 #include <iterator>
+#include "tableMaps.h"
 
 cInstrumentEditor instrumentEditor;
+
+static_assert(cInstrumentEditor::kMacro1 == tablemaps::kMacroCcFirst && cInstrumentEditor::kMacro6 == tablemaps::kMacroCcLast,
+              "tablemaps.h macro CC numbers");
+
+int cInstrumentEditor::macroCcIdToIdx(int paramCcId)
+{
+    return tablemaps::macroCcIdToIdx(paramCcId);
+}
 static cInstrumentEditor* IE = &instrumentEditor;
 
 static void functPlayAction();
@@ -2423,9 +2432,9 @@ void cInstrumentEditor::handleSynthParamControlChange(int synthPartIdx,
         case SynthInstrumentParamsCC::kMacro4:
         case SynthInstrumentParamsCC::kMacro5:
         case SynthInstrumentParamsCC::kMacro6:
-            mtProject.values.synthPart[synthPartIdx].macroValue[macroCcIdToIdx[paramCcId]] =
+            mtProject.values.synthPart[synthPartIdx].macroValue[macroCcIdToIdx(paramCcId)] =
               newValue;
-            setSynthMacro(synthPartIdx, macroCcIdToIdx[paramCcId], newValue, isShown);
+            setSynthMacro(synthPartIdx, macroCcIdToIdx(paramCcId), newValue, isShown);
             break;
         case SynthInstrumentParamsCC::kSynthReverbSend:
             mtProject.values.synthPart[synthPartIdx].reverbSend = roundf(newValue);
@@ -2494,7 +2503,7 @@ float cInstrumentEditor::getSynthCCParamValueMax(int synthPartIdx,
         case SynthInstrumentParamsCC::kMacro4:
         case SynthInstrumentParamsCC::kMacro5:
         case SynthInstrumentParamsCC::kMacro6:
-            return getMacroMax(synthPartIdx, macroCcIdToIdx[paramCcId]);
+            return getMacroMax(synthPartIdx, macroCcIdToIdx(paramCcId));
         case SynthInstrumentParamsCC::kSynthDelaySend:
         case SynthInstrumentParamsCC::kSynthReverbSend: return 100.0f;
         case SynthInstrumentParamsCC::kSynthGain: return 12.0f;

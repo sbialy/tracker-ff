@@ -2739,11 +2739,11 @@ int main() {
       }
       printf("  automation: largest raw part of the fixtures %zu B, worst block %zu B, kRawMax %zu B\n", rawMax, wblock, open::kRawMax);
       check(wblock + rawMax + 64 <= open::kRawMax, "automation codec: an old reader's raw budget holds the worst block, the names and room for field 16");
-      // version 3 (a later image): kept raw, written back as it was, automation Off
-      std::vector<uint8_t> v2 = plain; const uint8_t blk2[] = { 0x82, 0x04, 0x06, 0x08, 0x03, 0x12, 0x02, 0x08, 0x01 };
+      // version 4 (a later image): kept raw, written back as it was, automation Off
+      std::vector<uint8_t> v2 = plain; const uint8_t blk2[] = { 0x82, 0x04, 0x06, 0x08, 0x04, 0x12, 0x02, 0x08, 0x01 };
       v2.insert(v2.end(), blk2, blk2 + sizeof(blk2));
       auto d3 = std::make_unique<PatchData>();
-      check(open::decodePatch(v2.data(), v2.size(), *d3) && !open::modAnyOn(d3->mod) && encode(*d3) == v2, "automation codec: a version 3 block is kept raw and written back byte identical");
+      check(open::decodePatch(v2.data(), v2.size(), *d3) && !open::modAnyOn(d3->mod) && encode(*d3) == v2, "automation codec: a version 4 block is kept raw and written back byte identical");
       // the raw version 2 block gives way when this image's automation is set
       d3->mod[0] = a[0]; const auto v2own = encode(*d3); int n64 = 0; for (const auto& f : fields(v2own.data(), v2own.size())) n64 += f.f == open::kModField;
       check(n64 == 1, "automation codec: own automation replaces a raw block of another version (one field 64)");
@@ -2772,7 +2772,7 @@ int main() {
         const bool oldKeeps = oldLoad && !open::modAnyOn(pold->mod) && encode(*pold) == pbytes;
         auto vold = std::make_unique<PatchData>(); const bool v1load = open::decodePatch(full.data(), full.size(), *vold);
         const bool v1same = v1load && open::modAnyOn(vold->mod) && encode(*vold) == full;
-        open::gModMaxVersion = 2;
+        open::gModMaxVersion = 3;
         check(oldKeeps, "part codec: a 1.4.0 codec keeps a version 2 block raw and writes it back byte identical");
         check(v1same, "part codec: a 1.4.0 codec still reads and writes the version 1 patch (no change for patches without a part slot)");
         // an Off slot that carries a kPart kind (the editor switched it Off) is not a part slot: version 1 or no field
@@ -2783,6 +2783,50 @@ int main() {
         check(open::modResolve(nullptr, bad) == -1 && bad.type == ModType::kLfo, "part codec: a part index past 3 resolves to nothing");
         ModSlot bad2; bad2.type = ModType::kLfo; bad2.kind = ModKind(3); open::modSanitize(bad2);
         check(bad2.type == ModType::kOff, "part codec: a kind past kPart is Off (as kind 2 was on 1.4.0)");
+
+        // 2.1.1: the LFO shapes from Exp Up on and Retrig write version 3, every other patch keeps its bytes
+        {
+          // the bytes of the 2.1.0 codec for the two patches above (size and FNV-1a 64, taken from the d5c38b927 build of this test)
+          const auto fnv = [](const std::vector<uint8_t>& v) { uint64_t h = 1469598103934665603ull; for (uint8_t x : v) { h ^= x; h *= 1099511628211ull; } char b[40]; snprintf(b, sizeof b, "%zu:%016llx", v.size(), (unsigned long long)h); return std::string(b); };
+          check(fnv(full) == "1919:a6c417cfc1136b94" && fnv(pbytes) == "1920:65e25acd34a208e4",
+                "automation codec: a patch without the 2.1.1 shapes or Retrig encodes the same bytes as 2.1.0 (version 1 and version 2)");
+          auto d31 = std::make_unique<PatchData>(*d);
+          d31->mod[1] = ModSlot{}; d31->mod[1].type = ModType::kLfo; d31->mod[1].kind = ModKind::kPart; d31->mod[1].index = open::kPartPan; d31->mod[1].shape = 7; d31->mod[1].speed = 12; d31->mod[1].amount = 40; d31->mod[1].trig = 1;
+          d31->mod[2] = ModSlot{}; d31->mod[2].type = ModType::kLfo; d31->mod[2].kind = ModKind::kParam; d31->mod[2].index = 9; std::strcpy(d31->mod[2].name, "Cutoff"); d31->mod[2].shape = 10; d31->mod[2].trig = 1;
+          d31->mod[3] = ModSlot{}; d31->mod[3].type = ModType::kLfo; d31->mod[3].kind = ModKind::kParam; d31->mod[3].index = 0; std::strcpy(d31->mod[3].name, "Osc Shape"); d31->mod[3].shape = 5;
+          const auto b31 = encode(*d31); auto back31 = std::make_unique<PatchData>();
+          bool rt31 = !b31.empty() && open::decodePatch(b31.data(), b31.size(), *back31);
+          for (int s2 = 0; s2 < 4; s2++) rt31 = rt31 && sameSlot(back31->mod[s2], d31->mod[s2]) && back31->mod[s2].trig == d31->mod[s2].trig;
+          check(modVersion(b31) == 3 && rt31 && encode(*back31) == b31, "2.1.1 codec: shapes 5..10 and Retrig write version 3, round trip and re-encode byte identical");
+          // one slot that needs it makes the block version 3, the old shapes of the other slots are the same slots as before
+          auto d32 = std::make_unique<PatchData>(*d); d32->mod[0].trig = 1;
+          check(modVersion(encode(*d32)) == 3, "2.1.1 codec: Retrig alone writes version 3");
+          auto d33 = std::make_unique<PatchData>(*d); d33->mod[0].shape = 4; d33->mod[0].trig = 0;
+          check(modVersion(encode(*d33)) == 1, "2.1.1 codec: Random with Free stays version 1");
+          // an envelope never writes shape or Retrig meaning: a stale trig on an Env slot stays version 1 and writes no field 13
+          auto d34 = std::make_unique<PatchData>(*d); d34->mod[1].trig = 1; d34->mod[1].shape = 9;
+          auto d35 = std::make_unique<PatchData>(*d34); d35->mod[1].trig = 0;
+          check(modVersion(encode(*d34)) == 1 && encode(*d34) == encode(*d35), "2.1.1 codec: Retrig on an envelope slot is not written (version 1)");
+          // a 2.1.0 codec (reads up to version 2): the version 3 block stays raw, automation Off here, the resave writes it back byte identical
+          open::gModMaxVersion = 2;
+          auto p210 = std::make_unique<PatchData>();
+          const bool kept210 = open::decodePatch(b31.data(), b31.size(), *p210) && !open::modAnyOn(p210->mod) && encode(*p210) == b31;
+          auto p210b = std::make_unique<PatchData>(); const bool v2same210 = open::decodePatch(pbytes.data(), pbytes.size(), *p210b) && open::modAnyOn(p210b->mod) && encode(*p210b) == pbytes;
+          open::gModMaxVersion = 3;
+          check(kept210, "2.1.1 codec: a 2.1.0 codec keeps a version 3 block raw and writes it back byte identical");
+          check(v2same210, "2.1.1 codec: a 2.1.0 codec still reads and writes the version 2 patch (no change without the new shapes)");
+          // ranges at import
+          ModSlot s11; s11.type = ModType::kLfo; s11.shape = 11; s11.trig = 2; open::modSanitize(s11);
+          ModSlot s10; s10.type = ModType::kLfo; s10.shape = 10; s10.trig = 1; open::modSanitize(s10);
+          check(s11.shape == ModSlot{}.shape && s11.trig == 0 && s10.shape == 10 && s10.trig == 1, "2.1.1 codec: a shape past 10 and a trig past 1 fall back, 10 and 1 stay");
+          // worst case: 4 LFO slots, 20 character names, every number at its top, shape 10 and Retrig
+          auto dz = std::make_unique<PatchData>(*d);
+          for (int s2 = 0; s2 < 4; s2++) { ModSlot& m = dz->mod[s2]; m = ModSlot{}; m.type = ModType::kLfo; m.kind = ModKind::kParam; m.index = open::kMaxParams - 1; std::memset(m.name, 'W', open::kModNameMax); m.name[open::kModNameMax] = 0;
+            m.nth = 255; m.amount = -100; m.shape = 10; m.speed = 28; m.trig = 1; m.attack = m.decay = m.release = 10000; m.sustain = 100; }
+          const auto bz = encode(*dz); size_t zblock = 0; for (const auto& f : fields(bz.data(), bz.size())) if (f.f == open::kModField) zblock = f.n;
+          printf("  automation: worst version 3 field 64 = %zu B (kModBlockMax %zu)\n", zblock, open::kModBlockMax);
+          check(!bz.empty() && zblock > 0 && zblock <= open::kModBlockMax, "2.1.1 codec: the worst version 3 block fits kModBlockMax");
+        }
       }
       // malformed inside its length: dropped, the file still loads
       for (const auto& bad64 : { std::vector<uint8_t>{ 0x82, 0x04, 0x05, 0x08, 0x01, 0x12, 0x05, 0x08 }, std::vector<uint8_t>{ 0x82, 0x04, 0x04, 0xFF, 0xFF, 0xFF, 0xFF } }) {
@@ -2803,6 +2847,55 @@ int main() {
       bool inRange = true;
       for (int sh = 0; sh < open::kLfoShapes; sh++) for (int k = 0; k <= 1000; k++) { const float v = open::modShape(sh, k / 1000.0f * 0.9999f, 0.3f); inRange = inRange && v >= -1.0f && v <= 1.0f; }
       check(inRange, "automation: every LFO shape stays in -1..1");
+      {
+        // the sample page's curves (instrMods.h expUp, expDown) on the synth page
+        bool curves = std::fabs(open::modShape(5, 0.0f, 0) + 1.0f) < 1e-6f && std::fabs(open::modShape(5, 0.5f, 0) + 0.75f) < 1e-6f && std::fabs(open::modShape(5, 1.0f, 0) - 1.0f) < 1e-6f &&
+                      std::fabs(open::modShape(6, 0.0f, 0) - 1.0f) < 1e-6f && std::fabs(open::modShape(6, 0.5f, 0) + 0.75f) < 1e-6f && std::fabs(open::modShape(6, 1.0f, 0) + 1.0f) < 1e-6f;
+        for (int k = 0; k <= 20; k++) { const float x = k / 20.0f; curves = curves && std::fabs(open::modShape(8, x, 0) - open::modShape(2, x, 0)) < 1e-6f && open::modShape(9, x, 0) == open::modShape(3, x, 0) && open::modShape(7, x, 0.3f) == 0.3f && open::modShape(10, x, 0.3f) == 0.3f; }
+        check(curves, "2.1.1 shapes: Exp Up x^3, Exp Down (1-x)^3, Tri Once and Sqr Once are the Triangle and the Square, Drunk and Rnd Once hold the sample");
+        ModSlot c; c.type = ModType::kLfo; c.speed = 14; c.dest = 0; c.amount = 100;
+        // Exp Up and Exp Down run through their period and wrap like the Saw
+        for (int sh : { 5, 6 }) {
+          c.shape = uint8_t(sh); open::ModState st; open::modReset(st, 0); float lo = 9, hi = -9; bool mono = true, wrapped = false; float prev = sh == 5 ? -2.0f : 2.0f;
+          for (int b = 0; b < 2000; b++) { const float ph = st.phase; open::modStep(c, st, 120); if (st.phase < ph) { wrapped = true; break; }
+            lo = std::min(lo, st.out); hi = std::max(hi, st.out); if (sh == 5 ? st.out < prev : st.out > prev) mono = false; prev = st.out; }
+          check(wrapped && mono && lo >= -1.0f && hi <= 1.0f && (sh == 5 ? lo < -0.99f && hi > 0.8f : hi > 0.99f && lo < -0.8f), sh == 5 ? "2.1.1 shapes: Exp Up rises from -1 to 1 over one period and wraps" : "2.1.1 shapes: Exp Down falls from 1 to -1 over one period and wraps");
+        }
+        // Drunk: one step per period of at most half the range (a quarter of 0..1), inside -1..1, it wanders
+        c.shape = 7; c.speed = 28; open::ModState ds; open::modReset(ds, 1); open::modSync(c, ds);
+        float last = ds.level, maxStep = 0, minV = 9, maxV = -9; int steps = 0; bool inside = true;
+        for (int b = 0; b < 4000; b++) { open::modStep(c, ds, 120); if (ds.level != last) { maxStep = std::max(maxStep, std::fabs(ds.level - last)); steps++; last = ds.level; }
+          inside = inside && ds.level >= -1.0f && ds.level <= 1.0f; minV = std::min(minV, ds.level); maxV = std::max(maxV, ds.level); }
+        check(steps > 20 && inside && maxStep <= 0.5f + 1e-5f && maxV - minV > 0.3f && std::fabs(ds.out - ds.out) == 0.0f, "2.1.1 shapes: Drunk steps from the last value (at most 0.5 in -1..1), stays inside and wanders");
+        // Once: one period from the note, then the end value holds
+        for (int sh : { 8, 9, 10 }) {
+          c.shape = uint8_t(sh); c.speed = 14; open::ModState os; open::modReset(os, 2); open::modSync(c, os); open::modNoteOn(c, os, true);
+          int blocks = 0; for (; blocks < 5000 && os.phase < 1.0f; blocks++) open::modStep(c, os, 120);
+          open::modStep(c, os, 120); const float endV = os.out; bool holds = os.phase == 1.0f; for (int b = 0; b < 3000; b++) { open::modStep(c, os, 120); holds = holds && os.out == endV && os.phase == 1.0f; }
+          const float want = sh == 8 ? 0.0f : (sh == 9 ? -1.0f : os.level);
+          check(blocks > 5 && blocks < 5000 && holds && std::fabs(endV - want) < 1e-5f, sh == 8 ? "2.1.1 shapes: Tri Once plays one period then holds 0" : (sh == 9 ? "2.1.1 shapes: Sqr Once plays one period then holds -1" : "2.1.1 shapes: Rnd Once holds its value after one period"));
+          // the next note restarts it, also while a voice still sounds (Free, not after silence)
+          open::modNoteOn(c, os, false); check(os.phase == 0.0f, sh == 8 ? "2.1.1 shapes: Tri Once restarts at a note that is not after silence" : (sh == 9 ? "2.1.1 shapes: Sqr Once restarts at a note that is not after silence" : "2.1.1 shapes: Rnd Once restarts at a note that is not after silence"));
+        }
+        // Rnd Once draws a new value at each note
+        { c.shape = 10; open::ModState rs; open::modReset(rs, 3); open::modSync(c, rs); std::set<float> seen; for (int n = 0; n < 8; n++) { open::modNoteOn(c, rs, false); open::modStep(c, rs, 120); seen.insert(rs.out); }
+          check(seen.size() >= 6, "2.1.1 shapes: Rnd Once draws a new value at every note"); }
+        // Retrig: a Free LFO keeps running at a note that is not after silence, a Retrig LFO restarts, both restart after silence
+        { c.shape = 1; c.speed = 14; c.trig = 0; open::ModState fs; open::modReset(fs, 0); open::modSync(c, fs); open::modNoteOn(c, fs, true);
+          for (int b = 0; b < 40; b++) open::modStep(c, fs, 120);
+          const float ph = fs.phase; open::modNoteOn(c, fs, false); const bool freeKeeps = fs.phase == ph && ph > 0.1f;
+          ModSlot r = c; r.trig = 1; open::ModState rs; open::modReset(rs, 0); open::modSync(r, rs); open::modNoteOn(r, rs, true);
+          for (int b = 0; b < 40; b++) open::modStep(r, rs, 120);
+          const bool retrigRuns = rs.phase > 0.1f; open::modNoteOn(r, rs, false); const bool retrigRestarts = rs.phase == 0.0f;
+          open::modNoteOn(c, fs, true);
+          check(freeKeeps && retrigRuns && retrigRestarts && fs.phase == 0.0f, "2.1.1 Retrig: Free keeps the phase at a note while a voice sounds, Retrig restarts it, after silence both restart"); }
+        // a shape before Exp Up with Free behaves exactly as before: the random draw at note on after silence, none otherwise
+        { ModSlot q; q.type = ModType::kLfo; q.shape = 4; q.dest = 0; q.amount = 100; q.speed = 14; open::ModState a1, a2; open::modReset(a1, 0); open::modReset(a2, 0); open::modSync(q, a1); open::modSync(q, a2);
+          open::modNoteOn(q, a1, true); uint32_t rngRef = a2.rng; a2.phase = 0.0f; a2.level = open::modRandomValue(rngRef);
+          check(a1.level == a2.level && a1.rng == rngRef, "2.1.1 Retrig: Random with Free draws as 2.1.0 did at a note after silence");
+          const uint32_t rngBefore = a1.rng; const float lvlBefore = a1.level; open::modNoteOn(q, a1, false);
+          check(a1.rng == rngBefore && a1.level == lvlBefore, "2.1.1 Retrig: Random with Free draws nothing at a note while a voice sounds"); }
+      }
       bool period = true;
       for (float bpm : { 60.0f, 120.0f, 200.0f }) for (int sp : { 6, 10, 14, 20 }) {
         ModSlot c; c.type = ModType::kLfo; c.shape = 1; c.speed = uint8_t(sp); c.dest = 0; c.amount = 100;

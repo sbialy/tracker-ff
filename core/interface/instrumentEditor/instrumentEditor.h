@@ -128,11 +128,8 @@ class cInstrumentEditor : public ModuleBase
         kSynthGain = 119
     };
 
-    std::map<SynthInstrumentParamsCC, int> macroCcIdToIdx = {
-        { SynthInstrumentParamsCC::kMacro1, 0 }, { SynthInstrumentParamsCC::kMacro2, 1 },
-        { SynthInstrumentParamsCC::kMacro3, 2 }, { SynthInstrumentParamsCC::kMacro4, 3 },
-        { SynthInstrumentParamsCC::kMacro5, 4 }, { SynthInstrumentParamsCC::kMacro6, 5 }
-    };
+    // Macro CC id -> macro index 0..5 (tablemaps::macroCcIdToIdx, was a std::map member)
+    static int macroCcIdToIdx(int paramCcId);
 
     enum ValueChangeSource
     {

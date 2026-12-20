@@ -223,6 +223,10 @@ inline void modSanitize(ModSlot& s)
     {
         s.speed = d.speed;
     }
+    if (s.trig > kModTrigMax)
+    {
+        s.trig = d.trig;
+    }
     if (s.sustain > 100)
     {
         s.sustain = 100;

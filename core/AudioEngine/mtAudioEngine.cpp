@@ -1,5 +1,6 @@
 #include "ff_host_seam.h"
 #include "mtAudioEngine.h"
+#include "tableMaps.h"
 #include "Platform.h"
 #include "VoiceStreamManager.h"
 #include "stereoPairs.h"
@@ -82,25 +83,25 @@ const audioEngine::SynthParamBoundaries
       { kCCMinValue, kCCMaxValue }
 
   };
-std::map<uint8_t, audioEngine::SynthValuesSource> audioEngine::fxNumberToSynthValuesSource = {
-    { 0, SynthValuesSource::kFx1 },
-    { 1, SynthValuesSource::kFx2 },
-    { 2, SynthValuesSource::kFx3 },
-    { 3, SynthValuesSource::kFx4 }
-};
+static_assert(int(tablemaps::kParamPanning) == int(audioEngine::kPanning) && int(tablemaps::kParamDelaySend) == int(audioEngine::kDelaySend) &&
+                int(tablemaps::kParamReverbSend) == int(audioEngine::kReverbSend) && int(tablemaps::kParamVolume) == int(audioEngine::kVolume) &&
+                int(tablemaps::kParamMacro1) == int(audioEngine::kMacro1) && int(tablemaps::kParamMacro6) == int(audioEngine::kMacro6) &&
+                int(audioEngine::kMacro6) - int(audioEngine::kMacro1) == 5,
+              "tablemaps.h SynthParam numbers");
+static_assert(int(tablemaps::kSourceInstrument) == int(audioEngine::kInstrument) && int(tablemaps::kSourceFx1) == int(audioEngine::kFx1) &&
+                int(tablemaps::kSourceFx2) == int(audioEngine::kFx2) && int(tablemaps::kSourceFx3) == int(audioEngine::kFx3) &&
+                int(tablemaps::kSourceFx4) == int(audioEngine::kFx4),
+              "tablemaps.h SynthValuesSource numbers");
 
-std::map<uint8_t, audioEngine::SynthParam> audioEngine::fxIdToSynthParam = {
-    { Sequencer::strFxConsts::FX_TYPE_PANNING, SynthParam::kPanning },
-    { Sequencer::strFxConsts::FX_TYPE_DELAY_SEND, SynthParam::kDelaySend },
-    { Sequencer::strFxConsts::FX_TYPE_REVERB_SEND, SynthParam::kReverbSend },
-    { Sequencer::strFxConsts::FX_TYPE_VOLUME, SynthParam::kVolume },
-    { Sequencer::strFxConsts::FX_TYPE_SEND_CC_A, SynthParam::kMacro1 },
-    { Sequencer::strFxConsts::FX_TYPE_SEND_CC_B, SynthParam::kMacro2 },
-    { Sequencer::strFxConsts::FX_TYPE_SEND_CC_C, SynthParam::kMacro3 },
-    { Sequencer::strFxConsts::FX_TYPE_SEND_CC_D, SynthParam::kMacro4 },
-    { Sequencer::strFxConsts::FX_TYPE_SEND_CC_E, SynthParam::kMacro5 },
-    { Sequencer::strFxConsts::FX_TYPE_SEND_CC_F, SynthParam::kMacro6 }
-};
+audioEngine::SynthValuesSource audioEngine::fxNumberToSynthValuesSource(uint8_t fxN)
+{
+    return SynthValuesSource(tablemaps::fxNumberToSynthValuesSource(fxN));
+}
+
+audioEngine::SynthParam audioEngine::fxIdToSynthParam(uint8_t fxId)
+{
+    return SynthParam(tablemaps::fxIdToSynthParam(fxId));
+}
 
 #endif
 
@@ -986,10 +987,10 @@ AUDIO_CORE_RAM_COLD void audioEngine::endAllFx(bool synthOnly)
     {
         centerPitchbend((int8_t)(synthIdx + 1), true);
 
-        for (auto& fxIdAndSynthParam : fxIdToSynthParam)
+        for (const auto& fxIdAndSynthParam : tablemaps::kFxIdSynthParams)
         {
             for (uint8_t n = 0; n < kSeqFxSlots; n++)
-                endSynthFx(fxIdAndSynthParam.first, n, synthIdx);
+                endSynthFx(fxIdAndSynthParam.fxId, n, synthIdx);
         }
     }
 #endif
@@ -1355,10 +1356,10 @@ AUDIO_CORE_RAM void audioEngine::seqSynthFx(uint8_t fx_id,
     float value = mapClamped<float>(fx_val,
                                     min,
                                     max,
-                                    synthParamsBoundaries[(int)fxIdToSynthParam[fx_id]].min,
-                                    synthParamsBoundaries[(int)fxIdToSynthParam[fx_id]].max);
+                                    synthParamsBoundaries[(int)fxIdToSynthParam(fx_id)].min,
+                                    synthParamsBoundaries[(int)fxIdToSynthParam(fx_id)].max);
 
-    setSynthParam(fxIdToSynthParam[fx_id], synthIdx, value, fxNumberToSynthValuesSource[fx_n]);
+    setSynthParam(fxIdToSynthParam(fx_id), synthIdx, value, fxNumberToSynthValuesSource(fx_n));
 }
 
 #include "mtAudioEngine_patchfx.inc"
@@ -1370,7 +1371,7 @@ AUDIO_CORE_RAM void audioEngine::endSynthFx(uint8_t fx_id, uint8_t fx_n, uint8_t
         return;
     }
 
-    cleanSynthParam(fxIdToSynthParam[fx_id], synthIdx, fxNumberToSynthValuesSource[fx_n]);
+    cleanSynthParam(fxIdToSynthParam(fx_id), synthIdx, fxNumberToSynthValuesSource(fx_n));
 }
 
 AUDIO_COLD_OS void audioEngine::refreshSynthInstrumentParams(SynthPartSettings& synthSettings, int synthIdx)

@@ -29,8 +29,8 @@ Upstream CE has synth engines only on the Tracker+ and the Mini, because Polyend
 - **New note action (2.0.0, original Tracker).** A synth part decides what happens to the note a track still holds when the next one starts: Release, Cut, Fade or Continue.
 - **MPE (2.0.0).** MPE out sends the MIDI instruments through one MPE lower zone with a member channel for every note. The Synth play page takes MPE in from a controller such as the ROLI Seaboard RISE 2, with a pitch bend, a pressure and a slide for each note.
 
-- **Synth Automation.** Each patch has four automation slots. A slot is an LFO or an envelope and drives one engine parameter or one macro. The Params button cycles Synth Parameters, Synth Macros and Synth Automation. The automation is saved in the `.patch` file. A slot can also drive the pan, gain, reverb send or delay send of its synth part.
-- **Sample editor effects.** Fourteen `.ptfx` effects for `/Effects/`, among them Transient Shaper, Tape Saturation, Lo-Fi Chip, Dirt Drive, BBD Chorus, Dub Echo and Reverb. The nine effects of the Sample Editor itself are `se_*.ptfx` files in the same folder since 1.4.0.
+- **Synth Automation.** Each patch has four automation slots. A slot is an LFO (11 shapes, with a Free or Retrig start per slot) or an envelope and drives one engine parameter or one macro. The Params button cycles Synth Parameters, Synth Macros and Synth Automation. The automation is saved in the `.patch` file. A slot can also drive the pan, gain, reverb send or delay send of its synth part.
+- **Sample editor effects.** Sixteen `.ptfx` effects for `/Effects/`, among them Transient Shaper, Tape Saturation, Lo-Fi Chip, Dirt Drive, BBD Chorus, Dub Echo and Reverb. The nine effects of the Sample Editor itself are `se_*.ptfx` files in the same folder since 1.4.0.
 - **Workflow.** Add to Empty Slot in the Sample Loader, per-track MIDI-in for tracks 1 to 8, RAM or streaming mode per sample and a project load that ends in the pattern editor.
 - **Fixes.** Three out of bounds writes to `label[8]` arrays in the UI are fixed in all builds. Slot names of the Patch FX bank survive a slot change and a project reload and a knob edit made while a song with the Patch FX plays is kept. A patch file, plugin settings file or project copy that fails on the card is reported and the old files stay. An unreadable folder on the card no longer breaks the file lists, a corrupt `.it` module cannot overflow the stack and the main loop and the display use less stack.
 
@@ -71,8 +71,8 @@ The original Polyend Tracker (MK66), the Tracker+ and the Tracker Mini (IMX). Al
 
 ## Flash
 
-1. Download `PolyendTracker_FF_2.1.0.zip` from the [release page](https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.1.0) and unzip the whole zip onto the root of the microSD card. It is laid out like the card: `Firmware/` holds the image, `Plugins/Synth/`, `Plugins/Master/` and `Plugins/Ext/` the plugins and the MOD and IT module and `Effects/` the sample editor effects.
-2. On the Tracker open **Config > Firmware > Firmware update**, pick `PolyendTracker_FF_2.1.0.ptf` and confirm.
+1. Download `PolyendTracker_FF_2.1.1.zip` from the [release page](https://github.com/sbialy/tracker-ff/releases/tag/tracker-ff-v2.1.1) and unzip the whole zip onto the root of the microSD card. It is laid out like the card: `Firmware/` holds the image, `Plugins/Synth/`, `Plugins/Master/` and `Plugins/Ext/` the plugins and the MOD and IT module and `Effects/` the sample editor effects.
+2. On the Tracker open **Config > Firmware > Firmware update**, pick `PolyendTracker_FF_2.1.1.ptf` and confirm.
 
 On the Tracker+ and the Tracker Mini take the `TrackerPlus` or `TrackerMini` image from the release page and flash it the same way. Copy the `Tunings/` folder of the zip to the card for the example scales. Their image also reads the master insert plugins from `Plugins/Master` and the synth engines from `Plugins/Synth` (not `chip.plg`), so those folders of the zip work there too. The other card files of the zip, among them `extras-abi3.plg`, are made for the original Tracker.
 
@@ -89,7 +89,7 @@ You need `git`, `make`, `python3` and the Arm GNU Toolchain 12.3.rel1 (gcc 12.3.
 The `arm-none-eabi-gcc` of a package manager is usually some other version. An image built with it links and fits in flash but was never run on a unit and can hang at the boot logo, so `make original-release` stops on any compiler other than gcc 12.3.1 (`ANY_GCC=1` overrides, the image is then untested). With the Apple Silicon Mac archive a release tag gives the published `.ptf` byte for byte (check it against the `SHA256SUMS` of the release). With the Linux archives the image is not byte identical and its size varies by a few bytes between machines, because Arm's prebuilt C library carries the path it was built in and the makefiles list the sources in the order your file system returns them (sizes in `docs/BUILDING.md`). Copy `build/extras.plg` of your own build to `Plugins/Ext/` on the card (`modit.plg` in 1.4.0), the one in the release zip belongs to the published image only. Build only the original, `make all` also builds the Tracker+ and the Mini.
 
 ```bash
-# the release image, build/PolyendTracker_FF_2.1.0.ptf (without RELEASE=1: PolyendTracker_FF_<commit>.ptf)
+# the release image, build/PolyendTracker_FF_2.1.1.ptf (without RELEASE=1: PolyendTracker_FF_<commit>.ptf)
 make original-release
 ```
 

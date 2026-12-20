@@ -20,6 +20,7 @@
 #include "util_math.h"
 
 #include <map>
+#include "tableMaps.h"
 
 static void functLeftPopup();
 static void functRightPopup();
@@ -44,31 +45,23 @@ static InterfacePopups* POP = &mtPopups;
 //
 //=====================================================================================================
 
-std::map<int, int> idxToNoteOrder = {
-    { 0, 36 },  { 1, 37 },  { 2, 38 },  { 3, 39 },  { 4, 40 },  { 5, 41 },  { 6, 42 },  { 7, 43 },
-    { 8, 44 },  { 9, 45 },  { 10, 46 }, { 11, 47 }, { 12, 24 }, { 13, 25 }, { 14, 26 }, { 15, 27 },
-    { 16, 28 }, { 17, 29 }, { 18, 30 }, { 19, 31 }, { 20, 32 }, { 21, 33 }, { 22, 34 }, { 23, 35 },
-    { 24, 12 }, { 25, 13 }, { 26, 14 }, { 27, 15 }, { 28, 16 }, { 29, 17 }, { 30, 18 }, { 31, 19 },
-    { 32, 20 }, { 33, 21 }, { 34, 22 }, { 35, 23 }, { 36, 0 },  { 37, 1 },  { 38, 2 },  { 39, 3 },
-    { 40, 4 },  { 41, 5 },  { 42, 6 },  { 43, 7 },  { 44, 8 },  { 45, 9 },  { 46, 10 }, { 47, 11 },
-};
+// The pad to note order is tablemaps::padToNoteOrder (tableMaps.h, was a std::map<int, int>)
+static int padToNoteOrder(int pad)
+{
+    return tablemaps::padToNoteOrder(pad);
+}
 
 int noteToPadIdx(int noteIdx)
 {
-    for (const auto& pair : idxToNoteOrder)
-    {
-        if (pair.second == noteIdx)
-        {
-            return pair.first;
-        }
-    }
-    assert(false);
-    return (0);
+    // the order swaps rows and is its own inverse
+    assert(noteIdx >= 0 && noteIdx <= 47);
+    if (noteIdx < 0 || noteIdx > 47) return 0;
+    return padToNoteOrder(noteIdx);
 }
 
 int padToNoteIdx(int pad)
 {
-    return idxToNoteOrder[pad];
+    return padToNoteOrder(pad);
 }
 
 void InterfacePopups::initPopupsDisplayControls()
@@ -266,7 +259,7 @@ void InterfacePopups::showNotesKeyboardPopup(bool showEditButtons)
 
     reloadPadsNotes();
 
-    int firstNoteIdx = idxToNoteOrder[miniKeyboardFirstPadIdx];
+    int firstNoteIdx = padToNoteOrder(miniKeyboardFirstPadIdx);
     for (int idx = 0; idx < 8; idx++)
     {
         int padIdx = noteToPadIdx(firstNoteIdx + idx);
@@ -548,21 +541,18 @@ void InterfacePopups::modifyMiniKeyboardFirstPadIdx(int8_t& idx, int delta)
     {
         delta = -octave;
     }
-    int noteIdx = idxToNoteOrder[idx];
+    int noteIdx = padToNoteOrder(idx);
 
     noteIdx = clamp<int>(noteIdx + delta, 0, interfacePadsCount - 8);
 
-    for (const auto& pair : idxToNoteOrder)
+    if (noteIdx >= 0 && noteIdx <= 47)
     {
-        if (pair.second == noteIdx)
-        {
-            miniKeyboardFirstPadIdx = pair.first;
-            idx = pair.first;
-            return;
-        }
+        miniKeyboardFirstPadIdx = padToNoteOrder(noteIdx);   // the order is its own inverse
+        idx = miniKeyboardFirstPadIdx;
+        return;
     }
 
-    assert(false); // nothing found in idxToNoteOrder
+    assert(false); // not a note of the pads
 }
 
 void InterfacePopups::hideStepPopups()

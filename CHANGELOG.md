@@ -4,6 +4,30 @@ All notable changes to the **Polyend Tracker Community Edition (CE)** firmware a
 
 ---
 
+## [2.1.1] - 2026-12-20 - tracker-ff 2.1.1 (original Tracker, Tracker+ and Tracker Mini)
+
+Marks: [+] new, [~] changed, [*] fixed, [!] known issue.
+
+2.1.1 adds more LFO shapes and a Retrig choice to the Synth Automation page and fixes the Table FX on synth parts. It also fixes the original Tracker build on Linux and in CI.
+
+### Tracker
+
+1. [*] **Table FX on a synth part are put back at the next note (all three trackers).** A table row FX that sets a send or another value of a synth part (Delay send, Reverb send, CC A and the like) stayed on when a new note started the table again, so the second pass began with the raised value. A sample instrument put its own value back at the new note and a synth part does now too. A table that ends on its own with Once still holds its last row until Stop or the next note, as before. A `TBL 0` FX on a later note (switch the table off) left the raised value on even after Stop and does not any more. A `TBL 0` cell in the last row of a table worked before and still does.
+
+### Synth
+
+1. [+] **More LFO shapes and Retrig on the Synth Automation page (all three trackers).** An LFO slot of a synth patch now has the 11 shapes of the sample instrument LFO: `Rev Saw`, `Saw`, `Triangle`, `Square`, `Random`, `Exp Up`, `Exp Down`, `Drunk`, `Tri Once`, `Sqr Once` and `Rnd Once`. `Exp Up` and `Exp Down` bend the ramp, `Drunk` wanders in steps of a quarter of the range and the three Once shapes run one cycle and hold the end value. A new Trig column next to Shape, Speed and Amount sets `Free` or `Retrig` for each slot. `Free` is what 2.1.0 does: the LFO keeps running and starts over only at the first note after the part went silent. `Retrig` starts the LFO again at every note. A Once shape always starts at the note and shows `Retrig`. `Free` is the default, so a patch made before keeps its sound. On the Tracker+ and the Mini a `Free` slot restarts after any gap between notes, so `Free` and `Retrig` differ only when notes overlap, for example two tracks on one part. A patch that uses none of the new shapes and no Retrig is saved byte for byte as in 2.1.0, and so is its `project.mtff`. A patch that uses one is saved in a new version of the automation data. The original Tracker with 2.1.0 keeps that data in the file and writes it back unchanged but does not play the slots. The Tracker+ and the Mini with 2.1.0 read the slots as Off and drop them at the next save of the patch. A 2.1.0 `project.mtff` skips a part slot line that uses a new shape or Retrig. Open such a patch on 2.1.1 and nothing is lost.
+
+### Details
+
+#### Building from source and docs
+
+1. [*] **The original Tracker image links on Linux and in CI.** The list of source files was read in the order the file system gave it, so the same source tree linked to a different image on a Mac, on Linux and on a GitHub runner. On Linux and in the CI build of the 2.1.0 tag the original Tracker image went past the flash limit and the link stopped with `flash image (text + data) exceeds 0xFF000`. Every source list is sorted now and the original Tracker image links on every host. The 2.1.0 download was built on a Mac and is not affected.
+
+2. [*] **README effect count.** The README said the zip carries fourteen sample editor effects. It carries sixteen.
+
+---
+
 ## [2.1.0] - 2026-12-16 - tracker-ff 2.1.0 (original Tracker, Tracker+ and Tracker Mini)
 
 Marks: [+] new, [~] changed, [*] fixed, [!] known issue.

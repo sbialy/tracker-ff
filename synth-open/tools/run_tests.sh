@@ -418,6 +418,8 @@ define_jobs() {
  job randname_test unit 'bash synth-open/tools/randname_test.sh | tail -1'
  job playorder_test unit 'bash synth-open/tools/playorder_test.sh | tail -1'
  job fxnames_test unit 'bash synth-open/tools/fxnames_test.sh | tail -1'
+ covers 'table_maps_test' 'core/source/tableMaps.h' 'synth-open/tools/table_maps_test.*'
+ job table_maps_test unit 'bash synth-open/tools/table_maps_test.sh | tail -1'
  covers 'ff_ifdef_ratchet|ff_flags_check' 'synth-open/tools/ff_ifdef_baseline.txt' 'synth-open/tools/ff_flags*' 'synth-open/lto_keep.txt'
  job ff_ifdef_ratchet unit 'python3 -I synth-open/tools/ff_ifdef_ratchet.py'
  job ff_flags_check unit 'bash synth-open/tools/ff_flags_check.sh ${rl:+"$rl"}'
@@ -699,6 +701,9 @@ job mini_autoparam_sweep sim 'MODEL=mini bash synth-open/tools/ui_shot/plus_auto
  # patch that codec writes loads with the same slots in the sim (plus_auto_xcompat.sh, own sim folder when needed)
 job plus_auto_xcompat sim 'bash synth-open/tools/ui_shot/plus_auto_xcompat.sh > "$L/plus_auto_xcompat.log" 2>&1; xcrc=$?; tail -1 "$L/plus_auto_xcompat.log"; exit $xcrc'
 job mini_auto_xcompat sim 'MODEL=mini bash synth-open/tools/ui_shot/plus_auto_xcompat.sh > "$L/mini_auto_xcompat.log" 2>&1; xcrc=$?; tail -1 "$L/mini_auto_xcompat.log"; exit $xcrc'
+ # 2.1.1: the LFO shapes from Exp Up on and the per slot Retrig on the Tracker+ / Mini part destination run path (plus_auto_shapes.sh, own sim folder when needed)
+job plus_auto_shapes sim 'bash synth-open/tools/ui_shot/plus_auto_shapes.sh > "$L/plus_auto_shapes.log" 2>&1; shrc=$?; grep -A1 "^FAIL" "$L/plus_auto_shapes.log" | head -12; tail -1 "$L/plus_auto_shapes.log"; exit $shrc'
+job mini_auto_shapes sim 'MODEL=mini bash synth-open/tools/ui_shot/plus_auto_shapes.sh > "$L/mini_auto_shapes.log" 2>&1; shrc=$?; grep -A1 "^FAIL" "$L/mini_auto_shapes.log" | head -12; tail -1 "$L/mini_auto_shapes.log"; exit $shrc'
  # delta round 2 (findings 5 6 8 10 13): the sample pin of Tracker+ (patch field 101) with the real oxide.plg and alco.plg in the guest: a CE root
  # pick beside a same-named /Waves file, a reopen on another /Waves list (label and sound), a file copied after a failed load, a cache hit pin,
  # Init / engine change / browser Cancel, an MK66 ALCO patch with two refs saved on Tracker+ (plus_pin_sim.sh, SKIP without the plugins)
@@ -822,12 +827,16 @@ job microtune_scl_chip_sim sim 'PLG_DIR="$PLUGDIR" bash synth-open/tools/ui_shot
  covers 'fxpopup_sweep' 'core/libs/NewDisplay/*' 'core/interface/core/interfaceFxDesc.h' 'core/interface/core/interfacePopups.*' 'core/interface/patternEditor/fPatternEdit.cpp'
  job fxpopup_sweep sim 'bash synth-open/tools/ui_shot/fxpopup_sweep.sh "$wt/build/ui-shot/ui_shot" "" "$out/fxpopup-sweep" | tail -14; test "${PIPESTATUS[0]}" = 0'
  # Tables (Table lite): N, V and the row FX on a sample track (voice tap, amp gain) and a synth part, the TBL step FX, per track position, project.mtff keys
- covers 'tables_sim' 'core/source/tables*.h' 'core/source/tables_run.inc' 'synth-open/tools/ui_shot/tables_recipes.py'
+ covers 'tables_sim' 'core/source/tables*.h' 'core/source/tables_run.inc' 'synth-open/tools/ui_shot/tables_recipes.py' 'synth-open/tools/ui_shot/tables_restart_rows.sh'
  job tables_sim sim 'UI_SHOT_BIN="$wt/build/ui-shot/ui_shot" bash synth-open/tools/ui_shot/tables_sim.sh | tail -3; test "${PIPESTATUS[0]}" = 0'
  # the user guide recipes T1-T6 (section 21 of tables_sim.sh, sample instrument) on the Tracker+ and the Mini sim: TABLES_ONLY=recipes, the Table page goldens are OG screens
  covers 'tables_sim_plus|tables_sim_mini' 'core/source/tables*.h' 'core/source/tables_run.inc' 'synth-open/tools/ui_shot/tables_sim.sh' 'synth-open/tools/ui_shot/tables_recipes.py'
  job tables_sim_plus sim 'TABLES_ONLY=recipes bash synth-open/tools/ui_shot/microtune_p3_imx_sim.sh PLUS tables_sim.sh > "$L/tables_sim_plus.log" 2>&1; trc=$?; grep -A1 "^FAIL" "$L/tables_sim_plus.log" | head -12; tail -3 "$L/tables_sim_plus.log"; exit $trc'
  job tables_sim_mini sim 'TABLES_ONLY=recipes bash synth-open/tools/ui_shot/microtune_p3_imx_sim.sh MINI tables_sim.sh > "$L/tables_sim_mini.log" 2>&1; trc=$?; grep -A1 "^FAIL" "$L/tables_sim_mini.log" | head -12; tail -3 "$L/tables_sim_mini.log"; exit $trc'
+ # 2.1.1: the table FX of a synth part restart with the table at a new note and TBL 0 on a later note leaves nothing on (section 17 rows of tables_restart_rows.sh)
+covers 'tables_restart_plus|tables_restart_mini' 'core/source/tables*.h' 'core/source/tables_run.inc' 'synth-open/tools/ui_shot/tables_sim.sh' 'synth-open/tools/ui_shot/tables_restart_rows.sh'
+job tables_restart_plus sim 'TABLES_ONLY=restart bash synth-open/tools/ui_shot/microtune_p3_imx_sim.sh PLUS tables_sim.sh > "$L/tables_restart_plus.log" 2>&1; trc=$?; grep -A1 "^FAIL" "$L/tables_restart_plus.log" | head -12; tail -3 "$L/tables_restart_plus.log"; exit $trc'
+job tables_restart_mini sim 'TABLES_ONLY=restart bash synth-open/tools/ui_shot/microtune_p3_imx_sim.sh MINI tables_sim.sh > "$L/tables_restart_mini.log" 2>&1; trc=$?; grep -A1 "^FAIL" "$L/tables_restart_mini.log" | head -12; tail -3 "$L/tables_restart_mini.log"; exit $trc'
  # Linked stereo track pairs (core/source/stereoPairs.h): unlinked == the previous tip when BASE_BIN names its ui_shot, a mono sample on a pair == a centred mono track, L and R of a stereo .pti, the follower, project.mtff keys
  # MIDI input in the audio interrupt never redraws the pattern view (core/source/mtMidi.cpp midiUiUpdate): the preempt point race row
  job midi_isr_race_sim sim 'bash synth-open/tools/ui_shot/midi_isr_race_sim.sh "$wt/build/ui-shot/ui_shot" | tail -3; test "${PIPESTATUS[0]}" = 0'
@@ -987,7 +996,7 @@ job capture_sim_mut_stoprep sim 'o=$(CAP_MUTANT=stoprep CAP_SKIP16=1 UI_SHOT_BIN
  covers 'mixer_inputs_test' 'core/libs/Audio/mixer.*' 'core/libs/Audio/AudioStream.*' 'core/libs/Audio/dspApplyGain.*'
  covers 'svf_tail_test' 'core/libs/Audio/filter_variable.*' 'core/libs/Audio/AudioStream.*' 'synth-open/tools/svf_tail_test.*'
  covers 'm8_modes_sim*' 'synth-open/tools/ui_shot/m8_modes_check.py' 'core/AudioEngine/mtAudioUpdateHandle.cpp' 'core/AudioEngine/mtAudioNoteOnHandle.cpp' 'core/AudioEngine/mtAudioSequencer.cpp' 'core/libs/Audio/play_memory*' 'core/interface/samplePlayback/*' 'core/interface/sampleImporter/*' 'core/interface/instrumentEditor/*' 'core/FileManager/fileManagerSamples.cpp' 'core/FileManager/fileManagerInstrument.cpp' 'core/source/mtStructs.h'
- covers 'part_auto_sim|plus_autoparam_sweep|mini_autoparam_sweep|plus_auto_xcompat|mini_auto_xcompat' 'core/synth/*' 'synth-open/open_*' 'synth-open/tools/auto_xcompat_test.cpp'
+ covers 'part_auto_sim|plus_autoparam_sweep|mini_autoparam_sweep|plus_auto_xcompat|mini_auto_xcompat|plus_auto_shapes|mini_auto_shapes' 'core/synth/*' 'synth-open/open_*' 'synth-open/tools/auto_xcompat_test.cpp' 'core/AudioEngine/partAuto.*' 'synth-open/tools/ui_shot/plus_auto_shapes.sh'
  covers 'screens_play_sim' 'core/interface/*' 'core/libs/NewDisplay/*' 'core/libs/FT812/*' 'synth-open/tools/ui_shot/screens_play_sim.sh'
  covers 'ext_texts_sim|ext_tenants_sim' 'core/source/extrasTexts*' 'core/source/mtRandomNameGenerator.*' 'synth-open/ext_*' 'synth-open/modit/*'
  covers 'regress_crashes' 'core/FileManager/*' 'core/interface/sampleImporter/*' 'core/interface/instrumentEditor/*' 'core/interface/projectEditor/fProjEdit.cpp' 'core/libs/FT812/*' 'synth-open/tools/ui_shot/host_fault.cpp' 'synth-open/tools/ui_shot/host_poke.cpp' 'synth-open/tools/ui_shot/regress_crashes.sh'

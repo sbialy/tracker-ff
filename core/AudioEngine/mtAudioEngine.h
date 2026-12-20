@@ -154,8 +154,9 @@ class audioEngine
         float min;
         float max;
     };
-    static std::map<uint8_t, SynthValuesSource> fxNumberToSynthValuesSource;
-    static std::map<uint8_t, SynthParam> fxIdToSynthParam;
+    // FX slot number -> value source, FX id -> synth parameter (std::map before: its tree code and start up fill cost flash)
+    static SynthValuesSource fxNumberToSynthValuesSource(uint8_t fxN);
+    static SynthParam fxIdToSynthParam(uint8_t fxId);
     static const SynthParamBoundaries synthParamsBoundaries[SynthParam::kSynthParamsCount];
 
     void setSynthParam(SynthParam param, int synthIdx, float value, SynthValuesSource source);

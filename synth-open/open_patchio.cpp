@@ -8,10 +8,10 @@
 //
 // Layout (field numbers): 1 engine, 6 repeated ParamValue{1: fixed32 value}, 7 four names,
 // 8 eight Macro{1 name, 2 bipolar, 3 target_count, 4 six Target{1 param, 2 fixed32 amount}},
-// 9 Extra (constant block, regenerated), 64 synth automation (version 1, below), anything else (2-5, 10, 11, 16, ...) kept raw
+// 9 Extra (constant block, regenerated), 64 synth automation (version 1 to 3, below), anything else (2-5, 10, 11, 16, ...) kept raw
 // in file order. Field 64 is this firmware's own: {1 version, 2 repeated Slot{1 type, 2 kind, 3 index, 4 name, 5 nth, 6 amount (sint32),
-// 7 shape, 8 speed, 9 attack ms, 10 decay ms, 11 sustain %, 12 release ms}}, varints, zero omitted, an Off slot is empty, trailing Off
-// slots are not written, the whole field is left out when every slot is Off. A version above 1 is kept raw (a later image's block), a
+// 7 shape, 8 speed, 9 attack ms, 10 decay ms, 11 sustain %, 12 release ms, 13 LFO retrig (version 3)}}, varints, zero omitted, an Off slot is empty, trailing Off
+// slots are not written, the whole field is left out when every slot is Off. A version above 3 is kept raw (a later image's block), a
 // malformed block is dropped (automation Off, the sound still loads). Ranges are checked at import (open_cold.cpp).
 // Field 100: macro depth mode (varint, 1 = Scale, absent = Add; written after the automation block and only for Scale).
 // Field 101: wave file references, repeated, {1 param, 2 path, 3 index} (open_patchdata.h WaveRef), written after field 100 and only for a patch that
@@ -366,6 +366,7 @@ int decodeMod(Reader r, ModSlot* out)
                     case 10: m.decay = uint16_t(c); break;
                     case 11: m.sustain = uint8_t(std::min<uint32_t>(c, 0xFF)); break;
                     case 12: m.release = uint16_t(c); break;
+                    case 13: m.trig = uint8_t(std::min<uint32_t>(c, 0xFF)); break;
                     default: break; // a later field of this version: skipped
                 }
             }
@@ -379,7 +380,7 @@ int decodeMod(Reader r, ModSlot* out)
 #ifdef OPEN_HOST_TEST
     const uint64_t maxVersion = uint64_t(gModMaxVersion); // host test: 1 reads like the 1.4.0 codec
 #else
-    constexpr uint64_t maxVersion = 2; // 2: the part destinations (kPart), a later version stays raw
+    constexpr uint64_t maxVersion = 3; // 2: the part destinations (kPart), 3: the LFO shapes from Exp Up on and Retrig, a later version stays raw
 #endif
     if (version < 1 || version > maxVersion)
     {
@@ -479,7 +480,11 @@ void writeMod(Writer& w, const ModSlot* mod)
     {
         if (mod[i].type != ModType::kOff && mod[i].kind == ModKind::kPart)
         {
-            version = 2;
+            version = std::max<uint8_t>(version, 2);
+        }
+        if (modNeedsV3(mod[i]))
+        {
+            version = 3;
         }
     }
     b.tag(1, 0);
@@ -517,6 +522,7 @@ void writeMod(Writer& w, const ModSlot* mod)
             put(10, m.decay);
             put(11, m.sustain);
             put(12, m.release);
+            put(13, m.type == ModType::kLfo ? m.trig : 0);
         }
         b.ok = b.ok && s.ok;
         b.sub(2, s, sb);
@@ -529,7 +535,7 @@ void writeMod(Writer& w, const ModSlot* mod)
 
 #ifdef OPEN_HOST_TEST
 bool gModDecodeOff = false;
-int gModMaxVersion = 2;
+int gModMaxVersion = 3;
 #endif
 
 bool modAnyOn(const ModSlot* slots)

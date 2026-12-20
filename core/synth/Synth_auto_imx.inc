@@ -273,7 +273,8 @@ size_t autoEncode(const ModSlot* mod, uint8_t* out, size_t cap)
         if (mod[i].type != ModType::kOff)
         {
             last = i;
-            version = mod[i].kind == ModKind::kPart ? 2 : version;
+            version = std::max<uint8_t>(version, mod[i].kind == ModKind::kPart ? 2 : 1);
+            version = polysynth::open::modNeedsV3(mod[i]) ? 3 : version;
         }
     }
     if (last < 0)
@@ -317,6 +318,7 @@ size_t autoEncode(const ModSlot* mod, uint8_t* out, size_t cap)
             put(10, m.decay);
             put(11, m.sustain);
             put(12, m.release);
+            put(13, m.type == ModType::kLfo ? m.trig : 0);
         }
         b.ok = b.ok && s.ok;
         b.sub(2, s, sb);
@@ -398,6 +400,7 @@ int autoDecode(AutoReader r, ModSlot* out)
                     case 10: m.decay = uint16_t(c); break;
                     case 11: m.sustain = uint8_t(std::min<uint32_t>(c, 0xFF)); break;
                     case 12: m.release = uint16_t(c); break;
+                    case 13: m.trig = uint8_t(std::min<uint32_t>(c, 0xFF)); break;
                     default: break;
                 }
             }
@@ -408,7 +411,7 @@ int autoDecode(AutoReader r, ModSlot* out)
             return 0;
         }
     }
-    if (version > 2)
+    if (version > 3)
         return 2;
     for (int i = 0; i < kModSlots; i++)
         out[i] = i < n ? tmp[i] : ModSlot{};
@@ -430,6 +433,8 @@ void autoSanitize(ModSlot& s)
         s.shape = d.shape;
     if (s.speed >= polysynth::open::kLfoSpeeds)
         s.speed = d.speed;
+    if (s.trig > polysynth::open::kModTrigMax)
+        s.trig = d.trig;
     if (s.sustain > 100)
         s.sustain = 100;
     s.attack = uint16_t(polysynth::open::modStepToTime(polysynth::open::modTimeToStep(s.attack)));

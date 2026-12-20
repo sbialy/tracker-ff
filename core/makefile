@@ -27,14 +27,14 @@ endif
 OBJ_DIR 	:= $(BUILD_DIR)/obj/
 RM 			:= rm -rf
 
-CPP_SRCS 	+= $(shell find ./source/ -name *.cpp)
-CPP_SRCS 	+= $(shell find ./libs/ -name *.cpp)
-CPP_SRCS 	+= $(shell find ./interface/ -name *.cpp)
-CPP_SRCS 	+= $(shell find ./effector/ -name *.cpp)
-CPP_SRCS 	+= $(shell find ./FileManager/ -name *.cpp)
-CPP_SRCS 	+= $(shell find ./Exporter/ -name *.cpp)
-CPP_SRCS 	+= $(shell find ./AudioEngine/ -name *.cpp)
-CPP_SRCS 	+= $(shell find ./synth/ -name *.cpp)
+CPP_SRCS 	+= $(sort $(shell find ./source/ -name *.cpp))
+CPP_SRCS 	+= $(sort $(shell find ./libs/ -name *.cpp))
+CPP_SRCS 	+= $(sort $(shell find ./interface/ -name *.cpp))
+CPP_SRCS 	+= $(sort $(shell find ./effector/ -name *.cpp))
+CPP_SRCS 	+= $(sort $(shell find ./FileManager/ -name *.cpp))
+CPP_SRCS 	+= $(sort $(shell find ./Exporter/ -name *.cpp))
+CPP_SRCS 	+= $(sort $(shell find ./AudioEngine/ -name *.cpp))
+CPP_SRCS 	+= $(sort $(shell find ./synth/ -name *.cpp))
 ifeq ($(SYNTH_OPEN),1)
 # Engine sources that live in core/ (Polyend's open Chiptune voice) are compiled only when their engine is picked, and CHIP is a
 # plugin (chip.plg of tracker-engines-os) now, so a SYNTH_OPEN image never compiles it
@@ -51,7 +51,7 @@ endif
 ifeq ($(PLATFORM),MK66)
 CPP_SRCS 	:= $(filter-out ./effector/ptfx_picker.cpp ./interface/sampleEditor/fSampleEditPicker.cpp,$(CPP_SRCS))
 endif
-C_SRCS 	 	+= $(shell find ./libs/ -name *.c)
+C_SRCS 	 	+= $(sort $(shell find ./libs/ -name *.c))
 
 _CPP_OBJS	= $(patsubst ./%.cpp, %.o, $(CPP_SRCS))
 _C_OBJS		= $(patsubst ./%.c, %.o, $(C_SRCS))
@@ -68,7 +68,7 @@ $(error SYNTH_OPEN=1 is only valid for PLATFORM=MK66)
 endif
 # Shared shim and OpenTracker core files always, engine sources (engine_<name>.cpp, ot/audio/engines) only
 # for the picked engines (synth-open/engines.mk)
-SYNTH_OPEN_SRCS := $(filter-out $(SYNTH_OPEN_DIR)/engine_%.cpp,$(wildcard $(SYNTH_OPEN_DIR)/*.cpp)) $(wildcard $(SYNTH_OPEN_DIR)/ot/audio/*.cpp) $(addprefix $(SYNTH_OPEN_DIR)/,$(SYNTH_ENGINE_SRCS))
+SYNTH_OPEN_SRCS := $(filter-out $(SYNTH_OPEN_DIR)/engine_%.cpp,$(sort $(wildcard $(SYNTH_OPEN_DIR)/*.cpp))) $(sort $(wildcard $(SYNTH_OPEN_DIR)/ot/audio/*.cpp)) $(addprefix $(SYNTH_OPEN_DIR)/,$(SYNTH_ENGINE_SRCS))
 SYNTH_OPEN_OBJS := $(patsubst $(SYNTH_OPEN_DIR)/%.cpp,$(OBJ_DIR)/synth-open/%.o,$(SYNTH_OPEN_SRCS))
 OBJS		+= $(SYNTH_OPEN_OBJS)
 

@@ -122,7 +122,10 @@ enum class ModKind : uint8_t
     kPart,    // a setting of the part: 0 Pan, 1 Gain, 2 Reverb send, 3 Delay send (field 64 version 2, see open_mod.h modPartWrite)
 };
 
-constexpr int kLfoShapes = 5;            // Rev Saw, Saw, Triangle, Square, Random (the sample page's list)
+constexpr int kLfoShapes = 11;           // Rev Saw, Saw, Triangle, Square, Random, Exp Up, Exp Down, Drunk, Tri Once, Sqr Once, Rnd Once (the sample page's list)
+constexpr int kLfoShapesV2 = 5;          // the shapes a version 1 or 2 block has (an image before 2.1.1 stops there)
+constexpr uint8_t kShapeExpUp = 5, kShapeExpDown = 6, kShapeDrunk = 7, kShapeOnce = 8; // 8 Tri Once, 9 Sqr Once, 10 Rnd Once: played once per note, the end holds
+constexpr int kModTrigMax = 1;           // LFO Retrig: 0 Free (restarts after silence only), 1 Retrig (restarts at every note)
 constexpr int kLfoSpeeds = 29;           // the sample page's tempo synced speeds, 128 steps .. 1/64 step
 constexpr int kModTimeMax = 10000;       // envelope times in ms, sample page law
 constexpr int kModAmountMax = 100;       // +-100 % of the destination's range (the file is sint32, so more later is a UI change)
@@ -141,11 +144,19 @@ struct ModSlot
     uint8_t nth = 0;                     // which occurrence of `name` (WTFM has three "Attack")
     int8_t amount = 50;                  // %
     uint8_t sustain = 50;                // %
+    uint8_t trig = 0;                    // LFO: 0 Free, 1 Retrig (field 13 of the slot, version 3)
     uint16_t attack = 10;                // ms
     uint16_t decay = 500;                // ms
     uint16_t release = 500;              // ms
     char name[kModNameMax + 1] = {};
 };
+
+// The block of field 64 is version 3 when an LFO slot uses what a 2.1.0 image does not know: a shape from Exp Up on or Retrig. Every other
+// patch keeps writing version 1 or 2, byte for byte as before
+inline bool modNeedsV3(const ModSlot& s)
+{
+    return s.type == ModType::kLfo && (s.shape >= kLfoShapesV2 || s.trig != 0);
+}
 
 struct PatchData
 {
@@ -167,7 +178,7 @@ size_t encodePatch(const PatchData& p, uint8_t* out, size_t cap);    // bytes wr
 bool modAnyOn(const ModSlot* slots);    // some slot is not Off
 #ifdef OPEN_HOST_TEST
 extern bool gModDecodeOff;              // host test: decode as an image without automation (field 64 stays raw)
-extern int gModMaxVersion;              // host test: the newest field 64 version the decoder reads, 2 = this image, 1 = the 1.4.0 codec (a version 2 block stays raw)
+extern int gModMaxVersion;              // host test: the newest field 64 version the decoder reads, 3 = this image, 2 = 2.1.0, 1 = the 1.4.0 codec (a newer block stays raw)
 extern int gPatchTailDropped;           // host test: values and targets that did not fit the PatchTail (the unit logs them)
 #endif
 

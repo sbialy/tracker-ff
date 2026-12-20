@@ -81,6 +81,51 @@ before=$(grep '^partauto' <<<"$out" | head -1); after=$(grep '^partauto' <<<"$ou
 expect "5a before the load the automation is live (mask 1)" "mask 1" "$(sed -n 's/.* mask \([0-9]*\)$/mask \1/p' <<<"$before")"
 expect "5b after the load of the project saved without the slot: mask 0 and an empty Auto source" "mask 0 -" "$(sed -n 's/.* mask \([0-9]*\)$/mask \1/p' <<<"$after") $(lastcol "$(src pan "$after")")"
 
+echo "-- 6: the 2.1.1 shapes and Retrig (partslot ... SHAPE SPEED ATTACK DECAY SUSTAIN RELEASE TRIG)"
+N1="audio 1; instr 64; setstep 0 0 60 64 0 0 0 0"
+N2="$N1; setstep 0 2 64 64 0 0 0 0"   # a second note 250 ms later while the first still sounds: not after silence
+mean() { awk '{ s += $1; n++ } END { if (n) printf "%.0f", s / n }' <<<"$1"; }
+# the highest value before the first fall of more than 60 points (a wrap or a restart)
+climb() { awk 'NR > 1 && $1 < p - 60 { print p; done = 1; exit } { p = $1 } END { if (!done) print p }' <<<"$1"; }
+out=$(run p6a "$N2; poke partslot 0 0 1 $PAN 50 1 11 10 500 50 500 0; tap Play$(polls 16 30); tap Play")
+free=$(climb "$(field pan "$out")")
+out=$(run p6b "$N2; poke partslot 0 0 1 $PAN 50 1 11 10 500 50 500 1; tap Play$(polls 16 30); tap Play")
+ret=$(climb "$(field pan "$out")")
+expect "6a Saw on Pan with Free keeps rising through the second note (the highest value before the wrap is above 90)" "1" "$(awk -v v="$free" 'BEGIN { print (v > 90) }')"
+expect "6b Saw on Pan with Retrig restarts at the second note (it falls back below 50 before it could wrap)" "1" "$(awk -v v="$ret" 'BEGIN { print (v < 50) }')"
+out=$(run p6c "$N1; poke partslot 0 0 1 $PAN 50 8 14 10 500 50 500 0; tap Play$(polls 16 30); tap Play")
+v=$(field pan "$out" | tail -12)
+expect "6c Tri Once plays one period of the note and then holds its end value (12 polls at 0.00)" "12" "$(grep -c '^0.00$' <<<"$v")"
+out=$(run p6d "$N1; poke partslot 0 0 1 $PAN 50 2 14 10 500 50 500 0; tap Play$(polls 16 30); tap Play")
+expect "6d the plain Triangle at the same speed keeps moving (6 or more distinct values in the last 12 polls)" "1" "$(field pan "$out" | tail -12 | sort -u | awk 'END { print (NR >= 6) }')"
+out=$(run p6e "$N1; poke partslot 0 0 1 $PAN 50 5 14 10 500 50 500 0; tap Play$(polls 16 30); tap Play")
+vu=$(field pan "$out")
+out=$(run p6f "$N1; poke partslot 0 0 1 $PAN 50 6 14 10 500 50 500 0; tap Play$(polls 16 30); tap Play")
+vd=$(field pan "$out")
+expect "6e Exp Up and Exp Down spend most of the period low (the mean of the polls is below -25, a Saw or a Triangle gives about 0)" "1 1" "$(awk -v a="$(mean "$vu")" -v b="$(mean "$vd")" 'BEGIN { print (a < -25), (b < -25) }')"
+expect "6f Exp Up and Exp Down stay inside the part range (-100 .. 100)" "1" "$(awk 'BEGIN { ok = 1 } { if ($1 < -100.01 || $1 > 100.01) ok = 0 } END { print ok }' <<<"$vu
+$vd")"
+out=$(run p6g "$N1; poke partslot 0 0 1 $PAN 50 7 14 10 500 50 500 0; tap Play$(polls 16 30); tap Play")
+nd=$(field pan "$out" | sort -u | wc -l | tr -d ' ')
+expect "6g Drunk holds one value per period (3 to 8 distinct values in 16 polls, a Triangle gives 16)" "1" "$(awk -v n="$nd" 'BEGIN { print (n >= 3 && n <= 8) }')"
+out=$(run p6h "$N1; poke partslot 0 0 1 $PAN 50 10 14 10 500 50 500 0; tap Play$(polls 16 30); tap Play")
+nr=$(field pan "$out" | tail -12 | sort -u | wc -l | tr -d ' ')
+expect "6h Rnd Once holds one value after its period (the last 12 polls are one value)" "1" "$nr"
+out=$(run p6i "$N1; poke partslot 0 0 1 $PAN 50 9 14 10 500 50 500 0; tap Play$(polls 16 30); tap Play")
+expect "6i Sqr Once plays one period and holds -1 (the last 12 polls at -100.00, the pan of -1 at 50 %)" "12" "$(field pan "$out" | tail -12 | grep -c '^-100.00$')"
+# the page itself: the keys reach the new shape entries and the Trig column (the screen after the keys equals the screen of a slot poked to that state)
+page() {   # page NAME "slot poke" "keys": the Synth Automation page of Synth 1 with the slot poked, then the keys, a screenshot
+    local sd="$WORK/sd-$1"; rm -rf "$sd"; mkdir -p "$sd"
+    ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 "$BIN" "$sd" "wait 500; audio 1; instr 64; $2; tap Params; wait 1500; tap Params; wait 400; tap Params; wait 600; $3; wait 300; shot $WORK/$1.png" >"$WORK/$1.out" 2>"$WORK/$1.err"
+}
+page p6k "poke partslot 0 0 1 $PAN 50 2 11 10 500 50 500 0" "tap Right 3; tap Down 5"
+page p6l "poke partslot 0 0 1 $PAN 50 7 11 10 500 50 500 0" "tap Right 3"
+expect "6k the Shape list reaches the new entries: five Down taps from Triangle show Drunk, as a slot poked to Drunk does" "same" "$([ -s "$WORK/p6k.png" ] && cmp -s "$WORK/p6k.png" "$WORK/p6l.png" && echo same || echo differ)"
+page p6m "poke partslot 0 0 1 $PAN 50 2 11 10 500 50 500 0" "tap Right 6; tap Down"
+page p6n "poke partslot 0 0 1 $PAN 50 2 11 10 500 50 500 1" "tap Right 6"
+expect "6m the Trig column (column 7 of the LFO) sets Retrig with Down, as a slot poked to Retrig shows it" "same" "$([ -s "$WORK/p6m.png" ] && cmp -s "$WORK/p6m.png" "$WORK/p6n.png" && echo same || echo differ)"
+page p6o "poke partslot 0 0 1 $PAN 50 2 11 10 500 50 500 0" "tap Right 6"
+expect "6n the Trig screen differs between Free and Retrig (the check above is not two blank screens)" "differ" "$([ -s "$WORK/p6o.png" ] && cmp -s "$WORK/p6o.png" "$WORK/p6n.png" && echo same || echo differ)"
 echo
 if [ "$fails" -eq 0 ]; then echo "RESULT: GREEN ($checks checks)"; exit 0; fi
 echo "RESULT: RED ($fails failing of $checks)"; exit 1

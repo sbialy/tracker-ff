@@ -102,9 +102,9 @@
 //   instr.5.table 3            instrument 5 (1..67, the instrument index + 1) starts table 3 on every sequenced note. Written only when
 //                              set. A slot-bound key: a stale file parks it (the instrument may be another one now)
 //   synth.2.auto.1 1 2 6 0 50 50 10 500 500   Tracker+ and Mini only (MTFF_SYNTH_AUTO): the Synth Automation slot 1..4 of synth part 1..3, the
-//                              ModSlot of .patch field 64 (open_patchdata.h) in the order type (1 LFO, 2 Env), shape 0..4, speed 0..28, part
+//                              ModSlot of .patch field 64 (open_patchdata.h) in the order type (1 LFO, 2 Env), shape 0..10, speed 0..28, part
 //                              destination 0..3 (0 Pan, 1 Gain, 2 Reverb send, 3 Delay send, field 64 version 2 kind kPart), amount -100..100
-//                              %, sustain %, attack, decay, release ms. The original Tracker keeps the slots in the patch of the part
+//                              %, sustain %, attack, decay, release ms, then 1 for an LFO with Retrig (absent = Free). The original Tracker keeps the slots in the patch of the part
 //                              (field 64 of its .patch file, no project.mtff key), the stock parts of Tracker+ / Mini have no patch. Written
 //                              only for a slot that is not Off, so a project without automation has the file it had. A project-wide key:
 //                              applies on a stale file too (the part numbers never move). An original Tracker keeps the line (unknown line)
@@ -203,7 +203,8 @@ struct MtffVersion
 struct MtffAutoSlot
 {
     uint8_t type;      // 0 Off, 1 LFO, 2 Env (ModType)
-    uint8_t shape;     // 0..4
+    uint8_t shape;     // 0..10 (5..10 and trig: a line a 2.1.0 build skips, the slot stays Off there)
+    uint8_t trig;      // 0 Free, 1 Retrig, written as a 10th number only when 1
     uint8_t speed;     // 0..28
     uint8_t dest;      // 0 Pan, 1 Gain, 2 Reverb send, 3 Delay send
     int8_t amount;     // -100..100 %
@@ -814,15 +815,17 @@ inline bool mtffRead(const char* b, int len, Mtff& m, bool slotBound = true)
         else if (mtff::autoKey(p, e, t, idx, r))
         {   // type shape speed dest amount sustain attack decay release: a line that is not well formed or out of range leaves the slot Off
             const char* q = r;
-            uint32_t ty, sh, sp, de, su, at, dc, re;
+            uint32_t ty, sh, sp, de, su, at, dc, re, tr = 0;
             int32_t am;
             if (mtff::nextU(q, e, ty) && mtff::nextU(q, e, sh) && mtff::nextU(q, e, sp) && mtff::nextU(q, e, de) && mtff::nextS(q, e, am) &&
-                mtff::nextU(q, e, su) && mtff::nextU(q, e, at) && mtff::nextU(q, e, dc) && mtff::nextU(q, e, re) && mtff::atEnd(q, e) && ty >= 1 &&
-                ty <= 2 && sh < 5u && sp < 29u && de < 4u && am >= -100 && am <= 100 && su <= 100u && at <= 10000u && dc <= 10000u && re <= 10000u)
+                mtff::nextU(q, e, su) && mtff::nextU(q, e, at) && mtff::nextU(q, e, dc) && mtff::nextU(q, e, re) &&
+                (mtff::atEnd(q, e) || (mtff::nextU(q, e, tr) && tr <= 1u && mtff::atEnd(q, e))) && ty >= 1 &&
+                ty <= 2 && sh < 11u && sp < 29u && de < 4u && am >= -100 && am <= 100 && su <= 100u && at <= 10000u && dc <= 10000u && re <= 10000u)
             {
                 MtffAutoSlot& a = m.synthAuto[t][idx];
                 a.type = uint8_t(ty);
                 a.shape = uint8_t(sh);
+                a.trig = uint8_t(tr);
                 a.speed = uint8_t(sp);
                 a.dest = uint8_t(de);
                 a.amount = int8_t(am);
@@ -1423,6 +1426,10 @@ inline int mtffWrite(const Mtff& m, const char* raw, int rawN, char* out, int ca
             {
                 n = sc::putStr(out, n, cap, " ");
                 n = sc::putU(out, n, cap, x);
+            }
+            if (a.trig && a.type == 1)
+            {
+                n = sc::putStr(out, n, cap, " 1");
             }
             n = sc::putStr(out, n, cap, "\n");
         }

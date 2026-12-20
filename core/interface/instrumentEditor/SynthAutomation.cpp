@@ -172,12 +172,12 @@ bool cInstrumentEditor::synthAutomationOn()
     return autoCur().type != ModType::kOff;
 }
 
-// The last place the frame may go to: Type while Off, Amount (column 5) for an LFO, column 7 for an envelope
+// The last place the frame may go to: Type while Off, Trig (column 6) for an LFO, column 7 for an envelope
 int cInstrumentEditor::synthAutomationLastPlace()
 {
     switch (autoCur().type)
     {
-        case ModType::kLfo: return kPlaceSustain;
+        case ModType::kLfo: return kPlaceRelease;
         case ModType::kEnv: return kPlaceAmount;
         default: return kPlaceType;
     }
@@ -202,10 +202,10 @@ static void functAutoActionButtons(uint8_t button)
     uint8_t& place = IE->selectedPlace[mtInstEditModeSynthAutomation];
     if (button > IE->synthAutomationLastPlace())
     {
-        return; // locked while Off, columns 6-7 of an LFO are empty
+        return; // locked while Off, column 7 of an LFO is empty
     }
     // a second press on a list rolls it over (sample page)
-    const bool list = button <= kPlaceType || (autoCur().type == ModType::kLfo && (button == kPlaceAttack || button == kPlaceDecay));
+    const bool list = button <= kPlaceType || (autoCur().type == ModType::kLfo && (button == kPlaceAttack || button == kPlaceDecay || button == kPlaceRelease));
     if (place == button && list)
     {
         IE->rollListOver = true;
@@ -395,7 +395,14 @@ void cInstrumentEditor::changeSynthAutomation(int place, int16_t delta, ValueCha
             }
             break;
         case kPlaceRelease:
-            if (m.type == ModType::kEnv)
+            if (m.type == ModType::kLfo)
+            {
+                if (m.shape < polysynth::open::kShapeOnce) // a Once shape restarts at every note: nothing to set
+                {
+                    m.trig = uint8_t(autoStep(m.trig, listDelta, 0, polysynth::open::kModTrigMax, rollListOver));
+                }
+            }
+            else if (m.type == ModType::kEnv)
             {
                 m.release = uint16_t(autoTimeStep(m.release, delta));
             }
@@ -451,7 +458,10 @@ void cInstrumentEditor::setDefaultSynthAutomation(int place)
             m.amount = m.type == ModType::kLfo ? d.amount : m.amount;
             m.sustain = m.type == ModType::kEnv ? d.sustain : m.sustain;
             break;
-        case kPlaceRelease: m.release = d.release; break;
+        case kPlaceRelease:
+            m.trig = m.type == ModType::kLfo ? d.trig : m.trig;
+            m.release = m.type == ModType::kEnv ? d.release : m.release;
+            break;
         case kPlaceAmount: m.amount = d.amount; break;
         default: return;
     }
@@ -685,9 +695,8 @@ void cInstrumentEditor::showSynthAutomationColumns()
         display.setControlText(label[3], "Shape");
         display.setControlText(label[4], "Speed");
         display.setControlText(label[5], "Amount");
-        display.setControlText(label[6], "");
+        display.setControlText(label[6], "Trig");
         display.setControlText(label[7], "");
-        display.setControlText2(label[6], "");
         display.setControlText2(label[7], "");
 
         display.setControlHide(barControl[3]);
@@ -698,8 +707,8 @@ void cInstrumentEditor::showSynthAutomationColumns()
                                 (controlStyleShow | controlStyleValueLeftRight_100_100 | controlStyleBackground) | shadow | gradient);
 
         list3Data.start = m.shape;
-        list3Data.length = lfoShapeCount;
-        list3Data.linesCount = lfoShapeCount;
+        list3Data.length = instrmods::kShapeAll;
+        list3Data.linesCount = instrmods::kShapeAll;
         list3Data.data = const_cast<char**>(lfoShapeLabels);
         display.setControlData(list3Control, &list3Data);
         display.setControlValue(list3Control, m.shape);
@@ -718,8 +727,10 @@ void cInstrumentEditor::showSynthAutomationColumns()
         display.setControlShow(list3Control);
         display.setControlShow(list4Control);
 
-        display.setControlPosition(blankSpaceCover[0], (800 / 8) * 6 + 1, -1);
-        display.setControlSize(blankSpaceCover[0], 800 / 4 - 3, 394);
+        // column 6 is the Trig text (Free, Retrig: a Once shape always restarts), column 7 stays empty
+        display.setControlText2(label[6], m.shape >= polysynth::open::kShapeOnce || m.trig ? "Retrig" : "Free");
+        display.setControlPosition(blankSpaceCover[0], (800 / 8) * 7 + 1, -1);
+        display.setControlSize(blankSpaceCover[0], 800 / 8 - 3, 394);
         display.setControlShow(blankSpaceCover[0]);
     }
     else

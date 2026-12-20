@@ -154,6 +154,7 @@ tables_finish() {
     echo "$checks checks"; echo "RESULT: RED ($fails failing)"; exit 1
 }
 [ "${TABLES_ONLY:-}" = recipes ] && { recipes_section; tables_finish; }
+[ "${TABLES_ONLY:-}" = restart ] && { echo "### 17 restart rows (flavour $FLAVOUR)"; . "$HERE/tables_restart_rows.sh"; tables_finish; }
 
 S="sampletone 0; instr 0;"
 # table N tic loop len, then its rows: table row N R NOTE VOL FXTYPE FXVAL (NOTE -128 / VOL 255 empty)
@@ -583,6 +584,8 @@ for ty in "30 dly Delay" "32 rev Reverb"; do
     check "synth part, $3 Send: 100 in FX column 2 on row 0 (the part applies $a)" "$([ "$a" = 100.00 ] && echo ok || echo "first poll $a")"
     check "synth part, $3 Send: 0 in FX column 1 on row 1 ends it (the part applies $z)" "$([ "$z" = 0.00 ] && echo ok || echo "last poll $z, want 0.00: $(tail -1 "$WORK/sns$2.poke.out")")"
 done
+
+. "$HERE/tables_restart_rows.sh"
 
 echo "### 18 rows A (gapfill-g1): TBL, Chance FX, Kil and Del in a row"
 # table fx N R COL TYPE VAL: TBL is 53 (0x35), Chance FX 48 (0x30), Kil 241 (0xf1), Del 242 (0xf2)

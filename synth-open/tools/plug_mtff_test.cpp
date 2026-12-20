@@ -1621,8 +1621,8 @@ int main()
         check(mtffRead(once.data(), int(once.size()), m2) && memcmp(m.synthAuto, m2.synthAuto, sizeof(m.synthAuto)) == 0, "synth auto: write then read is the same slots");
         const int n2 = mtffWrite(m2, once.data(), int(once.size()), out, sizeof(out));
         check(n2 == n && memcmp(out, once.data(), size_t(n)) == 0, "synth auto: write is a fixed point (no growing lines)");
-        // bad lines leave the slot Off, nothing else is lost: type 3, shape 5, dest 4, amount 101, speed 29, a missing field, a part 4, a slot 5
-        const char* bad = "tffproj 1\nsynth.1.auto.1 3 0 0 0 0 0 0 0 0\nsynth.1.auto.2 1 5 0 0 0 0 0 0 0\nsynth.1.auto.3 1 0 0 4 0 0 0 0 0\n"
+        // bad lines leave the slot Off, nothing else is lost: type 3, shape 11, dest 4, amount 101, speed 29, a missing field, a part 4, a slot 5
+        const char* bad = "tffproj 1\nsynth.1.auto.1 3 0 0 0 0 0 0 0 0\nsynth.1.auto.2 1 11 0 0 0 0 0 0 0\nsynth.1.auto.3 1 0 0 4 0 0 0 0 0\n"
                           "synth.1.auto.4 1 0 0 0 101 0 0 0 0\nsynth.2.auto.1 1 0 29 0 0 0 0 0 0\nsynth.2.auto.2 1 0 0 0 0 0 0 0\n"
                           "synth.4.auto.1 1 0 0 0 0 0 0 0 0\nsynth.1.auto.5 1 0 0 0 0 0 0 0 0\nsynth.3.auto.1 1 0 0 0 0 0 10001 0 0\nseed.take 9\n";
         Mtff mb{};
@@ -1632,6 +1632,23 @@ int main()
         for (auto& pr : mb.synthAuto)
             for (auto& sl : pr) allOff = allOff && sl.type == 0;
         check(allOff && mb.seed == 9, "synth auto: every bad line leaves its slot Off, the other keys apply");
+        // 2.1.1: shapes 5 to 10 and the optional 10th number (Retrig) read, write back as read and a trig of 2 is a bad line
+        {
+            const char* kL3 = "synth.1.auto.1 1 10 6 0 50 50 10 500 500 1\n";
+            const char* kL4 = "synth.1.auto.2 1 7 6 0 50 50 10 500 500\n";
+            std::string t3 = std::string("tffproj 1\n") + kL3 + kL4;
+            Mtff m3{};
+            mtffClear(m3);
+            check(mtffRead(t3.data(), int(t3.size()), m3) && m3.synthAuto[0][0].shape == 10 && m3.synthAuto[0][0].trig == 1 && m3.synthAuto[0][1].shape == 7 && m3.synthAuto[0][1].trig == 0,
+                  "synth auto 2.1.1: shape 10 with Retrig and shape 7 read");
+            const int n3 = mtffWrite(m3, t3.data(), int(t3.size()), out, sizeof(out));
+            check(n3 > 0 && std::string(out, size_t(n3)).find(kL3) != std::string::npos && std::string(out, size_t(n3)).find(kL4) != std::string::npos,
+                  "synth auto 2.1.1: both lines written back as read (Retrig only when set)");
+            const char* badT = "tffproj 1\nsynth.1.auto.1 1 0 0 0 0 0 0 0 0 2\n";
+            Mtff m4{};
+            mtffClear(m4);
+            check(mtffRead(badT, int(strlen(badT)), m4) && m4.synthAuto[0][0].type == 0, "synth auto 2.1.1: a trig of 2 leaves the slot Off");
+        }
         // a project with the slots and nothing else is a file, the same project with all slots Off is none
         Mtff only{};
         mtffClear(only);

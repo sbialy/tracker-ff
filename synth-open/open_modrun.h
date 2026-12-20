@@ -47,6 +47,14 @@ inline int modStepToTime(int step)
     return step <= 100 ? step * 10 : 1000 + (step - 100) * 100;
 }
 
+// The curves of the sample page's Exp Up, Exp Down and Drunk (core/source/instrMods.h), on the ramp position x 0..1 of one period
+inline float modExpUp(float x) { return x * x * x; }   // slow start, fast rise
+inline float modExpDown(float x)                       // fast fall, slow tail: 1 at x = 0, 0 at x = 1
+{
+    const float f = 1.0f - x;
+    return f * f * f;
+}
+
 // LFO shape on phase p in [0, 1), bipolar -1..1. `held` is the random sample and hold value.
 inline float modShape(int shape, float p, float held)
 {
@@ -54,9 +62,13 @@ inline float modShape(int shape, float p, float held)
     {
         case 0: return 1.0f - 2.0f * p;                                      // Rev Saw
         case 1: return 2.0f * p - 1.0f;                                      // Saw
-        case 2: return p < 0.25f ? 4.0f * p : (p < 0.75f ? 2.0f - 4.0f * p : 4.0f * p - 4.0f); // Triangle, starts at 0 rising
-        case 3: return p < 0.5f ? 1.0f : -1.0f;                              // Square
-        default: return held;                                                // Random
+        case 2:
+        case kShapeOnce: return p < 0.25f ? 4.0f * p : (p < 0.75f ? 2.0f - 4.0f * p : 4.0f * p - 4.0f); // Triangle, starts at 0 rising
+        case 3:
+        case kShapeOnce + 1: return p < 0.5f ? 1.0f : -1.0f;                 // Square
+        case kShapeExpUp: return 2.0f * modExpUp(p) - 1.0f;
+        case kShapeExpDown: return 2.0f * modExpDown(p) - 1.0f;
+        default: return held;                                                // Random, Drunk, Rnd Once
     }
 }
 
@@ -68,6 +80,20 @@ inline uint32_t modRandom(uint32_t& s)
     return s;
 }
 inline float modRandomValue(uint32_t& s) { return float(modRandom(s) >> 8) * (2.0f / 16777216.0f) - 1.0f; }
+
+// The next sample and hold value of a shape: a fresh draw, for Drunk a step from the last value (at most a quarter of the range, folded back
+// inside it: the sample page's drunkStep)
+inline float modNextHeld(int shape, float last, uint32_t& rng)
+{
+    const float r = modRandomValue(rng);
+    if (shape != kShapeDrunk)
+    {
+        return r;
+    }
+    const float v = (last + 1.0f) * 0.5f + (r * 0.5f) * 0.5f;
+    const float f = v > 1.0f ? 2.0f - v : (v < 0.0f ? -v : v);
+    return 2.0f * (f > 1.0f ? 1.0f : (f < 0.0f ? 0.0f : f)) - 1.0f;
+}
 
 enum class EnvStage : uint8_t
 {
@@ -98,6 +124,7 @@ struct ModRun
     int16_t dest;                        // run time destination, -1 none (ModSlot::dest)
     int8_t amount;
     uint8_t sustain;
+    uint8_t trig;                        // LFO Retrig (ModSlot::trig)
     uint16_t attack;
     uint16_t decay;
     uint16_t release;
@@ -158,8 +185,15 @@ inline void modStep(const C& c, ModState& st, float bpm)
         st.phase += kModBlockMs / modLfoPeriodMs(bpm, c.speed);
         if (st.phase >= 1.0f)
         {
-            st.phase -= float(int(st.phase));
-            st.level = modRandomValue(st.rng);
+            if (c.shape >= kShapeOnce)
+            {
+                st.phase = 1.0f;   // played once: the end value holds until the next note
+            }
+            else
+            {
+                st.phase -= float(int(st.phase));
+                st.level = modNextHeld(c.shape, st.level, st.rng);
+            }
         }
     }
     else if (c.type == ModType::kEnv)
@@ -199,16 +233,16 @@ inline void modStep(const C& c, ModState& st, float bpm)
     st.out = c.dest >= 0 ? v * float(c.amount) * 0.01f : 0.0f;
 }
 
-// A note starts. `afterSilence`: no voice of the part was sounding. LFOs restart their phase only then, envelopes restart the attack on
-// every note from where they are (no click). After silence an envelope starts from 0.
+// A note starts. `afterSilence`: no voice of the part was sounding. LFOs restart their phase only then (Free), or at every note (Retrig, and
+// the Once shapes), envelopes restart the attack on every note from where they are (no click). After silence an envelope starts from 0.
 template <class C> // ModSlot or ModRun: the run time fields have the same names
 inline void modNoteOn(const C& c, ModState& st, bool afterSilence)
 {
     modSync(c, st);
-    if (c.type == ModType::kLfo && afterSilence)
+    if (c.type == ModType::kLfo && (afterSilence || c.trig != 0 || c.shape >= kShapeOnce))
     {
         st.phase = 0.0f;
-        st.level = modRandomValue(st.rng);
+        st.level = modNextHeld(c.shape, st.level, st.rng);
         st.out = c.dest >= 0 ? modShape(c.shape, 0.0f, st.level) * float(c.amount) * 0.01f : 0.0f;
     }
     else if (c.type == ModType::kEnv)

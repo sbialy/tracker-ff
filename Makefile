@@ -151,8 +151,10 @@ extras-module:
 	@card=$$(python3 -I "$(SYNTH_OPEN_DIR)/plug/extras_name.py" "$(OUT_DIR)/extras.plg") && cp "$(OUT_DIR)/extras.plg" "$(OUT_DIR)/$$card" && echo "-> Card file: $(OUT_DIR)/$$card (to Plugins/Ext)"
 
 # make original-release: the public release image, build/PolyendTracker_FF_<A.B.C>.ptf (RELEASE=1 is in RELEASE_ARGS)
-# The release image is built and run on the unit only with Arm GNU Toolchain 12.3.rel1 (gcc 12.3.1). A release tag built with it gives the
-# published .ptf byte for byte. Another compiler links an image that was never run on a unit (GitHub issue 3: an outside build hung at the
+# The release image is built and run on the unit only with Arm GNU Toolchain 12.3.rel1 (gcc 12.3.1). The source lists are sorted, so the link
+# order does not depend on the host. The image is still not byte for byte the same everywhere: the compiler picks its LTO partition order
+# with the host libc, so macOS and Linux differ by a few bytes (16 B on 2.1.1) and the macOS Arm archive is the only one that reproduces a
+# published .ptf sha. Every host stays inside the flash cap with the room the release script checks. Another compiler links an image that was never run on a unit (GitHub issue 3: an outside build hung at the
 # boot logo), so the target stops on it.
 RELEASE_GCC := 12.3.1
 original-release:

@@ -32,8 +32,8 @@ BUILD_DIR	:= build
 OBJ_DIR 	:= $(BUILD_DIR)/obj/
 RM 			:= rm -rf
 
-CPP_SRCS 	+= $(shell find ./3rdparty/ -name *.cpp)
-CPP_SRCS 	+= $(shell find ./source/ -name *.cpp)
+CPP_SRCS 	+= $(sort $(shell find ./3rdparty/ -name *.cpp))
+CPP_SRCS 	+= $(sort $(shell find ./source/ -name *.cpp))
 # Development console image (-DENABLE_DEV_CONSOLE): the platform part comes from a separate checkout (../../devtools.mk). It takes
 # the place in the link order and the object name it had as source/<name>.cpp, so the image is the one of a tree that still held it
 DEVTOOLS_WANT := $(if $(filter -DENABLE_DEV_CONSOLE -DENABLE_DEV_CONSOLE=%,$(CUSTOM_DEFINES)),1)
@@ -44,16 +44,16 @@ $(error devtools: $(DEVTOOLS_MK66_AFTER) (DEVTOOLS_MK66_AFTER) is not a platform
 endif
 CPP_SRCS	:= $(patsubst $(DEVTOOLS_MK66_AFTER),$(DEVTOOLS_MK66_AFTER) $(addprefix ./source/,$(DEVTOOLS_MK66_SRCS)),$(CPP_SRCS))
 endif
-C_SRCS 	 	+= $(shell find ./3rdparty/ -name *.c)
+C_SRCS 	 	+= $(sort $(shell find ./3rdparty/ -name *.c))
 # USB_AUDIO=1 (see DEFINES below): the platform side of the USB audio input
 ifeq ($(USB_AUDIO),1)
-CPP_SRCS	+= $(wildcard ./usbaudio/*.cpp)
+CPP_SRCS	+= $(sort $(wildcard ./usbaudio/*.cpp))
 endif
 # USB_MSC=1 (see DEFINES below): the platform side of the USB drive
 ifeq ($(USB_MSC),1)
-CPP_SRCS	+= $(wildcard ./usbmsc/*.cpp)
+CPP_SRCS	+= $(sort $(wildcard ./usbmsc/*.cpp))
 endif
-ASM_SRCS 	+= $(shell find ./3rdparty/ -name *.S)
+ASM_SRCS 	+= $(sort $(shell find ./3rdparty/ -name *.S))
 # SYNTH_OPEN=1 only: word-wise memcpy / memset, newlib-nano's are byte loops (about 8 cycles per byte) and the audio interrupt uses them
 # every block.
 ifeq ($(SYNTH_OPEN),1)

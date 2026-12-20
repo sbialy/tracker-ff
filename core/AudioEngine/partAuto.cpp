@@ -68,6 +68,7 @@ void setSlot(int part, int k, const Slot& v)
     f.dest = v.dest;
     f.amount = v.amount;
     f.sustain = v.sustain;
+    f.trig = v.trig;
     f.attack = v.attack;
     f.decay = v.decay;
     f.release = v.release;
@@ -98,6 +99,7 @@ void setFull(int part, int k, const Full& f)
     r.dest = f.dest;
     r.amount = f.amount;
     r.sustain = f.sustain;
+    r.trig = f.trig;
     r.attack = f.attack;
     r.decay = f.decay;
     r.release = f.release;
@@ -124,6 +126,7 @@ void clearSlots()
             c.dest = -1;
             c.amount = d.amount;
             c.sustain = d.sustain;
+            c.trig = d.trig;
             c.attack = d.attack;
             c.decay = d.decay;
             c.release = d.release;

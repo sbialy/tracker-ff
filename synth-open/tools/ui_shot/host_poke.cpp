@@ -590,6 +590,28 @@ static std::string synthautoLine(int p)
         }
     }
     if (!any) l += " -";
+    // trig A,B,C,D shape W,X,Y,Z: the Retrig and the shape of the four slots, only when a slot has Retrig or a 2.1.1 shape (the line of any other
+    // patch is as it was)
+    {
+        bool anyNew = false;
+        for (int k = 0; k < partauto::kSlots; k++)
+            anyNew = anyNew || partauto::full(p, k).trig || partauto::full(p, k).shape >= polysynth::open::kLfoShapesV2;
+        if (anyNew)
+        {
+            l += " trig";
+            for (int k = 0; k < partauto::kSlots; k++)
+            {
+                snprintf(b, sizeof b, "%s%d", k ? "," : " ", int(partauto::full(p, k).trig));
+                l += b;
+            }
+            l += " shape";
+            for (int k = 0; k < partauto::kSlots; k++)
+            {
+                snprintf(b, sizeof b, "%s%d", k ? "," : " ", int(partauto::full(p, k).shape));
+                l += b;
+            }
+        }
+    }
     // watch ID=V/F: param ID of the patch as set and its final value (the base check after a slot let go), M=V: the knob of macro M
     if (g_autoWatch >= 0 && size_t(g_autoWatch) < md.params.size())
     {
@@ -741,14 +763,14 @@ void run(const char* line)
     }
 #ifdef FEATURE_SYNTH_OPEN // the automation slots are the open stack's (Synth::setModSlot), the stock Tracker+ synth has none
     else if (!strcmp(cmd, "partslot"))
-    {   // partslot PART SLOT TYPE CODE AMOUNT SHAPE SPEED ATTACK DECAY SUSTAIN RELEASE: one automation slot of the open patch of a synth part, the way the
+    {   // partslot PART SLOT TYPE CODE AMOUNT SHAPE SPEED ATTACK DECAY SUSTAIN RELEASE [TRIG]: one automation slot of the open patch of a synth part, the way the
         // editor sets it (open::modSetDest on the engine's picker code, Synth::setModSlot). TYPE 0 Off, 1 LFO, 2 Envelope. CODE is the picker code (a param
         // index, 256 + n a macro, 264 + n a part destination: 0 Pan, 1 Gain, 2 Reverb send, 3 Delay send). Times in ms (part_auto_sim.sh)
-        int part = -1, sl = -1, type = 0, code = 0, amount = 50, shape = 2, speed = 14, att = 10, dec = 500, sus = 50, rel = 500;
-        if (sscanf(line, "%*s %d %d %d %d %d %d %d %d %d %d %d", &part, &sl, &type, &code, &amount, &shape, &speed, &att, &dec, &sus, &rel) < 4 || part < 0 ||
+        int part = -1, sl = -1, type = 0, code = 0, amount = 50, shape = 2, speed = 14, att = 10, dec = 500, sus = 50, rel = 500, trig = 0;
+        if (sscanf(line, "%*s %d %d %d %d %d %d %d %d %d %d %d %d", &part, &sl, &type, &code, &amount, &shape, &speed, &att, &dec, &sus, &rel, &trig) < 4 || part < 0 ||
             part >= kSynthInstrumentsCount || sl < 0 || sl >= polysynth::open::kModSlots || type < 0 || type > 2)
         {
-            out("partslot: usage partslot PART SLOT TYPE CODE [AMOUNT SHAPE SPEED ATTACK DECAY SUSTAIN RELEASE]");
+            out("partslot: usage partslot PART SLOT TYPE CODE [AMOUNT SHAPE SPEED ATTACK DECAY SUSTAIN RELEASE TRIG]");
         }
         else
         {
@@ -761,6 +783,7 @@ void run(const char* line)
             m.decay = (uint16_t)dec;
             m.sustain = (uint8_t)sus;
             m.release = (uint16_t)rel;
+            m.trig = (uint8_t)trig;
             const polysynth::open::EngineDef* def = instrumentEditor.getSynth()->getModEngine(part);
             if (type != 0 && def)
             {
@@ -1212,7 +1235,7 @@ void run(const char* line)
         int nn = -1;
         // "partauto P slot K TYPE SHAPE SPEED DEST AMOUNT SUSTAIN ATTACK DECAY RELEASE" sets slot K (0..3) of part P (partauto::setSlot, the Synth
         // Automation page's write), "partauto P slot K off" takes it Off with the defaults of a cleared slot
-        int k = -1, ty = 0, sh = 2, sp = 6, de = 0, am = 50, su = 50, at = 10, dc = 500, re = 500;
+        int k = -1, ty = 0, sh = 2, sp = 6, de = 0, am = 50, su = 50, at = 10, dc = 500, re = 500, tr = 0;
         char slotWord[8] = {};
         if (sscanf(line, "%*s %*s %7s %d", slotWord, &k) == 2 && !strcmp(slotWord, "slot"))
         {
@@ -1227,7 +1250,7 @@ void run(const char* line)
             r.attack = d.attack;
             r.decay = d.decay;
             r.release = d.release;
-            if (sscanf(line, "%*s %*s %*s %*s %d %d %d %d %d %d %d %d %d", &ty, &sh, &sp, &de, &am, &su, &at, &dc, &re) == 9 && ty >= 1 && ty <= 2)
+            if (sscanf(line, "%*s %*s %*s %*s %d %d %d %d %d %d %d %d %d %d", &ty, &sh, &sp, &de, &am, &su, &at, &dc, &re, &tr) >= 9 && ty >= 1 && ty <= 2)
             {
                 r.type = polysynth::open::ModType(ty);
                 r.shape = uint8_t(sh);
@@ -1238,6 +1261,7 @@ void run(const char* line)
                 r.attack = uint16_t(at);
                 r.decay = uint16_t(dc);
                 r.release = uint16_t(re);
+                r.trig = uint8_t(tr);
             }
             partauto::setSlot(p, k, r);
         }
@@ -1255,7 +1279,7 @@ void run(const char* line)
     {   // "synthauto P" prints synthautoLine. "synthauto P set K TYPE KIND INDEX NAME SHAPE SPEED AMOUNT [SUSTAIN ATTACK DECAY RELEASE]" sets
         // slot K as the page does (kind 0 param: INDEX is the lib param id and NAME its display name with _ for spaces, '-' takes the name of
         // INDEX; 1 macro, 2 part), resolved against the part's engine (Synth::autoResolve). "synthauto P off K" takes slot K Off
-        int p = atoi(a), k = -1, ty = 0, ki = 0, ix = 0, sh = 2, sp = 6, am = 50, su = 50, at = 10, dc = 500, re = 500;
+        int p = atoi(a), k = -1, ty = 0, ki = 0, ix = 0, sh = 2, sp = 6, am = 50, su = 50, at = 10, dc = 500, re = 500, tr = 0;
         char word[8] = {}, nm[40] = {};
         Synth* sy = instrumentEditor.getSynth();
         if (sscanf(line, "%*s %*s %7s %d", word, &k) == 2 && !strcmp(word, "off"))
@@ -1323,7 +1347,7 @@ void run(const char* line)
             }
             out("synthsweep part %d n %d moved %d held %d back %d%s", p, n, moved, held, back, miss.c_str());
         }
-        else if (sscanf(line, "%*s %*s %7s %d %d %d %d %39s %d %d %d %d %d %d %d", word, &k, &ty, &ki, &ix, nm, &sh, &sp, &am, &su, &at, &dc, &re) >= 9
+        else if (sscanf(line, "%*s %*s %7s %d %d %d %d %39s %d %d %d %d %d %d %d %d", word, &k, &ty, &ki, &ix, nm, &sh, &sp, &am, &su, &at, &dc, &re, &tr) >= 9
                  && !strcmp(word, "set"))
         {
             polysynth::open::ModSlot m;
@@ -1335,6 +1359,7 @@ void run(const char* line)
             m.attack = uint16_t(at);
             m.decay = uint16_t(dc);
             m.release = uint16_t(re);
+            m.trig = uint8_t(tr);
             const int code = ki == 1 ? polysynth::open::kModPickMacro + ix : (ki == 2 ? polysynth::open::kModPickPart + ix : ix);
             sy->autoSetDest(p, m, code);
             if (ki == 0 && strcmp(nm, "-"))

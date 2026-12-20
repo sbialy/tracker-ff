@@ -1188,7 +1188,7 @@ void OpenPatch::cfgFromData(const PatchData& d, SlotCfg& out) const
     {
         const ModSlot c = resolveMod(d.mod[i]);
         res[i] = c;
-        out.mod[i] = { c.type, c.kind, c.shape, c.speed, c.dest, c.amount, c.sustain, c.attack, c.decay, c.release };
+        out.mod[i] = { c.type, c.kind, c.shape, c.speed, c.dest, c.amount, c.sustain, c.trig, c.attack, c.decay, c.release };
     }
     modFlags(res, out.modOn, out.partOn);
     out.macroScale = d.macroMode == kMacroModeScale ? 1 : 0;
@@ -1224,7 +1224,7 @@ void OpenPatch::buildCfg(SlotCfg& out) const
     for (int s = 0; s < kModSlots; s++)
     {
         const ModSlot& c = mod[s];
-        out.mod[s] = { c.type, c.kind, c.shape, c.speed, c.dest, c.amount, c.sustain, c.attack, c.decay, c.release };
+        out.mod[s] = { c.type, c.kind, c.shape, c.speed, c.dest, c.amount, c.sustain, c.trig, c.attack, c.decay, c.release };
     }
     modFlags(mod, out.modOn, out.partOn);
     out.macroScale = macroScaleMode ? 1 : 0;

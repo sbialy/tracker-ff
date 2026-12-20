@@ -51,4 +51,17 @@ sim 'pat 800 synthlib load 0 XB' 'pat 1200 synthauto 0'
 got="$(grep '^synthauto part 0 ' "$WORK/poke.out" | tail -1 | awk '{print $4}')"
 expect "X2 $MODEL: the sim loads the slots the original Tracker's codec wrote (slot 1 Off, slot 2 the M2 envelope, slot 3 the LFO on Cutoff)" \
     "0|2:1:1:1|1:0:16:16:0:Cutoff" "$(sed 's/^slots_//' <<<"$got" | awk -F, '{split($1,a,":"); split($2,b,":"); print a[1] "|" b[1] ":" b[2] ":" b[3] ":" b[4] "|" $3}')"
+# X3 (2.1.1): the shapes from Exp Up on and Retrig are field 64 version 3. The sim saves slot 1 as an LFO Drunk with Retrig on Part Pan, the original
+# Tracker's codec reads it and writes the same bytes, then it writes slot 3 as Rnd Once with Retrig on Cutoff and the sim loads it
+sim 'pat 500 synthauto 0 set 0 1 2 0 - 7 6 40 50 10 500 500 1' 'pat 800 synthlib save 0 XC'
+XC="$SD/Patches/WTFM/XC.patch"
+[ -s "$XC" ] || fail "X3 $MODEL: the library wrote no Patches/WTFM/XC.patch"
+expect "X3 $MODEL: the original Tracker's codec reads a version 3 slot (Drunk, Retrig) the sim saved and writes the same bytes again" \
+    "slot 0 type 1 kind 2 index 0 nth 0 amount 40 name - shape 7 trig 1|resave same" \
+    "$("$OG" dec "$XC" | sed 's/ bytes [0-9]*$//' | paste -sd'|' -)"
+"$OG" set "$XC" "$WORK/xd.tmp" 2 1 0 16 Cutoff 35 10 1 && "$OG" off "$WORK/xd.tmp" "$SD/Patches/WTFM/XD.patch" 0 || fail "X4 $MODEL: the codec did not write XD"
+sim 'pat 800 synthlib load 0 XD' 'pat 1200 synthauto 0'
+got="$(grep '^synthauto part 0 ' "$WORK/poke.out" | tail -1)"
+expect "X4 $MODEL: the sim loads the version 3 slot the original Tracker's codec wrote (slot 3 Rnd Once with Retrig)" \
+    "trig 0,0,1,0 shape 0,0,10,2" "$(sed -n 's/.* \(trig [0-9,]* shape [0-9,]*\)$/\1/p' <<<"$got" | head -1)"
 if [ "$fails" = 0 ]; then echo "RESULT: GREEN"; exit 0; else echo "RESULT: RED ($fails failing)"; exit 1; fi

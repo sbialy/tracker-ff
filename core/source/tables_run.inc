@@ -283,6 +283,17 @@ AUDIO_CORE_RAM_COLD void Sequencer::tableRetrigger(uint8_t track, const strPlaye
 // note and velo: the note that starts the table (a step's volume -1 is full velocity). TIC 00 (per trigger): a note of the same table and
 // instrument goes on to the next row (HOP, Loop and Once as at the end of a timed row). The map modes pick the row by the note. Both leave
 // g_runMask clear: they never advance on time
+#if defined(FEATURE_SYNTH) && (defined(FEATURE_SYNTH_OPEN) || defined(PLATFORM_IMX))
+// The slots a table put an FX on, on a synth part: a note on does not clear them (a sample voice's note on does), so the runner lets go of
+// them when it restarts or ends (tableStart, tableStop), whatever the restore flag. Cold and out of line for the ITC of Tracker+ and Mini
+__attribute__((noinline)) AUDIO_CORE_RAM_COLD static void tableReleaseSynthSlots(uint8_t fxMask, int part)
+{
+    for (uint8_t n = 0; n < Sequencer::kSeqFxSlots; n++)
+        if (fxMask & (1u << n))
+            engine.seqSynthFx(Sequencer::strFxConsts::FX_TYPE_OFF, 0, n, part);
+}
+#endif
+
 AUDIO_CORE_RAM_COLD void Sequencer::tableStart(uint8_t track, uint8_t table, int instrument, int note, int velo)
 {
     if (stereopairs::isFollower(track) || !(isSynthInstrument(instrument) || isSampleInstrument(instrument)))
@@ -294,6 +305,14 @@ AUDIO_CORE_RAM_COLD void Sequencer::tableStart(uint8_t track, uint8_t table, int
     const uint8_t prevRow = r.row;
     if (r.table && (!synth || r.instr != instrument))
         tableStop(track, false); // another part, or a sample voice (the note-on has reset its tune, FX and table gain)
+#if defined(FEATURE_SYNTH) && (defined(FEATURE_SYNTH_OPEN) || defined(PLATFORM_IMX))
+    else if (r.table && r.fx)
+    {   // the same synth part again: its slots keep the FX of the last pass, a new note puts the part's own values back first (as a sample voice does)
+        const int part = instrumentIdxToMidiChannel(instrument) - 1;
+        if (part >= 0 && part < kSynthParts)
+            tableReleaseSynthSlots(r.fx, part);
+    }
+#endif
     r.table = table;
     r.key = uint8_t(note < 0 ? 0 : note > 127 ? 127 : note);
     r.velo = uint8_t(velo < 0 || velo > 127 ? 127 : velo);
@@ -777,12 +796,7 @@ AUDIO_CORE_RAM_COLD void Sequencer::tableStop(uint8_t track, bool restore)
             if ((r.semis != 0 || r.vol != 100) && !TrackerImpl::getInstance()->getSynth().plugTable(part, 0, 1.0f) && r.semis != 0)
                 tableSynthTranspose(part, 0);
 #endif
-            if (restore)
-            {
-                for (uint8_t n = 0; n < Sequencer::kSeqFxSlots; n++)
-                    if (r.fx & (1u << n))
-                        engine.seqSynthFx(fx.FX_TYPE_OFF, 0, n, part);
-            }
+            tableReleaseSynthSlots(r.fx, part); // also without restore: a synth part's note on does not clear them
         }
 #endif
     }

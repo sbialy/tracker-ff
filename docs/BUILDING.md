@@ -1,14 +1,14 @@
 # Building the firmware yourself
 
-This page gets you a `.ptf` you can flash from a source checkout, step by step, for the original Tracker, the Tracker+ and the Tracker Mini. It works for any tracker-ff tag, only the version in the file names changes. The commands below use `tracker-ff-v2.1.0`, replace it with the tag you want.
+This page gets you a `.ptf` you can flash from a source checkout, step by step, for the original Tracker, the Tracker+ and the Tracker Mini. It works for any tracker-ff tag, only the version in the file names changes. The commands below use `tracker-ff-v2.1.1`, replace it with the tag you want.
 
 Every tracker builds with the same compiler:
 
 | tracker | image | compiler |
 |---|---|---|
-| original Tracker | `PolyendTracker_FF_2.1.0.ptf` | **Arm GNU Toolchain 12.3.rel1 (gcc 12.3.1)** |
-| Tracker+ | `TrackerPlus_FF_2.1.0.ptf` | same (see below) |
-| Tracker Mini | `TrackerMini_FF_2.1.0.ptf` | same (see below) |
+| original Tracker | `PolyendTracker_FF_2.1.1.ptf` | **Arm GNU Toolchain 12.3.rel1 (gcc 12.3.1)** |
+| Tracker+ | `TrackerPlus_FF_2.1.1.ptf` | same (see below) |
+| Tracker Mini | `TrackerMini_FF_2.1.1.ptf` | same (see below) |
 
 The compiler matters. The image of the original is built and tested on a unit only with 12.3.1. Any other compiler links a different image that nobody has run on a unit. It still builds without a warning and it can hang at the boot logo (that is what [issue 3](https://github.com/sbialy/tracker-ff/issues/3) was). The Tracker+ and the Tracker Mini build with the same 12.3.rel1 and a `std::span` shim, which the header turns on by itself for a GCC 11 or newer firmware build (it swaps the `std::span` fields at the boundary to Polyend's prebuilt library, which was built with an older compiler). These do **not** give a working release image:
 
@@ -45,7 +45,7 @@ mkdir -p "$HOME/tracker-build" && cd "$HOME/tracker-build"
 curl -fLO https://developer.arm.com/-/media/Files/downloads/gnu/12.3.rel1/binrel/arm-gnu-toolchain-12.3.rel1-x86_64-arm-none-eabi.tar.xz
 tar -xf arm-gnu-toolchain-12.3.rel1-x86_64-arm-none-eabi.tar.xz
 "$HOME/tracker-build/arm-gnu-toolchain-12.3.rel1-x86_64-arm-none-eabi/bin/arm-none-eabi-gcc" --version
-git clone --branch tracker-ff-v2.1.0 https://github.com/sbialy/tracker-ff.git
+git clone --branch tracker-ff-v2.1.1 https://github.com/sbialy/tracker-ff.git
 cd tracker-ff
 make original-release TOOLCHAIN="$HOME/tracker-build/arm-gnu-toolchain-12.3.rel1-x86_64-arm-none-eabi/bin/arm-none-eabi-"
 ```
@@ -68,7 +68,7 @@ mkdir -p "$HOME/tracker-build" && cd "$HOME/tracker-build"
 curl -fLO https://developer.arm.com/-/media/Files/downloads/gnu/12.3.rel1/binrel/arm-gnu-toolchain-12.3.rel1-darwin-arm64-arm-none-eabi.tar.xz
 tar -xf arm-gnu-toolchain-12.3.rel1-darwin-arm64-arm-none-eabi.tar.xz
 "$HOME/tracker-build/arm-gnu-toolchain-12.3.rel1-darwin-arm64-arm-none-eabi/bin/arm-none-eabi-gcc" --version
-git clone --branch tracker-ff-v2.1.0 https://github.com/sbialy/tracker-ff.git
+git clone --branch tracker-ff-v2.1.1 https://github.com/sbialy/tracker-ff.git
 cd tracker-ff
 make original-release TOOLCHAIN="$HOME/tracker-build/arm-gnu-toolchain-12.3.rel1-darwin-arm64-arm-none-eabi/bin/arm-none-eabi-"
 ```
@@ -95,29 +95,29 @@ In the `tracker-ff` folder you cloned (`tracker-ff-imx` for the IMX trackers):
 
 | file | what it is |
 |---|---|
-| `build/PolyendTracker_FF_2.1.0.ptf` | the image of the original Tracker. Copy it as it is, do not rename it |
+| `build/PolyendTracker_FF_2.1.1.ptf` | the image of the original Tracker. Copy it as it is, do not rename it |
 | `build/extras.plg` | the extras module of the original, the file the build tools read |
 | `build/extras-abi3.plg` | the same file under the name the firmware reads from `Plugins/Ext` on the card (the number is the format version of the file, not the release) |
 | `build/BUILD.txt` | commit, engines, sizes, compiler independent facts about the build of the original |
-| `build/TrackerPlus_FF_2.1.0.ptf` | the Tracker+ image |
-| `build/TrackerMini_FF_2.1.0.ptf` | the Tracker Mini image |
+| `build/TrackerPlus_FF_2.1.1.ptf` | the Tracker+ image |
+| `build/TrackerMini_FF_2.1.1.ptf` | the Tracker Mini image |
 
 ## Check the result
 
 ```bash
-ls -l build/PolyendTracker_FF_2.1.0.ptf
-shasum -a 256 build/PolyendTracker_FF_2.1.0.ptf     # on Linux: sha256sum
+ls -l build/PolyendTracker_FF_2.1.1.ptf
+shasum -a 256 build/PolyendTracker_FF_2.1.1.ptf     # on Linux: sha256sum
 head -4 build/BUILD.txt
 ```
 
 - `BUILD.txt` must name the commit of the tag you cloned and the first line of `arm-none-eabi-gcc --version` must say `12.3.1`.
-- **macOS:** the sha256 of the original's image is the published image. It must equal the line for `Firmware/PolyendTracker_FF_2.1.0.ptf` in the `tracker-ff/SHA256SUMS` of the zip from the [releases page](https://github.com/sbialy/tracker-ff/releases). If it does not, you are not on 12.3.rel1 or the folder was not a fresh clone.
+- **macOS:** the sha256 of the original's image is the published image. It must equal the line for `Firmware/PolyendTracker_FF_2.1.1.ptf` in the `tracker-ff/SHA256SUMS` of the zip from the [releases page](https://github.com/sbialy/tracker-ff/releases). If it does not, you are not on 12.3.rel1 or the folder was not a fresh clone.
 - **Linux:** the image of the original is **not** byte identical to the published one and its size changes a little from machine to machine. Two things cause that. Arm's prebuilt C library carries the path it was built in (`/Volumes/data/jenkins/...` in the macOS archive, `/data/jenkins/...` in the Linux ones), which moves one string by 16 B. And the makefiles collect the source files with `find`, which lists them in the order the file system returns them, so the link order (and with it a few padding bytes and the exact sha) depends on your disk. So on Linux check the size and the `BUILD.txt` lines, not the sha256, and report which `text+data` you got if it hangs.
 - A `text+data` figure in `BUILD.txt` that is many KB away from the one of the published image means another compiler or other make variables were used.
 
 ## Put it on the card
 
-1. Download the zip for your model from the release page (`PolyendTracker_FF_2.1.0.zip`, `TrackerPlus_FF_2.1.0.zip` or `TrackerMini_FF_2.1.0.zip`) and unzip the whole zip onto the root of the microSD card. This brings the plugins (`Plugins/Synth/`, `Plugins/Master/`) and the effects (`Effects/`), which are not built from the source tree.
+1. Download the zip for your model from the release page (`PolyendTracker_FF_2.1.1.zip`, `TrackerPlus_FF_2.1.1.zip` or `TrackerMini_FF_2.1.1.zip`) and unzip the whole zip onto the root of the microSD card. This brings the plugins (`Plugins/Synth/`, `Plugins/Master/`) and the effects (`Effects/`), which are not built from the source tree.
 2. Original Tracker only: the `Plugins/Ext/extras-abi3.plg` of the zip also works with your build, because the file is named after its format version and every build of that version reads it. Copy `build/extras-abi3.plg` over it only if you changed the extras sources. The older `extras.plg` (2.0.0) and `modit.plg` (1.4.0) are not read by this release and can stay where they are. Without the file only the functions that live in that module are off (for example MOD and IT import and export), the boot does not depend on it. The Tracker+ and the Tracker Mini have no extras file.
 3. Copy your `.ptf` to `Firmware/` on the card and remove the one of the zip. Keep the name. The original's bootloader lists only names that start with `PolyendTrac` and are at most 31 characters long. Remove other `.ptf` files from `Firmware/` if you want to avoid picking the wrong one.
 4. Put the card in the tracker and open **Config > Firmware > Firmware update**, pick the file and confirm.

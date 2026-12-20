@@ -198,6 +198,7 @@ void applySynthAuto()   // synth.N.auto.K, every slot Off when the project has n
             r.type = polysynth::open::ModType(a.type);
             r.kind = polysynth::open::ModKind::kPart;
             r.shape = a.shape;
+            r.trig = a.trig;
             r.speed = a.speed;
             r.dest = a.dest;
             r.amount = a.amount;
@@ -397,6 +398,7 @@ void mtffCollect()
                 continue;
             a.type = uint8_t(r.type);
             a.shape = r.shape;
+            a.trig = r.type == polysynth::open::ModType::kLfo ? r.trig : uint8_t(0);
             a.speed = r.speed;
             a.dest = uint8_t(r.dest);
             a.amount = r.amount;
